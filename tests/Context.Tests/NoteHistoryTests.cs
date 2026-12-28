@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Context.Tests;
 
 public sealed class NoteHistoryTests : IDisposable
@@ -627,6 +629,248 @@ public sealed class NoteHistoryTests : IDisposable
     private static NoteVersion Plain(string id) => new NoteVersion(id, default, 0, null);
 
     private NoteHistory History() => new NoteHistory(store, () => now);
+
+    private const string Morning = "T070000000Z";
+    private const string Noon = "T080000000Z";
+
+    private static string Day(DateOnly day) => day.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);
+
+    // Writes the versions and thins the note Plan by age at now; returns the ids left, oldest first.
+    private string[] Thin(IEnumerable<string> ids, bool large = false, TimeZoneInfo? zone = null)
+    {
+        NoteInfo note = store.Create("Plan");
+        foreach (string id in ids)
+        {
+            if (large)
+            {
+                WriteLarge(id + ".md");
+            }
+            else
+            {
+                WriteFile(id + ".md", Encoding.UTF8.GetBytes(id));
+            }
+        }
+
+        NoteHistory history = new NoteHistory(store, () => now, () => true, zone);
+        int before = VersionNames().Length;
+        int counted = history.Thinnable().Notes.Sum(n => n.Count);
+        Assert.True(history.ThinByAge(note, now, out int removed));
+        Assert.Equal(counted, removed);
+        Assert.Equal(before - counted, VersionNames().Length);
+
+        // AC-6: a second time at the same moment removes nothing.
+        Assert.True(history.ThinByAge(note, now, out removed));
+        Assert.Equal(0, removed);
+        return Ids();
+    }
+
+    private string[] Ids() => VersionNames().Select(n => n[..^3]).Order(StringComparer.Ordinal).ToArray();
+
+    // 1092 AC-1: over a year, all of the last 7 days stay, the newest of each day for 3 months and of each week before.
+    [Fact]
+    public void ThinByAge_OverAYear_AllThenDailyThenWeekly()
+    {
+        string[] stay =
+        [
+            "20251031" + Noon, // Friday; the day before is in its week
+            "20260308" + Noon, // Sunday; Monday 2 March is in its week
+            "20260726" + Noon, // Sunday, the week before the next one
+            "20260728" + Noon,
+            "20260729" + Noon, // three months ago: the first daily one
+            "20261020" + Noon,
+            "20261021" + Noon,
+            "20261022" + Morning, // seven days ago: everything stays
+            "20261022" + Noon,
+            "20261025" + Morning,
+            "20261025" + Noon,
+            "20261029" + Morning,
+            "20261029" + Noon,
+        ];
+        string[] go =
+        [
+            "20251030" + Noon, "20260302" + Noon, "20260727" + Noon, "20260728" + Morning, "20260729" + Morning,
+            "20261021" + Morning,
+        ];
+
+        Assert.Equal(stay, Thin(stay.Concat(go)));
+    }
+
+    // 1092 AC-2, step 1: over 50 versions the last 7 days lose the oldest ones that aren't their day's newest, and it
+    // stops at 50.
+    [Fact]
+    public void ThinByAge_Over50_FirstTheLast7DaysBecomeDaily()
+    {
+        string[] week = ["20261022T070000000Z", "20261022T070100000Z", "20261022T070200000Z", "20261022T070300000Z"];
+        string[] today = Enumerable.Range(0, 51).Select(i => $"20261029T07{i:00}00000Z").ToArray();
+
+        Assert.Equal([week[3], .. today[2..]], Thin([.. week, .. today]));
+    }
+
+    // 1092 AC-2, step 2: with one version per day left, the oldest daily ones become weekly, only until 50 are left.
+    [Fact]
+    public void ThinByAge_Over50_ThenTheOldestDailyBecomeWeekly()
+    {
+        DateOnly first = new DateOnly(2026, 8, 29); // a Saturday
+        string[] daily = Enumerable.Range(0, 54).Select(i => Day(first.AddDays(i)) + Noon).ToArray();
+        string[] today = ["20261029" + Morning, "20261029" + Noon];
+
+        // Sunday 30 August is its week's newest; Monday 31 August to Thursday 3 September go.
+        Assert.Equal([daily[1], .. daily[6..], today[1]], Thin([.. daily, .. today]));
+    }
+
+    // 1092 AC-2, step 3: only when the last week is daily and the rest weekly do the oldest go.
+    [Fact]
+    public void ThinByAge_Over50_OnlyThenTheOldestGo()
+    {
+        DateOnly first = new DateOnly(2026, 7, 22).AddDays(-51 * 7);
+        string[] weekly = Enumerable.Range(0, 52).Select(i => Day(first.AddDays(i * 7)) + Noon).ToArray();
+        string[] daily = ["20261019" + Noon, "20261020" + Noon];
+        string[] today = ["20261029" + Morning, "20261029" + Noon];
+
+        Assert.Equal([.. weekly[4..], daily[1], today[1]], Thin([.. weekly, .. daily, .. today]));
+    }
+
+    // 1092 AC-3: the same three steps above 25 MB, with 8 MB versions, each stopping as soon as the rest fits.
+    [Theory]
+    [InlineData(
+        new[] { "20261022T070000000Z", "20261022T080000000Z", "20261029T060000000Z", "20261029T070000000Z", "20261029T080000000Z" },
+        new[] { "20261022T080000000Z", "20261029T070000000Z", "20261029T080000000Z" })]
+    [InlineData(
+        new[] { "20260914T080000000Z", "20260915T080000000Z", "20260916T080000000Z", "20261029T070000000Z", "20261029T080000000Z" },
+        new[] { "20260915T080000000Z", "20260916T080000000Z", "20261029T080000000Z" })]
+    [InlineData(
+        new[]
+        {
+            "20250101T080000000Z", "20250201T080000000Z", "20250301T080000000Z", "20260914T080000000Z", "20260915T080000000Z",
+            "20261029T070000000Z", "20261029T080000000Z",
+        },
+        new[] { "20250301T080000000Z", "20260915T080000000Z", "20261029T080000000Z" })]
+    public void ThinByAge_Over25Mb_SameOrder(string[] versions, string[] left) =>
+        Assert.Equal(left, Thin(versions, large: true));
+
+    // 1092 AC-4: the same files, kept with and without the user's agreement.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Keep_ThinsByAge_OnlyOnceAgreed(bool agreed)
+    {
+        NoteInfo note = store.Create("Plan");
+        WriteFile("20260910" + Morning + ".md", [1]);
+        WriteFile("20260910" + Noon + ".md", [2]);
+        bool answer = false;
+        NoteHistory history = new NoteHistory(store, () => now, () => answer);
+
+        history.Keep(note.Path, [3]);
+        Assert.Equal(["20260910" + Morning, "20260910" + Noon, "20261029T090000000Z"], Ids());
+
+        // The answer is read again at each prune.
+        answer = agreed;
+        now = now.AddMinutes(1);
+        history.Keep(note.Path, [4]);
+        Assert.Equal(agreed ? 3 : 4, Ids().Length);
+        Assert.Equal(!agreed, Ids().Contains("20260910" + Morning));
+        Assert.Contains("20260910" + Noon, Ids());
+    }
+
+    // 1092 AC-5, AC-6: protected versions always stay and don't count as their day's or week's version; the newest
+    // unprotected one stays too, however old it is.
+    [Fact]
+    public void ThinByAge_ProtectedAndNewest_Stay()
+    {
+        string[] stay =
+        [
+            "20250101" + Morning + "!", "20250101" + Noon + "!Name", "20260910" + Morning, "20260910" + Noon + "!",
+            "20260911" + Noon,
+        ];
+
+        Assert.Equal(stay, Thin([.. stay, "20260911" + Morning]));
+    }
+
+    // 1092 AC-5: a version kept by Keep stays, even when the clock went back and it is the oldest of its day.
+    [Fact]
+    public void Keep_Agreed_NeverRemovesTheOneJustKept()
+    {
+        NoteInfo note = store.Create("Plan");
+        WriteFile("20261231" + Noon + ".md", [1]);
+        for (int i = 0; i < 50; i++)
+        {
+            WriteFile($"20261029T10{i:00}00000Z.md", [(byte)i]);
+        }
+
+        string id = new NoteHistory(store, () => now, () => true).Keep(note.Path, [9])!;
+
+        Assert.Equal(NoteHistory.MaxVersionsPerNote, Ids().Length);
+        Assert.Contains(id, Ids());
+        Assert.Contains("20261231" + Noon, Ids());
+    }
+
+    // 1092 AC-6: protected versions count neither against the 50 nor against the 25 MB.
+    [Fact]
+    public void ThinByAge_ProtectedDontCountAgainstTheLimits()
+    {
+        NoteInfo note = store.Create("Plan");
+        WriteProtected(50);
+        for (int i = 0; i < 4; i++)
+        {
+            WriteLarge($"2026010{i + 2}T080000000Z!.md");
+        }
+
+        for (int i = 0; i < 50; i++)
+        {
+            WriteFile($"20261029T07{i:00}00000Z.md", [(byte)i]);
+        }
+
+        Assert.Empty(History().Thinnable().Notes);
+        Assert.True(History().ThinByAge(note, now, out int removed));
+        Assert.Equal(0, removed);
+    }
+
+    // 1092 AC-6: a day is the given zone's, not the UTC one: near midnight two versions of one UTC day are of two days.
+    [Fact]
+    public void ThinByAge_Days_FollowTheZone()
+    {
+        string[] ids = ["20260910T213000000Z", "20260910T233000000Z", "20261029" + Noon];
+
+        Assert.Equal(ids, Thin(ids, zone: TimeZoneInfo.CreateCustomTimeZone("Plus1", TimeSpan.FromHours(1), "Plus1", "Plus1")));
+    }
+
+    [Fact]
+    public void ThinByAge_Days_WithoutAZone_AreUtc() =>
+        Assert.Equal(
+            ["20260910T233000000Z", "20261029" + Noon],
+            Thin(["20260910T213000000Z", "20260910T233000000Z", "20261029" + Noon]));
+
+    // 1092 AC-6: three months before 31 May end on 28 February: that day is still daily, the days before are weekly.
+    [Fact]
+    public void ThinByAge_MonthEnd()
+    {
+        now = new DateTime(2026, 5, 31, 9, 0, 0, DateTimeKind.Utc);
+
+        Assert.Equal(
+            ["20260227" + Noon, "20260228" + Noon, "20260531" + Noon],
+            Thin(["20260226" + Noon, "20260227" + Noon, "20260228" + Morning, "20260228" + Noon, "20260531" + Noon]));
+    }
+
+    // 1092 AC-7: sealed versions go by the date in their name; their content (no valid sealed file here) is never read
+    // and the bytes of those that stay are unchanged.
+    [Fact]
+    public void ThinByAge_Sealed_ByTheFileName()
+    {
+        File.WriteAllBytes(Path.Combine(root, "Plan" + NoteStore.SensitiveExtension), [7]);
+        NoteInfo note = Assert.Single(store.ListSensitive());
+        WriteFile("20260910" + Morning + "~Plan.ctxs", [1]);
+        WriteFile("20260910" + Noon + "~Plan.ctxs", [2]);
+        WriteFile("20261029" + Noon + "~Plan.ctxs", [3]);
+
+        ThinnableNote counted = Assert.Single(History().Thinnable().Notes);
+        Assert.Equal(("Plan", true, 1), (counted.Note.Name, counted.Sensitive, counted.Count));
+        Assert.True(History().ThinByAge(note, now, out int removed));
+
+        Assert.Equal(1, removed);
+        Assert.Equal(["20260910" + Noon + "~Plan.ctxs", "20261029" + Noon + "~Plan.ctxs"], VersionNames().Order(StringComparer.Ordinal));
+        Assert.Equal([2], File.ReadAllBytes(Path.Combine(HistoryFolder, "20260910" + Noon + "~Plan.ctxs")));
+        Assert.Equal([3], File.ReadAllBytes(Path.Combine(HistoryFolder, "20261029" + Noon + "~Plan.ctxs")));
+    }
 
     [Theory]
     [InlineData(false)]

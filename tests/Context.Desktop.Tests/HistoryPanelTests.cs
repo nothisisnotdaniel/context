@@ -255,6 +255,38 @@ public sealed class HistoryPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal([(Id, (string?)null)], protect), Wait);
     }
 
+    // 1092 AC-13: Thin out by age… is there only while the answer is Not now, also for a note without versions, and
+    // asks the parent.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThinButton_OnlyWhileDeclined(bool? answer)
+    {
+        data.WriteNote("Plan", "now\n");
+        if (answer is { } agreed)
+        {
+            new SettingsStore(data.Root).SaveThinByAge(agreed);
+        }
+
+        await data.RefreshAsync();
+        int asked = 0;
+        IRenderedComponent<HistoryPanel> cut = data.Bunit.Render<HistoryPanel>(p => p
+            .Add(h => h.Name, "Plan")
+            .Add(h => h.OnThin, () => { asked++; }));
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
+
+        if (answer != false)
+        {
+            Assert.Empty(cut.FindAll("button.thin-history"));
+            return;
+        }
+
+        Assert.Equal("Thin out by age…", cut.Find("button.thin-history").TextContent);
+        await StaleClick.ClickAsync(cut, "button.thin-history");
+        Assert.Equal(1, asked);
+    }
+
     // AC-12: the time text is local yyyy-MM-dd HH:mm:ss.
     [Fact]
     public void TimeText_IsLocal()

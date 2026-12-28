@@ -827,6 +827,201 @@ public sealed class NoteHistoryActionsTests : IDisposable
         Assert.Equal([".history/Plan/20261028T090000000Z!Start.md", ".history/Plan/" + Id + ".md", "Plan.md"], RootFiles());
     }
 
+    private const string OldId = "20260910T080000000Z";
+    private const string OldDayId = "20260910T090000000Z";
+
+    // A note with two versions of one day long ago (one goes by age) and one of today.
+    private void WriteOldVersions(string name)
+    {
+        WriteVersion(name, OldId, "one\n");
+        WriteVersion(name, OldDayId, "two\n");
+        WriteVersion(name, Id, "three\n");
+    }
+
+    // The same, sealed, for the sensitive note Secret; the content is no valid sealed file.
+    private async Task WriteOldSealed()
+    {
+        await Sealed("Secret", "s\n");
+        string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Secret");
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, OldId + "~Secret.ctxs"), [1]);
+        File.WriteAllBytes(Path.Combine(folder, OldDayId + "~Secret.ctxs"), [2]);
+    }
+
+    private static (string, bool, int)[] Rows(HistoryThinPreview? preview) =>
+        preview!.Notes.Select(n => (n.Name, n.Sensitive, n.Count)).ToArray();
+
+    // 1092 AC-4, AC-7: the preview counts per note, for a plain note, a subpage and a locked sensitive note; it writes
+    // nothing and never asks the key store. A note that loses nothing has no line.
+    [Fact]
+    public async Task PreviewHistoryThinning_CountsPerNote_WritesNothing()
+    {
+        await WriteOldSealed();
+        data.WriteNote("Plan", "p\n");
+        data.WriteNote("Quiet", "q\n");
+        data.WriteFile(Path.Combine("Plan", "Step.md"), "s\n");
+        WriteOldVersions("Plan");
+        WriteVersion("Plan", "20260910T070000000Z", "zero\n");
+        WriteOldVersions("Plan/Step");
+        WriteVersion("Quiet", OldId, "q\n");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = Files();
+        int agrees = data.Keys.Agrees;
+
+        HistoryThinPreview? preview = await data.State!.PreviewHistoryThinning();
+
+        Assert.Equal([("Plan", false, 2), ("Plan/Step", false, 1), ("Secret", true, 1)], Rows(preview));
+        Assert.Equal(4, preview!.Versions);
+        Assert.Equal(ThinByAgeAnswer.NotAnswered, await data.State.ThinByAgeSetting());
+        Assert.Equal(before, Files());
+        Assert.Equal(agrees, data.Keys.Agrees);
+        Assert.Equal(nameof(HistoryThinPreview), preview.ToString());
+        Assert.Equal(nameof(HistoryThinNote), preview.Notes[0].ToString());
+    }
+
+    // 1092 AC-7, AC-10: agreeing stores the answer and removes exactly the versions counted, with no key-store call.
+    [Fact]
+    public async Task ThinHistory_StoresTheAnswer_RemovesExactlyTheCounted()
+    {
+        await WriteOldSealed();
+        data.WriteNote("Plan", "p\n");
+        WriteOldVersions("Plan");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> expected = Files();
+        expected.Remove(".history/Plan/" + OldId + ".md");
+        expected.Remove(".history/Secret/" + OldId + "~Secret.ctxs");
+        int agrees = data.Keys.Agrees;
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+
+        HistoryThinning done = await data.Actions!.ThinHistory(shown, new Confirmation());
+
+        Assert.Equal((ActionKind.Done, 0), (done.Result.Kind, done.FailedNotes));
+        Assert.Equal("Removed 2 versions in 2 notes. Old note versions are thinned out by age from now on.", done.Result.Text);
+        Assert.Null(done.Changed);
+        SortedDictionary<string, string> after = Files();
+        Assert.True(after.Remove(SettingsStore.FileName));
+        Assert.Equal(expected, after);
+        Assert.Equal(ThinByAgeAnswer.Agreed, await data.State.ThinByAgeSetting());
+        Assert.Equal(agrees, data.Keys.Agrees);
+        Assert.Empty((await data.State.PreviewHistoryThinning())!.Notes);
+    }
+
+    // 1092 AC-10: without a confirmation, or when the answer can't be stored, nothing changes.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThinHistory_NotConfirmedOrNotStored_ChangesNothing(bool confirmed)
+    {
+        data.WriteNote("Plan", "p\n");
+        WriteOldVersions("Plan");
+        await data.RefreshAsync();
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+        if (confirmed)
+        {
+            data.WriteFile(SettingsStore.FileName, "not json");
+        }
+
+        SortedDictionary<string, string> before = Files();
+
+        HistoryThinning done = await data.Actions!.ThinHistory(shown, confirmed ? new Confirmation() : null);
+
+        Assert.Equal(confirmed ? ActionReason.Unreadable : ActionReason.NotConfirmed, done.Result.Reason);
+        Assert.NotEqual(ActionKind.Done, done.Result.Kind);
+        Assert.Equal(before, Files());
+    }
+
+    // 1092 AC-10: counts that are no longer the shown ones are refused, with the new ones to show.
+    [Fact]
+    public async Task ThinHistory_CountsChanged_RefusedWithTheNewCounts()
+    {
+        data.WriteNote("Plan", "p\n");
+        WriteOldVersions("Plan");
+        await data.RefreshAsync();
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+        WriteVersion("Plan", "20260910T070000000Z", "zero\n");
+        SortedDictionary<string, string> before = Files();
+
+        HistoryThinning refused = await data.Actions!.ThinHistory(shown, new Confirmation());
+
+        Assert.Equal((ActionKind.Refused, ActionReason.ChangedOnDisk), (refused.Result.Kind, refused.Result.Reason));
+        Assert.Equal([("Plan", false, 2)], Rows(refused.Changed));
+        Assert.Equal(before, Files());
+
+        HistoryThinning done = await data.Actions.ThinHistory(refused.Changed!, new Confirmation());
+        Assert.Equal("Removed 2 versions in 1 note. Old note versions are thinned out by age from now on.", done.Result.Text);
+    }
+
+    // 1092 AC-11: a note whose versions can't be removed (its .history went away meanwhile) doesn't stop the others.
+    [Fact]
+    public async Task ThinHistory_OneNoteFails_TheOthersGo()
+    {
+        data.WriteNote("Work", "w\n");
+        data.WriteFile(Path.Combine("Work", "Alpha.md"), "a\n");
+        data.WriteNote("Zulu", "z\n");
+        WriteOldVersions("Work/Alpha");
+        WriteOldVersions("Zulu");
+        await data.RefreshAsync();
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+        Assert.Equal([("Work/Alpha", false, 1), ("Zulu", false, 1)], Rows(shown));
+        string history = Path.Combine(data.Root, "Work", NoteHistory.FolderName);
+        data.Actions!.BeforeHistoryThinning = () =>
+        {
+            Directory.Delete(history, recursive: true);
+            File.WriteAllText(history, "in the way");
+        };
+
+        HistoryThinning done = await data.Actions.ThinHistory(shown, new Confirmation());
+
+        Assert.Equal((ActionKind.Done, 1), (done.Result.Kind, done.FailedNotes));
+        Assert.StartsWith("Removed 1 version in 1 note.", done.Result.Text, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(data.Root, ".history", "Zulu", OldId + ".md")));
+        Assert.True(File.Exists(Path.Combine(data.Root, ".history", "Zulu", OldDayId + ".md")));
+    }
+
+    // 1092 AC-12: after agreeing, a save thins its note, also after a restart; another graph still has no answer.
+    [Fact]
+    public async Task Agreed_EachSaveThins_AfterARestartToo_OtherGraphAsks()
+    {
+        data.WriteNote("Plan", "p\n");
+        await data.RefreshAsync();
+        HistoryThinning done = await data.Actions!.ThinHistory(new HistoryThinPreview([]), new Confirmation());
+        Assert.Equal("No versions were removed. Old note versions are thinned out by age from now on.", done.Result.Text);
+        WriteVersion("Plan", OldId, "one\n");
+        WriteVersion("Plan", OldDayId, "two\n");
+
+        using DesktopFixture restarted = new DesktopFixture(data);
+        await restarted.RefreshAsync();
+        EditableNote opened = (await restarted.State!.ReadForEdit("Plan"))!;
+        Assert.Equal(ActionKind.Done, (await restarted.Actions!.SaveNote(opened, "new\n")).Kind);
+
+        Assert.Equal([".history/Plan/" + OldDayId + ".md", ".history/Plan/" + Id + ".md", "Plan.md", SettingsStore.FileName], RootFiles());
+
+        using DesktopFixture other = new DesktopFixture("Other");
+        await other.RefreshAsync();
+        Assert.Equal(ThinByAgeAnswer.NotAnswered, await other.State!.ThinByAgeSetting());
+    }
+
+    // 1092 AC-13: Not now is stored and thins nothing; it never takes an earlier yes back.
+    [Fact]
+    public async Task DeclineHistoryThinning_StoresNo_KeepsAnEarlierYes()
+    {
+        data.WriteNote("Plan", "p\n");
+        WriteOldVersions("Plan");
+        await data.RefreshAsync();
+
+        Assert.Equal(ActionKind.Done, (await data.Actions!.DeclineHistoryThinning()).Kind);
+        Assert.Equal(ThinByAgeAnswer.Declined, await data.State!.ThinByAgeSetting());
+        Assert.Equal(3, Directory.GetFiles(Path.Combine(data.Root, ".history", "Plan")).Length);
+
+        new SettingsStore(data.Root).SaveThinByAge(true);
+        Assert.Equal(ActionReason.Unchanged, (await data.Actions.DeclineHistoryThinning()).Reason);
+        Assert.Equal(ThinByAgeAnswer.Agreed, await data.State.ThinByAgeSetting());
+
+        data.WriteFile(SettingsStore.FileName, "not json");
+        Assert.Equal(ActionKind.Failed, (await data.Actions.DeclineHistoryThinning()).Kind);
+        Assert.Equal(ThinByAgeAnswer.Unreadable, await data.State.ThinByAgeSetting());
+    }
+
     private static string ProtectedId(int i) => $"20260101T0000{i:00}000Z";
 
     private static string OtherId(int i) => $"20260201T0000{i:00}000Z";

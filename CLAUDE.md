@@ -102,7 +102,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   (`SettingsStore`), `SaveAiEnabled`, `SaveAiModel` and `AiRequests.SendAsync` (job 1087),
   `ChangeHeadings` (`MeetingHeadings`), the note history (`Keep`, `RemoveHistory`, `RestoreVersion`,
   `ProtectVersion`, `UnprotectVersion`; of the last three only the calls on `Actions`, such as
-  `Actions.RestoreVersion(`, are allowed in a `.razor` file), `CreateWithText`
+  `Actions.RestoreVersion(`, are allowed in a `.razor` file), `ThinByAge` (`NoteHistory`) and `SaveThinByAge`
+  (`SettingsStore`, job 1092), `CreateWithText`
   (`CreateNoteFromTemplate`), `ImportGraph`
   (`LogseqImport`), `WriteBackup` (`GraphBackup`), `SaveBackupFolder` and `SaveBackupTime` (`SettingsStore`,
   job 1079), `RestoreBackup` (`GraphRestore`), `RemoveFolderPaths` and `CloseFolder` (called by it, job 1088),

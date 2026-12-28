@@ -1643,6 +1643,61 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal(text, File.ReadAllText(FilePath));
     }
 
+    // 1092: no file, no section or a value that isn't a boolean means the question was not answered.
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("{}", null)]
+    [InlineData("{\"history\":true}", null)]
+    [InlineData("{\"history\":{\"thinByAge\":\"true\"}}", null)]
+    [InlineData("{\"history\":{\"thinByAge\":1}}", null)]
+    [InlineData("{\"history\":{\"thinByAge\":true}}", true)]
+    [InlineData("{\"history\":{\"thinByAge\":false}}", false)]
+    public void ReadThinByAge_OnlyABooleanIsAnAnswer(string? text, bool? answer)
+    {
+        if (text is not null)
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(FilePath, text);
+        }
+
+        SettingsStore store = new SettingsStore(root);
+        Assert.Equal(answer, store.ReadThinByAge());
+        Assert.Equal(answer == true, store.AgreedToThinByAge());
+        Assert.Equal(text is not null, Directory.Exists(root));
+    }
+
+    // 1092: saving the answer keeps every other property, those next to it too.
+    [Fact]
+    public void SaveThinByAge_RoundTrip_KeepsOthers()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{\"theme\":\"dark\",\"calls\":{\"notify\":true},\"history\":{\"later\":[1]}}");
+        SettingsStore store = new SettingsStore(root);
+
+        store.SaveThinByAge(false);
+        Assert.False(store.ReadThinByAge());
+        store.SaveThinByAge(true);
+
+        Assert.True(store.ReadThinByAge());
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse("{\"theme\":\"dark\",\"calls\":{\"notify\":true},\"history\":{\"later\":[1],\"thinByAge\":true}}"),
+            JsonNode.Parse(File.ReadAllText(FilePath))));
+    }
+
+    // 1092: an unreadable settings.json is no agreement and is never overwritten.
+    [Fact]
+    public void ThinByAge_Broken_NotAgreed_Unchanged()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "not json");
+        SettingsStore store = new SettingsStore(root);
+
+        Assert.Throws<SettingsStoreException>(() => store.ReadThinByAge());
+        Assert.False(store.AgreedToThinByAge());
+        Assert.Throws<SettingsStoreException>(() => store.SaveThinByAge(true));
+        Assert.Equal("not json", File.ReadAllText(FilePath));
+    }
+
     // 1005 AC-2: no file, no section or values that aren't one of the three names or a real date read as Daily, never
     // shown; reading creates nothing.
     [Theory]

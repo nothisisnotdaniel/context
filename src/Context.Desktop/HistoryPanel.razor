@@ -4,11 +4,16 @@
    (DesktopState.ReadVersion, one key-store call for a sealed version) and shows its line diff to the saved text
    (TextDiff): removed lines red with "-", added lines accent with "+", unchanged lines grey. A protected version's row
    says so, with its name. Restoring and changing a protection only ask the parent (OnRestore, OnProtect, OnUnprotect);
-   this panel reads only, and reloads its list whenever the state changes. *@
+   this panel reads only, and reloads its list whenever the state changes. While the graph's answer to thinning by age
+   is Not now (job 1092), Thin out by age… asks the parent for the preview of the whole graph (OnThin). *@
 
 <section class="history-panel" aria-label="History">
     <div class="history-bar">
         <h2>History</h2>
+        @if (thinOffered)
+        {
+            <button type="button" class="thin-history" @onclick="() => OnThin.InvokeAsync()">Thin out by age…</button>
+        }
         <button type="button" class="close-history" @onclick="OnClose">Close</button>
     </div>
     @if (view is null)
@@ -98,6 +103,7 @@
     private bool protecting;
     private bool focusProtect;
     private ElementReference protectButton;
+    private bool thinOffered;
 
     /// <summary>The open note's name.</summary>
     [Parameter]
@@ -124,6 +130,10 @@
     /// <summary>Called with the chosen version's id when Remove protection is clicked.</summary>
     [Parameter]
     public EventCallback<string> OnUnprotect { get; set; }
+
+    /// <summary>Called when Thin out by age… is clicked.</summary>
+    [Parameter]
+    public EventCallback OnThin { get; set; }
 
     /// <summary>Called when Close is clicked.</summary>
     [Parameter]
@@ -245,12 +255,15 @@
     {
         int mine = ++request;
         string name = Name;
+        Task<ThinByAgeAnswer> answer = State.ThinByAgeSetting();
         HistoryView result = await State.History(Target);
+        bool declined = await answer == ThinByAgeAnswer.Declined;
         if (mine != request || !string.Equals(name, Name, StringComparison.Ordinal))
         {
             return;
         }
 
+        thinOffered = declined;
         bool currentChanged = view is null || !string.Equals(view.Current, result.Current, StringComparison.Ordinal);
         view = result;
         if (selected is { } chosen)

@@ -46,6 +46,10 @@
                 {
                     <OnThisDayBanner OnOpen="OpenFromOnThisDay" OnMore="ShowOnThisDay" OnClose="CloseOnThisDayBanner" />
                 }
+                @if (!thinAnswered)
+                {
+                    <HistoryThinBanner Busy="@(running || thinPreview is not null)" OnPreview="AskThinHistory" OnNotNow="DeclineThinning" />
+                }
                 @if (State.DecisionNumbersRanOut)
                 {
                     <p class="red decision-notice" role="alert">@DesktopActions.DecisionNumbersRanOutText</p>
@@ -228,7 +232,7 @@
                             @if (!focused && historyShown)
                             {
                                 <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore"
-                                              OnProtect="ProtectVersion" OnUnprotect="UnprotectVersion" OnClose="CloseHistory" />
+                                              OnProtect="ProtectVersion" OnUnprotect="UnprotectVersion" OnThin="AskThinHistory" OnClose="CloseHistory" />
                             }
                             @if (!focused && People.PersonOf(name) is { } person)
                             {
@@ -383,6 +387,35 @@
         {
             <ConfirmDialog Question="@($"Restore {DesktopText.OneLine(restored)} to the version from {HistoryPanel.TimeText(version.SavedUtc, State.Zone)}? The current text is kept as a version.")"
                            ConfirmLabel="Restore" Busy="running" OnConfirm="RestoreConfirmed" OnCancel="CancelRestore" />
+        }
+        @if (thinPreview is { } thinning)
+        {
+            <ConfirmDialog @key="thinPreview" Question="@ThinQuestion(thinning)" ConfirmLabel="Thin out"
+                           Busy="running" OnConfirm="ThinConfirmed" OnCancel="CancelThin">
+                <div class="history-thin-details">
+                    @if (thinChanged)
+                    {
+                        <p class="red history-thin-changed" role="alert">@DesktopActions.ThinCountsChangedText</p>
+                    }
+                    <p>@ThinRuleText</p>
+                    <p>Protected versions stay. Removed versions can't be brought back.</p>
+                    @if (thinning.Notes.Count == 0)
+                    {
+                        <p class="grey history-thin-nothing">Nothing would go now.</p>
+                    }
+                    else
+                    {
+                        <ul class="history-thin-notes" tabindex="0" aria-label="Versions to remove per note">
+                            @foreach (HistoryThinNote note in thinning.Notes)
+                            {
+                                string noteName = DesktopText.OneLine(note.Name);
+                                <li><span class="name cut" title="@noteName">@noteName</span>@if (note.Sensitive)
+                                    {<span class="grey">sensitive</span>}<span class="count grey">@DesktopActions.VersionCountText(note.Count)</span></li>
+                            }
+                        </ul>
+                    }
+                </div>
+            </ConfirmDialog>
         }
         @if (cleaning is { } cleanup && openName is { } cleaned)
         {
@@ -569,6 +602,17 @@ else
     private bool unsealing;
     private bool sharing;
     private bool historyShown;
+
+    // Job 1092: the preview of thinning out versions by age while its dialog is open, whether its counts replaced the ones
+    // shown before, and whether the question was answered in this window (its banner goes).
+    private HistoryThinPreview? thinPreview;
+    private bool thinChanged;
+    private bool thinAnswered;
+
+    private const string ThinRuleText = "All versions of the last 7 days stay, one per day for 3 months and one per week "
+        + "before that. If a note still has more than 50 versions or 25 MB, the last 7 days go down to one per day first, "
+        + "then the daily versions to one per week, then the oldest go. From then on this happens by itself for a note each "
+        + "time it gets a new version.";
     private (string Id, DateTime SavedUtc)? restoring;
 
     // Job 970: the open note's text the escape cleanup previewed and the bundle's answer for it, while its dialog is
@@ -871,7 +915,7 @@ else
         bool shown = openName is not null || page != Page.None || reviewShown || tagShown is not null
             || findShown is not null || searchShown is not null || decisionsShown is not null || similarShown || paletteOpen || switcherOpen
             || discarding || renaming || subpaging || moving || deleting || renameAsk is not null || marking
-            || unsealing || sharing || restoring is not null || running;
+            || unsealing || sharing || restoring is not null || thinPreview is not null || running;
         if (shown)
         {
             return false;
@@ -918,6 +962,7 @@ else
         }
 
         bool busy = ChangelogOpen || discarding || renaming || subpaging || moving || deleting || marking || unsealing || sharing || running
+            || thinPreview is not null
             || (editor is not null && openName is not null && await editor.IsDirtyAsync());
         if (busy)
         {
@@ -1017,7 +1062,7 @@ else
         FocusKey(e);
         await SearchKey(e);
         if (!sourceKey || Focused || openName is null || page != Page.None || discarding || deleting || marking || unsealing || sharing
-            || renameAsk is not null || restoring is not null || paletteOpen || switcherOpen || running
+            || renameAsk is not null || restoring is not null || thinPreview is not null || paletteOpen || switcherOpen || running
             || sourcesPanel is not { } panel || panel.Opening)
         {
             return;
@@ -1854,7 +1899,7 @@ else
     {
         if (!keyBindings.Matches(KeyAction.Search, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
             || paletteOpen || switcherOpen || discarding || deleting || renameAsk is not null || marking || unsealing
-            || sharing || restoring is not null || running || topBar is null)
+            || sharing || restoring is not null || thinPreview is not null || running || topBar is null)
         {
             return;
         }
@@ -4266,6 +4311,96 @@ else
         }
     }
 
+    private static string ThinQuestion(HistoryThinPreview shown) => shown.Notes.Count == 0
+        ? "Thin out old note versions by age?"
+        : $"Thin out old note versions by age? {DesktopActions.VersionsInNotesText(shown.Versions, shown.Notes.Count)} would go now.";
+
+    // Job 1092: the banner's Show preview and the History panel's Thin out by age…: counts again what would go, then asks.
+    private async Task AskThinHistory()
+    {
+        if (running || thinPreview is not null)
+        {
+            return;
+        }
+
+        HistoryThinPreview? counted = await State.PreviewHistoryThinning();
+        if (counted is null)
+        {
+            ShowStatus(DesktopActions.ThinPreviewFailedText, "red");
+            return;
+        }
+
+        thinChanged = false;
+        thinPreview = counted;
+    }
+
+    private void CancelThin()
+    {
+        if (!running)
+        {
+            thinPreview = null;
+        }
+    }
+
+    private async Task DeclineThinning()
+    {
+        if (running)
+        {
+            return;
+        }
+
+        running = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.DeclineHistoryThinning();
+        }
+        finally
+        {
+            running = false;
+        }
+
+        thinAnswered = result.Kind == ActionKind.Done;
+        ShowStatus(result.Text, thinAnswered ? "accent" : "red");
+    }
+
+    // Counts that changed since the preview come back in a new dialog; anything else closes it.
+    private async Task ThinConfirmed(Confirmation confirmed)
+    {
+        if (thinPreview is not { } shown || running)
+        {
+            return;
+        }
+
+        running = true;
+        HistoryThinning done;
+        try
+        {
+            done = await Actions.ThinHistory(shown, confirmed);
+        }
+        finally
+        {
+            running = false;
+        }
+
+        thinChanged = done.Changed is not null;
+        thinPreview = done.Changed;
+        if (thinChanged)
+        {
+            return;
+        }
+
+        thinAnswered |= done.Result.Kind == ActionKind.Done;
+        if (done.FailedNotes > 0 && !done.Result.HasRecoveryDetails)
+        {
+            statusId = Bar.Show([(done.Result.Text, "accent"), (DesktopActions.NotThinnedText(done.FailedNotes), "red")]);
+        }
+        else
+        {
+            ShowStatus(done.Result.Text, done.Result.Kind == ActionKind.Done && done.FailedNotes == 0 ? "accent" : "red", done.Result);
+        }
+    }
+
     private void ShowProtection(ActionResult result) =>
         ShowStatus(DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red", result);
 
@@ -4797,7 +4932,7 @@ else
     private void ActivatePane(bool left)
     {
         if (otherName is null || left == activeLeft || running || discarding || deleting || marking || unsealing || sharing
-            || renameAsk is not null || restoring is not null || imageDelete is not null || paletteOpen || switcherOpen)
+            || renameAsk is not null || restoring is not null || imageDelete is not null || thinPreview is not null || paletteOpen || switcherOpen)
         {
             quietEvent = true;
             return;
@@ -4811,7 +4946,7 @@ else
     private async Task ClosePane(bool left)
     {
         if (otherName is null || running || discarding || deleting || marking || unsealing || sharing || renameAsk is not null
-            || restoring is not null || imageDelete is not null)
+            || restoring is not null || imageDelete is not null || thinPreview is not null)
         {
             return;
         }

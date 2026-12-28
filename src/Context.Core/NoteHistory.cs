@@ -63,6 +63,45 @@ internal enum VersionChange
     InvalidName,
 }
 
+/// <summary>One note whose history would lose versions by age: the note and how many would go.</summary>
+internal sealed record ThinnableNote
+{
+    public ThinnableNote(NoteInfo note, bool sensitive, int count)
+    {
+        Note = note;
+        Sensitive = sensitive;
+        Count = count;
+    }
+
+    public NoteInfo Note { get; }
+
+    /// <summary>True for a sensitive note, whose versions are sealed.</summary>
+    public bool Sensitive { get; }
+
+    /// <summary>How many of its versions would go.</summary>
+    public int Count { get; }
+
+    public override string ToString() => nameof(ThinnableNote);
+}
+
+/// <summary>What thinning every note by age would remove at one moment (<see cref="NoteHistory.Thinnable"/>).</summary>
+internal sealed record ThinnableHistory
+{
+    public ThinnableHistory(DateTime asOfUtc, IReadOnlyList<ThinnableNote> notes)
+    {
+        AsOfUtc = asOfUtc;
+        Notes = notes;
+    }
+
+    /// <summary>The time the versions' ages were counted from; <see cref="NoteHistory.ThinByAge"/> takes the same one.</summary>
+    public DateTime AsOfUtc { get; }
+
+    /// <summary>The notes that would lose at least one version: the plain ones in list order, then the sensitive ones.</summary>
+    public IReadOnlyList<ThinnableNote> Notes { get; }
+
+    public override string ToString() => nameof(ThinnableHistory);
+}
+
 /// <summary>
 /// The kept versions of notes. A note <c>&lt;folder&gt;/&lt;Title&gt;.md</c> keeps its versions as
 /// <c>&lt;folder&gt;/.history/&lt;Title&gt;/&lt;id&gt;.md</c>, a sensitive <c>&lt;root&gt;/&lt;Title&gt;.ctxs</c> as
@@ -71,8 +110,9 @@ internal enum VersionChange
 /// <c>&lt;id&gt;!&lt;encoded name&gt;.md</c> or <c>&lt;id&gt;!~&lt;sealed title&gt;.ctxs</c> (never a name, which would be
 /// readable). Each note keeps at most <see cref="MaxVersionsPerNote"/> unprotected versions and
 /// <see cref="MaxBytesPerNote"/> bytes of them; besides those the user can protect up to
-/// <see cref="MaxProtectedPerNote"/>, which are never removed by these limits. Links and reparse points are never
-/// followed or written through.
+/// <see cref="MaxProtectedPerNote"/>, which are never removed by these limits. Once the user agreed to it, the unprotected
+/// versions are also thinned out by age: all of the last 7 days stay, one per day for 3 months and one per week before
+/// that. Links and reparse points are never followed or written through.
 /// </summary>
 internal sealed partial class NoteHistory
 {
@@ -107,6 +147,12 @@ internal sealed partial class NoteHistory
 
     private const int MaxSameMillisecond = 1000;
 
+    // The zones of thinning by age: every version of the last days stays, then the newest of each day for some calendar
+    // months, then the newest of each week.
+    private const int AllVersionsDays = 7;
+
+    private const int DailyMonths = 3;
+
     // Orders versions by their time, then their -n counter (ascending: oldest first).
     private static readonly Comparer<Entry> ByAge = Comparer<Entry>.Create((a, b) =>
     {
@@ -120,11 +166,20 @@ internal sealed partial class NoteHistory
 
     private readonly NoteStore store;
     private readonly Func<DateTime> utcNow;
+    private readonly Func<bool>? agreed;
+    private readonly TimeZoneInfo zone;
 
-    public NoteHistory(NoteStore store, Func<DateTime> utcNow)
+    /// <summary>
+    /// <paramref name="agreed"/> says whether the user agreed to thinning by age; it is asked each time a version was
+    /// kept, and without it nothing is thinned by age. <paramref name="zone"/> (UTC when not given) says which day a
+    /// version belongs to.
+    /// </summary>
+    public NoteHistory(NoteStore store, Func<DateTime> utcNow, Func<bool>? agreed = null, TimeZoneInfo? zone = null)
     {
         this.store = store;
         this.utcNow = utcNow;
+        this.agreed = agreed;
+        this.zone = zone ?? TimeZoneInfo.Utc;
     }
 
     /// <summary>
@@ -132,8 +187,9 @@ internal sealed partial class NoteHistory
     /// <paramref name="notePath"/>: plain as <c>&lt;id&gt;.md</c>, or with <paramref name="sealedTitle"/> as
     /// <c>&lt;id&gt;~&lt;sealedTitle&gt;.ctxs</c>, with <see cref="FileMode.CreateNew"/> and mode <c>0600</c> off
     /// Windows. The id comes from the clock; a taken id gets <c>-1</c>, <c>-2</c>, ... Writes nothing and returns
-    /// <c>null</c> when the newest version of the same kind holds the same bytes. Then removes the oldest unprotected
-    /// versions until the caps hold, never a protected one or the one just written. Throws
+    /// <c>null</c> when the newest version of the same kind holds the same bytes. Then removes unprotected
+    /// versions until the caps hold, the oldest first or, once the user agreed, by age (see <see cref="Thinnable"/>),
+    /// never a protected one or the one just written. Throws
     /// <see cref="ArgumentException"/> for a <paramref name="sealedTitle"/> that is not a stored file stem (nothing
     /// written) and <see cref="NoteHistoryException"/> when the version can't be written.
     /// </summary>
@@ -463,6 +519,105 @@ internal sealed partial class NoteHistory
             throw new NoteHistoryException();
         }
     }
+
+    /// <summary>
+    /// What thinning by age would remove now from every note, plain and sensitive, whether or not the user agreed.
+    /// Reads only file names and lengths, never a version's content. In the time zone of this history all unprotected
+    /// versions of the last 7 days stay, the newest of each day for 3 months and the newest of each week (from Monday)
+    /// before that. Where a note is still over <see cref="MaxVersionsPerNote"/> or <see cref="MaxBytesPerNote"/>, the
+    /// last 7 days go down to one per day, then the daily versions to one per week, then the oldest go, one at a time and
+    /// only until the limits hold. A note whose history can't be read is left out.
+    /// </summary>
+    public ThinnableHistory Thinnable()
+    {
+        DateTime asOfUtc = utcNow();
+        List<ThinnableNote> found = [];
+        foreach ((NoteInfo note, bool sensitive) in store.List().Select(n => (n, false))
+            .Concat(store.ListSensitive().Select(n => (n, true))))
+        {
+            try
+            {
+                int count = DeviceNames.IsDevicePath(note.Path) ? 0 : ByAgeOf(note.Path, asOfUtc, null).Count;
+                if (count == 0)
+                {
+                    continue;
+                }
+
+                if (!sensitive)
+                {
+                    RequirePlainOwner(note.Path, null);
+                }
+
+                found.Add(new ThinnableNote(note, sensitive, count));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Its versions can't be listed or have no clear owner, so none of them would go.
+            }
+        }
+
+        return new ThinnableHistory(asOfUtc, found);
+    }
+
+    /// <summary>
+    /// Removes what <see cref="Thinnable"/> counts for <paramref name="note"/> at <paramref name="asOfUtc"/>; only for a
+    /// user who agreed. With <paramref name="edit"/> (a plain note) all of it goes or, when this throws
+    /// <see cref="NoteHistoryException"/>, nothing. Without it each version goes on its own: false when one could not be
+    /// removed, while the others went. <paramref name="removed"/> says how many went.
+    /// </summary>
+    public bool ThinByAge(NoteInfo note, DateTime asOfUtc, out int removed, NoteFileEdit? edit = null)
+    {
+        removed = 0;
+        try
+        {
+            if (edit is null && !store.Contains(note.Path))
+            {
+                throw new NoteHistoryException();
+            }
+            if (KindOf(note.Path) == PlainExtension)
+            {
+                RequirePlainOwner(note.Path, edit);
+                edit?.BeforeCommit(() => RequirePlainOwner(note.Path, edit));
+            }
+
+            IReadOnlyList<Entry> going = ByAgeOf(note.Path, asOfUtc, edit);
+            if (edit is not null)
+            {
+                foreach (Entry entry in going)
+                {
+                    RemoveVersion(entry, edit);
+                }
+
+                edit.Commit();
+                removed = going.Count;
+                return true;
+            }
+
+            bool complete = true;
+            foreach (Entry entry in going)
+            {
+                try
+                {
+                    RemoveVersion(entry, null);
+                    removed++;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    complete = false;
+                }
+            }
+
+            return complete;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException && e is not NoteHistoryException)
+        {
+            throw new NoteHistoryException();
+        }
+    }
+
+    // What thinning by age removes from the note's versions of its own kind.
+    private List<Entry> ByAgeOf(string notePath, DateTime asOfUtc, NoteFileEdit? edit) =>
+        PlanByAge(Unprotected(FolderFor(notePath), KindOf(notePath), edit), null, asOfUtc, zone);
 
     /// <summary>
     /// Removes the versions of the note at <paramref name="notePath"/> (only those with <paramref name="extension"/>,
@@ -929,40 +1084,107 @@ internal sealed partial class NoteHistory
     [GeneratedRegex(@"^([0-9]{8}T[0-9]{9}Z)(?:-([1-9][0-9]{0,5}))?$", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();
 
-    // Removes the oldest unprotected versions until at most MaxVersionsPerNote of them are left and they take at most
-    // MaxBytesPerNote; a protected version and the version kept are never removed.
-    private static void Prune(string folder, string kept, NoteFileEdit? edit, string extension)
+    // The unprotected versions of one kind in a note's history folder, oldest first.
+    private static List<Entry> Unprotected(string folder, string extension, NoteFileEdit? edit) =>
+        ListFolder(folder, extension, edit).Where(e => !e.Version.Protected).OrderBy(e => e, ByAge).ToList();
+
+    // After a version was kept: removes unprotected versions of its kind by age when the user agreed to that, else the
+    // oldest until the limits hold. A protected version and the version kept are never removed.
+    private void Prune(string folder, string kept, NoteFileEdit? edit, string extension)
     {
-        List<Entry> oldestFirst = ListFolder(folder, extension, edit)
-            .Where(e => !e.Version.Protected).OrderBy(e => e, ByAge).ToList();
-        int count = oldestFirst.Count;
-        long total = oldestFirst.Sum(e => e.Version.Length);
-        foreach (Entry entry in oldestFirst)
+        List<Entry> oldestFirst = Unprotected(folder, extension, edit);
+        List<Entry> going = agreed?.Invoke() == true
+            ? PlanByAge(oldestFirst, kept, utcNow(), zone)
+            : PlanOldest(oldestFirst, kept);
+        foreach (Entry entry in going)
         {
-            if (count <= MaxVersionsPerNote && total <= MaxBytesPerNote)
-            {
-                break;
-            }
-
-            if (string.Equals(entry.Version.Id, kept, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            long length = entry.Version.Length;
-            if (edit is null)
-            {
-                File.Delete(entry.Path);
-            }
-            else
-            {
-                edit.Reserve(ReservationPath(folder, entry.Version.Id));
-                edit.Discard(entry.Path);
-            }
-            count--;
-            total -= length;
+            RemoveVersion(entry, edit);
         }
     }
+
+    private static void RemoveVersion(Entry entry, NoteFileEdit? edit)
+    {
+        if (edit is null)
+        {
+            File.Delete(entry.Path);
+            return;
+        }
+
+        edit.Reserve(ReservationPath(Path.GetDirectoryName(entry.Path)!, entry.Version.Id));
+        edit.Discard(entry.Path);
+    }
+
+    // The oldest versions that must go until at most MaxVersionsPerNote are left and they take at most MaxBytesPerNote.
+    private static List<Entry> PlanOldest(List<Entry> oldestFirst, string kept)
+    {
+        List<Entry> left = [.. oldestFirst];
+        List<Entry> going = [];
+        TakeUntilWithinLimits(left, going, oldestFirst.Where(e => !IsKept(e, kept)));
+        return going;
+    }
+
+    // The one plan of thinning by age, for the preview, the first thinning and every prune after it. It looks only at
+    // each version's time and length. The newest version and the one just kept (if any) always stay.
+    private static List<Entry> PlanByAge(List<Entry> oldestFirst, string? kept, DateTime nowUtc, TimeZoneInfo zone)
+    {
+        if (oldestFirst.Count == 0)
+        {
+            return [];
+        }
+
+        DateOnly today = DayOf(nowUtc, zone);
+        DateOnly firstRecent = today.AddDays(-AllVersionsDays);
+        DateOnly firstDaily = today.AddMonths(-DailyMonths);
+        List<Entry> recent = [];
+        List<Entry> daily = [];
+        List<Entry> weekly = [];
+        foreach (Entry entry in oldestFirst)
+        {
+            DateOnly day = DayOf(entry.Version.SavedUtc, zone);
+            (day >= firstRecent ? recent : day >= firstDaily ? daily : weekly).Add(entry);
+        }
+
+        Entry newest = oldestFirst[^1];
+        bool MayGo(Entry entry) => entry != newest && !IsKept(entry, kept);
+
+        List<Entry> going = [.. NotNewestOf(weekly, WeekOf).Concat(NotNewestOf(daily, Day)).Where(MayGo)];
+        List<Entry> left = oldestFirst.Except(going).ToList();
+        TakeUntilWithinLimits(left, going, NotNewestOf(recent, Day).Where(MayGo));
+        TakeUntilWithinLimits(left, going, NotNewestOf(daily.Except(going).ToList(), WeekOf).Where(MayGo));
+        TakeUntilWithinLimits(left, going, left.Where(MayGo).ToList());
+        return going;
+
+        int Day(Entry entry) => DayOf(entry.Version.SavedUtc, zone).DayNumber;
+
+        // Day 0 (0001-01-01) was a Monday, so every seven days from there are a week from Monday.
+        int WeekOf(Entry entry) => Day(entry) / 7;
+    }
+
+    // Moves the candidates, in their order, from left to going until the limits hold.
+    private static void TakeUntilWithinLimits(List<Entry> left, List<Entry> going, IEnumerable<Entry> candidates)
+    {
+        long total = left.Sum(e => e.Version.Length);
+        foreach (Entry entry in candidates)
+        {
+            if (left.Count <= MaxVersionsPerNote && total <= MaxBytesPerNote)
+            {
+                return;
+            }
+
+            left.Remove(entry);
+            going.Add(entry);
+            total -= entry.Version.Length;
+        }
+    }
+
+    // The versions (given and returned oldest first) that a newer one of the same period follows.
+    private static IEnumerable<Entry> NotNewestOf(List<Entry> oldestFirst, Func<Entry, int> period) =>
+        oldestFirst.Where((entry, i) => i + 1 < oldestFirst.Count && period(oldestFirst[i + 1]) == period(entry));
+
+    private static bool IsKept(Entry entry, string? kept) => string.Equals(entry.Version.Id, kept, StringComparison.Ordinal);
+
+    private static DateOnly DayOf(DateTime utc, TimeZoneInfo zone) =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone));
 
     private sealed record Entry(string Path, NoteVersion Version, int Sequence, string Extension);
 }

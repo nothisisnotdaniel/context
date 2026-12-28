@@ -332,7 +332,8 @@ internal sealed record BackupSetting
 /// <c>"devOps":{"enabled":true|false,"url":"…"}</c> (<see cref="ReadDevOps"/>, never the token); job 1087 adds
 /// <c>"ai":{"enabled":true|false,"model":"…"}</c> (<see cref="ReadAi"/>, never the key); job 1062 adds
 /// <c>"changelog":{"lastSeen":"X.Y.Z"}</c> (<see cref="ReadChangelogSeen"/>); job 1079 adds
-/// <c>"backup":{"folder":"…","last":"yyyy-MM-ddTHH:mm:ssZ"}</c> (<see cref="ReadBackup"/>). Read through
+/// <c>"backup":{"folder":"…","last":"yyyy-MM-ddTHH:mm:ssZ"}</c> (<see cref="ReadBackup"/>); job 1092 adds
+/// <c>"history":{"thinByAge":true|false}</c> (<see cref="ReadThinByAge"/>). Read through
 /// <see cref="BoundedFile"/>; written as UTF-8 without BOM through a temp file and a move, keeping every other property
 /// (an older <c>dayEnd</c> property is never read and stays as it is).
 /// </summary>
@@ -383,6 +384,8 @@ internal sealed class SettingsStore
     private const string LastSeenKey = "lastSeen";
     private const string BackupKey = "backup";
     private const string LastKey = "last";
+    private const string HistoryKey = "history";
+    private const string ThinByAgeKey = "thinByAge";
     private const string LastFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
     /// <summary>The longest screenshot folder path.</summary>
@@ -677,6 +680,61 @@ internal sealed class SettingsStore
         }
 
         section[LastSeenKey] = version.ToString(3);
+        Write(document);
+    }
+
+    /// <summary>
+    /// The user's answer to thinning out note versions by age (job 1092), <c>"history":{"thinByAge":true|false}</c>, or
+    /// <c>null</c> when it is missing or no boolean: not answered. Throws <see cref="SettingsStoreException"/> only when
+    /// the file itself can't be read or isn't a JSON object.
+    /// </summary>
+    public bool? ReadThinByAge()
+    {
+        if (!ReadRoot().TryGetPropertyValue(HistoryKey, out JsonNode? node) || node is not JsonObject section
+            || !section.TryGetPropertyValue(ThinByAgeKey, out JsonNode? answer))
+        {
+            return null;
+        }
+
+        return answer?.GetValueKind() switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// Whether the user agreed to thinning by age; the check <see cref="NoteHistory"/> asks. Never throws: a file that
+    /// can't be read counts as not agreed.
+    /// </summary>
+    public bool AgreedToThinByAge()
+    {
+        try
+        {
+            return ReadThinByAge() == true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Writes <c>"thinByAge":<paramref name="agreed"/></c> into <c>history</c>, keeping every other property, creating the
+    /// root folder if needed. Throws like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveThinByAge(bool agreed)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        if (!document.TryGetPropertyValue(HistoryKey, out JsonNode? node) || node is not JsonObject section)
+        {
+            section = new JsonObject();
+            document[HistoryKey] = section;
+        }
+
+        section[ThinByAgeKey] = agreed;
         Write(document);
     }
 

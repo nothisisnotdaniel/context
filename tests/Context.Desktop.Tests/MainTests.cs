@@ -2569,6 +2569,32 @@ public sealed class MainTests : IDisposable
         Assert.Contains("<h1>Meeting 1</h1>", File.ReadAllText(data.Outside("m1.html")), StringComparison.Ordinal);
     }
 
+    // 1092 AC-13: after Not now, History's Thin out by age… opens the preview of the whole graph; with nothing to remove
+    // it says so, agreeing still works, and the button goes.
+    [Fact]
+    public async Task History_ThinOutByAge_OpensThePreview_AgreeingRemovesTheButton()
+    {
+        data.WriteNote("Plan", "now\n");
+        WriteHistoryVersion("Plan", "20261029T090000000Z", "old\n");
+        new SettingsStore(data.Root).SaveThinByAge(false);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await ChooseAsync(cut, "history");
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("button.thin-history")), Wait);
+
+        await StaleClick.ClickAsync(cut, "button.thin-history");
+
+        cut.WaitForAssertion(() => Assert.Equal("Nothing would go now.", cut.Find(".history-thin-nothing").TextContent), Wait);
+        Assert.Equal("Thin out old note versions by age?", cut.Find(".dialog .question").TextContent.Trim());
+        await StaleClick.ClickAsync(cut, ".dialog button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("button.thin-history")), Wait);
+        Assert.NotEmpty(cut.FindAll(".history-panel"));
+        Assert.True(new SettingsStore(data.Root).AgreedToThinByAge());
+        Assert.True(File.Exists(Path.Combine(data.Root, ".history", "Plan", "20261029T090000000Z.md")));
+    }
+
     // 174 AC-12: History shows the panel under the editor and hides it again; another note starts without it.
     [Fact]
     public async Task History_Button_TogglesThePanel()
