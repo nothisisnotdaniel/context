@@ -39,7 +39,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   10.0.14 for `context.db` (referenced by `Context.Core` only; it reaches the command-line tool and the desktop
   through the project reference); `Anthropic` 13.25.0 (Apache-2.0, Core, named only in `ClaudeClient.cs`; every AI
   request goes through `AiRequests`, see [docs/ai.md](docs/ai.md)). The command-line tool's only package is
-  `ModelContextProtocol.Core` 2.4.1 (Apache-2.0, the official MCP SDK for `context mcp`, see [docs/mcp.md](docs/mcp.md)). Tests: xUnit.
+  `ModelContextProtocol.Core` 2.4.1 (Apache-2.0, the official MCP SDK for `context mcp`, see
+  [docs/mcp.md](docs/mcp.md)). Tests: xUnit.
   Desktop: `Photino.Blazor` 4.0.13 (Apache-2.0; Blazor in the OS web view: WebView2 / WKWebView), `Context.Desktop`
   only; its tests use `bunit` 2.13.3 and `Jint` 4.17.0 (BSD-2, test project only; runs the editor bundle).
   The desktop tests pin `Microsoft.Extensions.Validation` 10.0.16 directly (security fix GHSA-rqwp-67g9-2w53 of

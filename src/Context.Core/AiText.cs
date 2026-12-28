@@ -16,8 +16,9 @@ internal static class AiText
 
     /// <summary>
     /// Turns <c>\r\n</c> into <c>\n</c> and a tab into 4 spaces, and removes every other control character, everything
-    /// <see cref="SafeText.IsInvisible"/> names, U+200D, every variation selector and the characters that show as
-    /// blank without being a space. All other characters are kept.
+    /// <see cref="SafeText.IsInvisible"/> names, U+200D, every variation selector, the code points
+    /// reserved for invisible characters and the characters that show as blank without being a space. All other
+    /// characters are kept.
     /// </summary>
     public static string Clean(string text)
     {
@@ -55,11 +56,15 @@ internal static class AiText
     }
 
     // Characters SafeText keeps (emoji need some of them) that a preview can't show: the zero width joiner, the
-    // variation selectors (three blocks) and the blank fillers.
+    // variation selectors (FE00 to FE0F, the Mongolian ones and those in plane 14), the blank fillers with the blank
+    // braille pattern, and the code points Unicode keeps free for more invisible characters.
     private static bool IsHidden(int codePoint) => codePoint is
         0x200D
         or (>= 0xFE00 and <= 0xFE0F)
-        or (>= 0xE0100 and <= 0xE01EF)
+        or (>= 0xE0000 and <= 0xE0FFF)
+        or (>= 0xFFF0 and <= 0xFFF8)
+        or 0x2065
+        or 0x2800
         or (>= 0x180B and <= 0x180F)
         or 0x034F
         or 0x115F

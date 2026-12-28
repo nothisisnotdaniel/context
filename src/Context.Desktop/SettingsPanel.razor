@@ -945,6 +945,7 @@
         _ = LoadPro();
         _ = LoadDevOpsSetting();
         _ = LoadAiSetting();
+        _ = FollowAiTest();
         return Load();
     }
 
@@ -1147,6 +1148,24 @@
         }
     }
 
+    // A test request sent before Settings was closed and opened again: waits for its end like the panel that sent it,
+    // which also shows how it ended.
+    private async Task FollowAiTest()
+    {
+        if (State.AiTest is not { IsCompleted: false } running)
+        {
+            return;
+        }
+
+        aiSending = true;
+        await running;
+        aiSending = false;
+        if (!Disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
     private static string AiKeyStateText(AiKeyState key) => key switch
     {
         AiKeyState.Stored => AiKeyStoredText,
@@ -1299,8 +1318,8 @@
         aiAsked = prepared.Preview is { } preview ? new AskedAiRequest(preview) : null;
     }
 
-    // The dialog's Send. The panel stays usable while the request runs (it doesn't set busy); a panel closed meanwhile
-    // shows nothing any more.
+    // The dialog's Send. The panel stays usable while the request runs (it doesn't set busy). The result goes
+    // to the window's status bar, so it shows also when Settings was closed meanwhile.
     private async Task AiTestConfirmed(Confirmation confirmed)
     {
         if (aiAsked is not { } asked || aiSending)
@@ -1310,6 +1329,8 @@
 
         aiAsked = null;
         aiSending = true;
+        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        State.AiTest = ended.Task;
         AiResult result;
         try
         {
@@ -1318,11 +1339,7 @@
         finally
         {
             aiSending = false;
-        }
-
-        if (Disposed)
-        {
-            return;
+            ended.SetResult();
         }
 
         if (result.Refusal is { } refusal)

@@ -3157,6 +3157,12 @@ internal sealed class DesktopState
     public ILicenceStore? ClaudeKey { get; init; }
 
     /// <summary>
+    /// Ends when the test request of Settings that was sent last has ended; <c>null</c> when none was sent. It is kept
+    /// here so that Settings, closed and opened again meanwhile, still shows that it runs.
+    /// </summary>
+    public Task? AiTest { get; set; }
+
+    /// <summary>
     /// The preview of <paramref name="request"/> to ask the user about, or why it can't be sent (job 1087), off the
     /// calling thread, since it reads notes and maybe a Keychain item. Sends nothing, never throws.
     /// </summary>

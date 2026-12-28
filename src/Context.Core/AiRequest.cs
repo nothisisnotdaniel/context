@@ -138,7 +138,9 @@ internal enum AiFailure
     /// <summary>The reply was cut off (stop reason <c>max_tokens</c> or <c>model_context_window_exceeded</c>).</summary>
     CutOff,
 
-    /// <summary>Anything else: a redirect, another status or stop reason, a bad body, a reply without text.</summary>
+    /// <summary>
+    /// Anything else: a redirect, another status or stop reason, a bad or too long body, a reply without text.
+    /// </summary>
     Failed,
 }
 

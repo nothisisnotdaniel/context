@@ -1023,9 +1023,28 @@ input[type="checkbox"]:disabled {
     margin: 0 0 16px;
 }
 
-/* Job 1087: what an AI request sends. The text and the note names scroll in their own boxes, so the buttons below
-   stay in view however long they are. */
+/* Job 1087: what an AI request sends. The text and the note names scroll in their own boxes, and in a small window
+   the text's box shrinks, so the buttons below stay in view however long they are. */
+.dialog:has(> .ai-request) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 16px);
+}
+
+.dialog:has(> .ai-request) > .question,
+.dialog:has(> .ai-request) > .dialog-buttons {
+    flex: none;
+}
+
+.dialog > .ai-request {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+}
+
 .dialog .ai-request p {
+    flex: none;
     margin: 0 0 6px;
     overflow-wrap: anywhere;
 }
@@ -1040,12 +1059,15 @@ input[type="checkbox"]:disabled {
 }
 
 .dialog .ai-request-notes {
+    flex: none;
     max-height: 12vh;
     padding: 6px 10px 6px 26px;
 }
 
 .dialog .ai-request-text {
+    flex: 0 1 auto;
     max-height: 35vh;
+    min-height: 0;
     padding: 8px 10px;
     white-space: pre-wrap;
 }

@@ -352,9 +352,10 @@ public sealed class AiSettingsTests : IDisposable
         Assert.False(cut.Find("button.ai-test").HasAttribute("disabled"));
     }
 
-    // AC-16: Settings closed while a request runs: the answer throws nothing and shows nothing.
+    // AC-5, AC-16: Settings closed while a request runs throws nothing; opened again it shows the request still runs, and
+    // the status bar says how it ended.
     [Fact]
-    public async Task TestRequest_PanelClosedMeanwhile_NothingThrown()
+    public async Task TestRequest_PanelClosedMeanwhile_ReopenedShowsItRunning()
     {
         TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<HttpResponseMessage> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -367,12 +368,17 @@ public sealed class AiSettingsTests : IDisposable
         Assert.Equal("typed-not-saved", TypedKey(cut));
 
         cut.Instance.Dispose();
-        string before = data.StatusBar.Text;
+        Assert.Equal(string.Empty, TypedKey(cut));
+        IRenderedComponent<SettingsPanel> again = data.Bunit.Render<SettingsPanel>();
+        again.WaitForAssertion(() => Assert.Equal(SettingsPanel.AiWaitingText, again.Find("p.ai-waiting").TextContent), Wait);
+        Assert.True(again.Find("button.ai-test").HasAttribute("disabled"));
+
         answer.SetResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
         await click.WaitAsync(Wait);
 
-        Assert.Equal(before, data.StatusBar.Text);
-        Assert.Equal(string.Empty, TypedKey(cut));
+        Assert.Equal(DesktopText.AiFailureText(AiFailure.ServerError), data.StatusBar.Text);
+        again.WaitForAssertion(() => Assert.Equal(string.Empty, again.Find("p.ai-waiting").TextContent), Wait);
+        Assert.False(again.Find("button.ai-test").HasAttribute("disabled"));
     }
 
     private static FakeHttpHandler Held(TaskCompletionSource started, TaskCompletionSource<HttpResponseMessage> answer) =>
@@ -421,12 +427,14 @@ public sealed class AiSettingsTests : IDisposable
         Assert.Contains("overflow: auto;", shared, StringComparison.Ordinal);
         Assert.Contains("max-height: 35vh;", text, StringComparison.Ordinal);
         Assert.Contains("white-space: pre-wrap;", text, StringComparison.Ordinal);
+        Assert.Contains("min-height: 0;", text, StringComparison.Ordinal);
+        Assert.Contains("max-height: calc(100vh - 16px);", Rule(css, ".dialog:has(> .ai-request)", "*/\n"), StringComparison.Ordinal);
         Assert.Contains("max-height: 12vh;", Rule(css, ".dialog .ai-request-notes"), StringComparison.Ordinal);
     }
 
-    private static string Rule(string css, string selector)
+    private static string Rule(string css, string selector, string before = "\n\n")
     {
-        Match match = Regex.Match(css, @"(?<=\n\n)" + Regex.Escape(selector) + @" \{\n(.*?)\n\}", RegexOptions.Singleline);
+        Match match = Regex.Match(css, "(?<=" + Regex.Escape(before) + ")" + Regex.Escape(selector) + @" \{\n(.*?)\n\}", RegexOptions.Singleline);
         Assert.True(match.Success, selector);
         return match.Groups[1].Value;
     }

@@ -196,10 +196,21 @@ internal sealed class AiRequests
             return AiRefusal.SealedSource;
         }
 
-        Dictionary<string, bool> known = new(StringComparer.Ordinal);
         try
         {
             IReadOnlyList<NoteInfo> listed = notes.List();
+            Dictionary<string, bool> known = new(StringComparer.Ordinal);
+            bool IsPrivateName(string name)
+            {
+                if (!known.TryGetValue(name, out bool isPrivate))
+                {
+                    isPrivate = listed.Where(n => n.Name == name).Any(n => PrivateText.IsPrivateNote(notes.Read(n)));
+                    known[name] = isPrivate;
+                }
+
+                return isPrivate;
+            }
+
             foreach (NoteInfo source in sources)
             {
                 if (!listed.Any(n => n.Name == source.Name && n.Path == source.Path))
@@ -207,18 +218,9 @@ internal sealed class AiRequests
                     return AiRefusal.UnreadableSource;
                 }
 
-                foreach (NoteInfo note in listed.Where(n => IsSameOrAbove(n.Name, source.Name)))
+                if (PrivateText.IsPrivateName(source.Name, IsPrivateName))
                 {
-                    if (!known.TryGetValue(note.Path, out bool isPrivate))
-                    {
-                        isPrivate = PrivateText.IsPrivateNote(notes.Read(note));
-                        known[note.Path] = isPrivate;
-                    }
-
-                    if (isPrivate)
-                    {
-                        return AiRefusal.PrivateSource;
-                    }
+                    return AiRefusal.PrivateSource;
                 }
             }
 
@@ -229,8 +231,4 @@ internal sealed class AiRequests
             return AiRefusal.UnreadableSource;
         }
     }
-
-    private static bool IsSameOrAbove(string name, string source) =>
-        source.StartsWith(name, StringComparison.Ordinal)
-        && (source.Length == name.Length || source[name.Length] == '/');
 }

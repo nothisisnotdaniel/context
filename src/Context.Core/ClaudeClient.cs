@@ -15,6 +15,12 @@ internal sealed class ClaudeClient
     /// <summary>The only host the key and a text ever go to.</summary>
     public const string Address = "https://api.anthropic.com";
 
+    /// <summary>
+    /// The most bytes of an answer that are read (4 MiB), error answers too; a longer one is
+    /// <see cref="AiFailure.Failed"/>. The longest reply of a model takes far less.
+    /// </summary>
+    public const int MaxBodyBytes = 4 * 1024 * 1024;
+
     private readonly HttpMessageHandler handler;
     private readonly TimeSpan timeout;
 
@@ -30,7 +36,10 @@ internal sealed class ClaudeClient
     /// </summary>
     public static SocketsHttpHandler CreateHandler() => DevOpsLookup.CreateHandler();
 
-    /// <summary>The package's client for one request. Every option it would read from the environment is set.</summary>
+    /// <summary>
+    /// The package's client for one request. Every option it would read from the environment is set, except
+    /// <c>ANTHROPIC_CUSTOM_HEADERS</c>: that variable can still add headers, but change neither host nor body.
+    /// </summary>
     internal static AnthropicClient CreateClient(HttpMessageHandler handler, string key, TimeSpan timeout) =>
         new AnthropicClient
         {
@@ -50,9 +59,10 @@ internal sealed class ClaudeClient
     {
         // The package's timeout may end with the headers; this one covers the body too.
         using CancellationTokenSource limit = new CancellationTokenSource(timeout);
+        CappedHandler capped = new CappedHandler(handler);
         try
         {
-            using AnthropicClient client = CreateClient(handler, key, timeout);
+            using AnthropicClient client = CreateClient(capped, key, timeout);
             MessageCreateParams parameters = new MessageCreateParams
             {
                 Model = model.Id,
@@ -61,6 +71,10 @@ internal sealed class ClaudeClient
             };
             Message message = await client.Messages.Create(parameters, limit.Token).ConfigureAwait(false);
             return ReplyOf(message);
+        }
+        catch (Exception) when (capped.Exceeded)
+        {
+            return new AiReply(AiFailure.Failed);
         }
         catch (Exception) when (limit.IsCancellationRequested)
         {
@@ -121,4 +135,58 @@ internal sealed class ClaudeClient
         >= 500 and <= 599 => AiFailure.ServerError,
         _ => AiFailure.Failed,
     };
+
+    /// <summary>
+    /// Reads each answer itself, at most <see cref="MaxBodyBytes"/> of it, before the package sees it, because the
+    /// package reads a body of any size. A longer one throws and sets <see cref="Exceeded"/>. Made for one request and
+    /// never disposed, since that would dispose the app's handler too.
+    /// </summary>
+    private sealed class CappedHandler : DelegatingHandler
+    {
+        public CappedHandler(HttpMessageHandler inner)
+            : base(inner)
+        {
+        }
+
+        /// <summary>True once an answer was longer than allowed.</summary>
+        public bool Exceeded { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            HttpResponseMessage response = await base.SendAsync(request, cancel).ConfigureAwait(false);
+            try
+            {
+                using HttpContent content = response.Content;
+                ByteArrayContent read = new ByteArrayContent(await ReadBody(content, cancel).ConfigureAwait(false));
+                read.Headers.ContentType = content.Headers.ContentType;
+                response.Content = read;
+                return response;
+            }
+            catch (Exception)
+            {
+                response.Dispose();
+                throw;
+            }
+        }
+
+        private async Task<byte[]> ReadBody(HttpContent content, CancellationToken cancel)
+        {
+            await using Stream stream = await content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+            using MemoryStream body = new MemoryStream();
+            byte[] buffer = new byte[16 * 1024];
+            int read;
+            while ((read = await stream.ReadAsync(buffer, cancel).ConfigureAwait(false)) > 0)
+            {
+                if (body.Length + read > MaxBodyBytes)
+                {
+                    Exceeded = true;
+                    throw new InvalidDataException("The answer is too long.");
+                }
+
+                body.Write(buffer, 0, read);
+            }
+
+            return body.ToArray();
+        }
+    }
 }

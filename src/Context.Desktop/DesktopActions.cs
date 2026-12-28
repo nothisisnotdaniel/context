@@ -535,7 +535,7 @@ internal sealed class DesktopActions
     public const string AiOffText = "AI off in this graph.";
     public const string AiKeySavedText = "Claude API key saved.";
     public const string AiKeyRefusedText =
-        "A Claude API key is 1 to 256 letters, digits and signs without spaces. Type it again.";
+        "A Claude API key is 1 to 256 letters, digits and signs without spaces. Check it and try again.";
     public const string AiSharedHostText =
         "The key is stored only when Context runs as its own app, not through dotnet.";
     public const string AiKeyNotSavedText = "Can't save the key in the key store.";

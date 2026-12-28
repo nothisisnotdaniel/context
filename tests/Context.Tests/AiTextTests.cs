@@ -11,6 +11,8 @@ public sealed class AiTextTests
     [InlineData("a\u200Db\uFE0Fc\uFE00d", "abcd")]
     [InlineData("a\U000E0041b\U000E0100c", "abc")]
     [InlineData("a\u3164b\u115Fc\u034Fd\uFFA0e\u180Bf", "abcdef")]
+    [InlineData("a\u2065b\uFFF0c\uFFF8d\u2800e", "abcde")]
+    [InlineData("a\U000E0000b\U000E0002c\U000E0080d\U000E01F0e\U000E0FFFf", "abcdef")]
     [InlineData("Grüße, 日本 😀 – ok\n\n- x", "Grüße, 日本 😀 – ok\n\n- x")]
     [InlineData("", "")]
     public void Clean_RemovesWhatAPreviewCantShow(string input, string expected)

@@ -307,6 +307,36 @@ public sealed class AiRequestsTests : IDisposable
         await AssertFails(FakeHttpHandler.Json(body), AiFailure.Failed);
     }
 
+    // A body without an end, a success and an error: reading stops at the limit and it is the general failure.
+    [Theory]
+    [InlineData(200)]
+    [InlineData(500)]
+    public async Task Send_OversizedBody_StopsAtTheLimit(int status)
+    {
+        EndlessStream body = new EndlessStream();
+        FakeHttpHandler http = new FakeHttpHandler((request, _) => Task.FromResult(
+            new HttpResponseMessage((HttpStatusCode)status) { RequestMessage = request, Content = new StreamContent(body) }));
+
+        await AssertFails(http, AiFailure.Failed);
+
+        Assert.InRange(body.Given, ClaudeClient.MaxBodyBytes + 1, ClaudeClient.MaxBodyBytes + (1024 * 1024));
+    }
+
+    // The limit itself still passes; one byte more doesn't.
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(1, AiFailure.Failed)]
+    public async Task Send_BodyAtTheLimit(int more, object? failure)
+    {
+        string json = ReplyJson("end_turn", TextBlock("OK")).PadRight(ClaudeClient.MaxBodyBytes + more);
+        AiRequests layer = Layer(FakeHttpHandler.Json(json));
+
+        AiResult result = await layer.SendAsync(layer.Prepare(Test()).Preview!).WaitAsync(Wait);
+
+        Assert.Equal((AiFailure?)failure, result.Reply!.Failure);
+        Assert.Equal(failure is null ? "OK" : null, result.Reply.Text);
+    }
+
     [Fact]
     public async Task Send_NoConnection_FixedFailure()
     {
@@ -421,8 +451,32 @@ public sealed class AiRequestsTests : IDisposable
         Assert.Equal([failure], logged);
     }
 
+    // A body without an end that counts the bytes it gave.
+    private sealed class EndlessStream : ReadOnlyStream
+    {
+        public long Given { get; private set; }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            token.ThrowIfCancellationRequested();
+            buffer.Span.Fill((byte)' ');
+            Given += buffer.Length;
+            return ValueTask.FromResult(buffer.Length);
+        }
+    }
+
     // A body like the network's: a read waits until it is cancelled.
-    private sealed class HangingStream : Stream
+    private sealed class HangingStream : ReadOnlyStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return 0;
+        }
+    }
+
+    // What the two share: no length, no seeking, asynchronous reads only.
+    private abstract class ReadOnlyStream : Stream
     {
         public override bool CanRead => true;
 
@@ -436,12 +490,6 @@ public sealed class AiRequestsTests : IDisposable
         {
             get => throw new NotSupportedException();
             set => throw new NotSupportedException();
-        }
-
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
-        {
-            await Task.Delay(Timeout.Infinite, token);
-            return 0;
         }
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token) =>

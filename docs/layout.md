@@ -9,8 +9,9 @@ Read this before you add or move a file in `Context.slnx`, `src/Context.Core/` o
     and public signing for all five projects (`SignAssembly`, `PublicSign`, `AssemblyOriginatorKeyFile` = `Context.snk`, `ContextPublicKey` = its hex).
   - `src/Context.Core/`: class library with the data and storage code, no UI. Its packages are
     `Microsoft.Data.Sqlite` and `Anthropic` (job 1087, only in `ClaudeClient.cs`; the AI requests in `AiRequests.cs`,
-    `AiRequest.cs`, `AiText.cs`, `AiModels.cs` and `AiKeyNames.cs`, see [ai.md](ai.md)). **No project references a terminal UI library** (`CoreDependencyTests` and
-    `DesktopDependencyTests` fail on the removed console's library: assembly, package, restored graph or a mention in `src/`).
+    `AiRequest.cs`, `AiText.cs`, `AiModels.cs` and `AiKeyNames.cs`, see [ai.md](ai.md)). **No project references a
+    terminal UI library** (`CoreDependencyTests` and `DesktopDependencyTests` fail on the removed console's library:
+    assembly, package, restored graph or a mention in `src/`).
     Types stay `internal` in `namespace Context;`; `InternalsVisibleTo` grants `Context`, `Context.Tests`,
     `Context.Desktop` and `Context.Desktop.Tests`, each by name and `PublicKey` (`Key="$(ContextPublicKey)"`; every
     assembly is public-signed with the committed `Context.snk`, see **Strong name**). `Context` grants only
