@@ -71,6 +71,19 @@ public sealed class TodoSuggestionsTests : IDisposable
         AssertNoTodoFile();
     }
 
+    // Each Add button's title says where the todo goes; the checkbox one that the due date is left out.
+    [Fact]
+    public async Task AddButtons_TitlesSayWhere()
+    {
+        IRenderedComponent<Main> cut = await OpenPlan(Answer(Reply));
+        await AskAndSend(cut);
+
+        Assert.Equal(TodoSuggestionsDialog.AddTitle, cut.Find(AddButton).GetAttribute("title"));
+        Assert.Equal(TodoSuggestionsDialog.AddToNoteTitle, cut.Find(AddToNoteButton).GetAttribute("title"));
+        Assert.Equal(TodoSuggestionsDialog.AddCheckboxTitle, cut.Find(AddCheckboxButton).GetAttribute("title"));
+        Assert.Contains("without the due date", TodoSuggestionsDialog.AddCheckboxTitle, StringComparison.Ordinal);
+    }
+
     // AC-4, AC-9: an open stored todo with the same text is left out, a done one is not. The store is read when the reply
     // arrives, so a todo added after Send counts too.
     [Fact]

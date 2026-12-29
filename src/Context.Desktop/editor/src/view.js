@@ -4602,11 +4602,21 @@ function splitSavedLines(tr, pos, lines, count) {
   return pos + first.nodeSize;
 }
 
-// Whether after is before with only the line todo (indented or not) and blank lines straight around it added.
+// Whether after is before with only the line todo (indented or not) and blank lines straight around it added. The lines
+// both texts share at the start and at the end are counted once, so a note with many lines equal to todo stays fast.
 function onlyTodoAdded(before, after, todo) {
   const old = before.split("\n");
   const lines = after.split("\n");
   const blank = line => line.trim().length === 0;
+  const shorter = Math.min(old.length, lines.length);
+  let start = 0;
+  while (start < shorter && lines[start] === old[start]) {
+    start++;
+  }
+  let end = 0;
+  while (end < shorter && lines[lines.length - 1 - end] === old[old.length - 1 - end]) {
+    end++;
+  }
   return lines.some((line, n) => {
     if (line.trimStart() !== todo) {
       return false;
@@ -4620,10 +4630,14 @@ function onlyTodoAdded(before, after, todo) {
       below++;
     }
     const rest = old.length - (lines.length - below);
-    return above <= rest
-      && lines.slice(0, above).every((text, i) => text === old[i])
-      && lines.slice(below).every((text, i) => text === old[rest + i])
-      && old.slice(above, rest).every(blank);
+    if (above > rest || above > start || lines.length - below > end) {
+      return false;
+    }
+    let left = above;
+    while (left < rest && blank(old[left])) {
+      left++;
+    }
+    return left === rest;
   });
 }
 

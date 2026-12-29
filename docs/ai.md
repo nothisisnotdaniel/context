@@ -149,7 +149,8 @@ Add to note and Add as checkbox write one line into the note instead (job 1102).
 - **Add to note** writes `- GLATER <text> due:<date>`, a todo the todo views show; **Add as checkbox** writes `- LATER <text>`,
   which stays in its note (`AiTodoSuggestions.NoteLine`). The line goes into the open editor right below the quoted line, as a
   child when that is a list item, as one undo step that is saved like typed text; `todos.json` is not touched. Then the row
-  goes, with the status `Added to the note: <text>`. Rows are locked and focused as for Add.
+  goes, with the status `Added to the note: <text>`. Rows are locked and focused as for Add. The `title` of each of the
+  three buttons says where the todo goes, and that a checkbox leaves out the due date.
 - **The quoted line** is looked up in the editor's text at the click (`AiTodoSuggestions.FindLine`): the whole line with the
   same words in the same order, compared as for the evidence. Of equal lines it is the one with as many above it as in the
   text that was sent, else the last. A changed line is not found, and nothing is written (`Main.TodoLineGoneText`).

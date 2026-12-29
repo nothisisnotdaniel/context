@@ -39,6 +39,9 @@ public sealed class TodoLineBundleTests : IClassFixture<EditorBundle>
     [InlineData("- ## Meeting\n  - k\n- q\n", 3, "- ## Meeting\n  T\n  - k\n- q\n")]
     [InlineData("- p\n\n  more\n\n  last\n", 5, "- p\n\n  more\n\n  T\n\n  last\n")]
     [InlineData("- DONE p\n- q\n", 3, "- DONE p\n  T\n- q\n")]
+    // Among lines that are the same todo already.
+    [InlineData("a\n\n" + Todo + "\n" + Todo + "\n", 3, "a\n\nT\nT\nT\n")]
+    [InlineData(Todo + "\n" + Todo + "\n" + Todo + "\n", 4, "T\nT\n  T\nT\n")]
     // A paragraph with more lines is split; a tight list stays tight.
     [InlineData("a\nb\nc\n", 3, "a\n\nT\n\nb\nc\n")]
     [InlineData("a\nb\nc\n", 4, "a\nb\n\nT\n\nc\n")]
