@@ -169,12 +169,14 @@ Enter and Alt-Enter in a bullet that has sub-bullets or a heading (job 1106, `vi
 outline and ordinary notes; the outline keys and `editorKeys` both run it before their own handling:
 
 - At the end of an expanded bullet with sub-bullets, an empty one too, the new empty bullet becomes its first
-  sub-bullet, with the caret in it; the existing sub-bullets stay below it. On a collapsed bullet the new one follows on
-  the same level (see Collapsed bullets).
+  sub-bullet, with the caret in it; the existing sub-bullets stay below it. This holds at the end of any paragraph or
+  heading above the sub-bullets, so from a bullet's first line the caret moves past a further paragraph or a code block
+  of that bullet. On a collapsed bullet the new one follows on the same level (see Collapsed bullets).
 - Enter never copies a heading to another bullet. In front of a heading the new empty bullet goes above, and the heading
   bullet keeps its heading, task state, sub-bullets and collapsed state (the caret stays in front of the heading). In
   the middle the first part keeps the heading and the second part, which takes the sub-bullets, is a paragraph
-  (`plainSecondHalf` in `splitItemCommand`).
+  (`plainSecondHalf` in `splitItemCommand`). A heading further down in its bullet is different: Enter in front of it
+  starts the new bullet at the heading itself, which takes what follows it, and the blocks above stay in the old one.
 - On an empty sub-bullet with more bullets below it on its level the key is handled and changes nothing, because moving
   it out would take the ones below along. An empty last sub-bullet still moves one level out.
 - The new bullet is plain on Enter. Alt-Enter uses the same places and makes an unchecked task of the same kind when the

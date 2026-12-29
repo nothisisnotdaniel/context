@@ -57,6 +57,7 @@ public sealed class EnterBulletBundleTests : IClassFixture<EditorBundle>
     [InlineData("- a⟦\n  1. b\n- c\n", "- a\n  1. ⟦\n  2. b\n- c\n")]
     [InlineData("- LATER a⟦\n  - LATER b\n", "- LATER a\n  - ⟦\n  - LATER b\n")]
     [InlineData("- a\n\n  more⟦\n\n  - b\n", "- a\n\n  more\n\n  - ⟦\n  - b\n")]
+    [InlineData("- a⟦\n\n  more\n\n  - b\n", "- a\n\n  more\n\n  - ⟦\n  - b\n")]
     [InlineData("- ⟦\n  - b\n- c\n", "- \n  - ⟦\n  - b\n- c\n")]
     [InlineData("- a\n  - ⟦\n    - b\n  - c\n", "- a\n  - \n    - ⟦\n    - b\n  - c\n")]
     [InlineData("- LATER ⟦\n  - b\n", "- LATER \n  - ⟦\n  - b\n")]
@@ -79,6 +80,13 @@ public sealed class EnterBulletBundleTests : IClassFixture<EditorBundle>
     public void Enter_InAHeadingBullet_NeverCopiesTheHeading(string markdown, string expected)
     {
         AssertKey(markdown, "Enter", expected);
+    }
+
+    // AC-2: a heading further down in its bullet starts the new bullet itself, with what follows it.
+    [Fact]
+    public void Enter_InFrontOfALaterHeading_StartsTheNewBulletThere()
+    {
+        AssertKey("- x\n\n  ## ⟦a\n\n  - b\n", "Enter", "- x\n\n- ## ⟦a\n\n  - b\n");
     }
 
     // AC-3: an empty sub-bullet with bullets below it on its level: both keys are handled and change nothing.
