@@ -1,6 +1,6 @@
 # 741 Protected versions are never removed automatically
 
-Status: accepted
+Status: done (backlog item #483, job 1085)
 From: Context #483, 2026-12-28
 
 ## Context

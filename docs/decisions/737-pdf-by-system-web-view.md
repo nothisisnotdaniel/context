@@ -1,6 +1,6 @@
 # 737 PDFs are made by the system's web view
 
-Status: accepted
+Status: done (backlog item #339, job 1063)
 From: Context #339, 2026-12-27
 
 ## Context

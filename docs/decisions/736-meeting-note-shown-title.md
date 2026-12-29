@@ -1,6 +1,6 @@
 # 736 A meeting note's shown title is title and date
 
-Status: accepted
+Status: done (backlog item #301, job 1065)
 From: Context #301, 2026-12-27
 
 ## Context

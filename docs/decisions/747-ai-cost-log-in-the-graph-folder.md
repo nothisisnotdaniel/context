@@ -1,6 +1,6 @@
 # 747 The AI cost log is in the graph's folder and only added to
 
-Status: accepted
+Status: done (backlog item #826, job 1094)
 From: Context #826, 2026-12-28
 
 ## Context

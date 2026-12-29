@@ -1,6 +1,6 @@
 # 746 Each graph has its own AI budget, checked before sending
 
-Status: accepted
+Status: done (backlog item #826, job 1094)
 From: Context #826, 2026-12-28
 
 ## Context
