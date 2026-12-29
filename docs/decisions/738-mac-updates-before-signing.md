@@ -1,6 +1,6 @@
 # 738 Mac updates don't wait for Apple signing
 
-Status: accepted
+Status: done (backlog item #800, job 1066)
 From: Context #800, 2026-12-27
 
 ## Context

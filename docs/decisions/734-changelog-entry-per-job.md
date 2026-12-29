@@ -1,6 +1,6 @@
 # 734 Every job adds its own changelog entry file
 
-Status: accepted
+Status: done (backlog item #527, job 1060)
 From: Context #527, 2026-12-27
 
 ## Context

@@ -1,6 +1,6 @@
 # 742 Note history is thinned by age
 
-Status: accepted
+Status: done (backlog item #825, job 1092)
 From: Context #825, 2026-12-28
 
 ## Context

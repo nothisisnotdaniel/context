@@ -1,6 +1,6 @@
 # 733 A series is the appointments with the same Uid
 
-Status: accepted
+Status: done (backlog item #481, job 1061)
 From: Context #481, 2026-12-27
 
 ## Context

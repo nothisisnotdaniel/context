@@ -1,6 +1,6 @@
 # 739 What a backup holds
 
-Status: accepted
+Status: done (backlog item #482, job 1079)
 From: Context #482, 2026-12-28
 
 ## Context

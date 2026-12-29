@@ -1,6 +1,6 @@
 # 745 The AI key lives only in the system key store
 
-Status: accepted
+Status: done (backlog item #485, job 1087)
 From: Context #485, 2026-12-28
 
 ## Context

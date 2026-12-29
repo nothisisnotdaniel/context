@@ -1,6 +1,6 @@
 # 740 A restore never writes into an existing graph
 
-Status: accepted
+Status: done (backlog item #824, job 1088)
 From: Context #824, 2026-12-28
 
 ## Context

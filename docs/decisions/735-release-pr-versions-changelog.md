@@ -1,6 +1,6 @@
 # 735 The release pull request gives entries their version
 
-Status: accepted
+Status: done (backlog item #527, job 1060)
 From: Context #527, 2026-12-27
 
 ## Context

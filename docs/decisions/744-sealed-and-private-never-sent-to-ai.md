@@ -1,6 +1,6 @@
 # 744 Sealed and #private notes are never sent to an AI
 
-Status: accepted
+Status: done (backlog item #485, job 1087)
 From: Context #485, 2026-12-28
 
 ## Context
