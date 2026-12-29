@@ -214,7 +214,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   `DependencyListTests` checks it. Every project commits its `packages.lock.json`; a package change has to commit the
   updated lock files (run `dotnet restore`). `PackageLockTests.cs` checks them. The full lock-file rule is in
   [docs/release.md](docs/release.md).
-- **Docs:** read the topic file before you change its area.
+
+## Docs
+- Read the topic file before you change its area.
   - [docs/tags.md](docs/tags.md): tag, link, mention and attribute parsers, `TagIndex`, search, decisions, glossary,
     boards.
   - [docs/views.md](docs/views.md): review view, done log, current view, calendar folder, Exchange link and feed.
@@ -251,8 +253,8 @@ Every factory agent reads this file before working on Context. Keep it short and
     and page.
   - [docs/changelog-notes.md](docs/changelog-notes.md): the changelog notes at a new release's first start.
   - [docs/testing.md](docs/testing.md): the test projects, their helpers and the full wait rules.
-  - [docs/decisions/](docs/decisions/): one record per grilled backlog item with the lasting decisions from its
-    grill (`NNN-slug.md`); a spec builds on them, and the job that ships the item marks its record done.
+  - [docs/decisions/README.md](docs/decisions/README.md): index of the records with the lasting decisions from grills
+    (`NNN-slug.md`); a spec builds on them, and the job that ships the item marks its record done.
   - [docs/glossary.md](docs/glossary.md): terms the code, docs and backlog use with one meaning (not the app's
     Glossary page, which is in docs/tags.md).
 
