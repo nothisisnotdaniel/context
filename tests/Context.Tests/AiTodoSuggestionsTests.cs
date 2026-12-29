@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace Context.Tests;
 
 /// <summary>
-/// Job 1101: the request for todo suggestions and which entries of a reply are usable. Pure strings.
+/// Job 1101: the request for todo suggestions and which entries of a reply are usable. Job 1102: the line of the note a
+/// suggestion goes below and the line that is added. Pure strings.
 /// </summary>
 public sealed class AiTodoSuggestionsTests
 {
@@ -266,6 +267,91 @@ public sealed class AiTodoSuggestionsTests
 
         Assert.Single(Read(Json("Do it", "Send it"), line)!);
     }
+
+    // Job 1102, AC-9: the line is found by all its words, whatever its list marker, number or formatting is by now.
+    [Theory]
+    [InlineData("One\n- Call Bob today\n", "One\n- Call Bob today\n", 2)]
+    [InlineData("- Call Bob today", "x\n\n  * call **Bob** today", 3)]
+    [InlineData("1. Call Bob today\n2. Other", "1. New\n2. Other\n3. Call Bob today", 3)]
+    [InlineData("Call [Bob](https://example.com) today", "Call Bob today!", 1)]
+    [InlineData("## Call Bob today", "- ## Call Bob today\n  - GLATER Call Bob due:2026-10-29", 1)]
+    public void FindLine_SameWords_Found(string sent, string now, int line) =>
+        Assert.Equal(line, AiTodoSuggestions.FindLine(Suggested(sent), now));
+
+    // AC-3, AC-9: a word more, less or another one, or no such line at all.
+    [Theory]
+    [InlineData("- Call Bob tomorrow")]
+    [InlineData("- Please call Bob today")]
+    [InlineData("- Call Bob")]
+    [InlineData("- LATER Call Bob today")]
+    [InlineData("- today Bob Call")]
+    [InlineData("Call Bob\ntoday")]
+    [InlineData("")]
+    public void FindLine_LineChanged_Null(string now) =>
+        Assert.Null(AiTodoSuggestions.FindLine(Suggested("- Call Bob today"), now));
+
+    // AC-9: of equal lines it is the one the suggestion was found at, by order; with fewer now, the last.
+    [Theory]
+    [InlineData("- call Bob today\n\nCall Bob today\n1. Call Bob today", 4)]
+    [InlineData("New\nCall Bob today\n- Other\nCall Bob today\nCall Bob today", 5)]
+    [InlineData("Call Bob today\n- Call Bob today", 2)]
+    [InlineData("- Call Bob today", 1)]
+    public void FindLine_RepeatedLine_ByOrder(string now, int line)
+    {
+        AiTodoSuggestion third = new AiTodoSuggestion("Call", "Call Bob today", 2, Today);
+
+        Assert.Equal(line, AiTodoSuggestions.FindLine(third, now));
+    }
+
+    // AC-9: the first line that holds the quote is the one meant, with the count of the equal lines above it.
+    [Fact]
+    public void Read_RepeatedLine_FirstOne()
+    {
+        Assert.Equal(0, Suggested("Call Bob today\n- Call Bob today").Earlier);
+        Assert.Equal("Call Bob today please", Suggested("Call Bob\nCall Bob today please\nCall Bob today").Line);
+    }
+
+    // AC-6: both forms, read back by the parsers of the todo views and of the checkboxes.
+    [Theory]
+    [InlineData("Call Bob", "Call Bob")]
+    [InlineData("  Call\tBob \n", "Call Bob")]
+    [InlineData("Ask #team and @[Anna Berg] about [[Plan]], `code` and [this](https://example.com)",
+        "Ask #team and @[Anna Berg] about [[Plan]], `code` and [this](https://example.com)")]
+    [InlineData("Fix the `tick", "Fix the `tick")]
+    public void NoteLine_ReadBack(string typed, string read)
+    {
+        string text = AiTodoSuggestions.NoteText(typed);
+        string todo = AiTodoSuggestions.NoteLine(text, new DateOnly(2027, 1, 15));
+        string box = AiTodoSuggestions.NoteLine(text, null);
+
+        Assert.Equal($"- GLATER {text} due:2027-01-15", todo);
+        Assert.Equal($"- LATER {text}", box);
+        ParsedNoteTodo parsed = Assert.Single(NoteTodoParser.Parse($"# Plan\n\nLine\n\n{todo}\n"));
+        Assert.Equal((read, new DateOnly(2027, 1, 15), false), (parsed.Text, parsed.Due, parsed.Now));
+        Assert.Empty(NoteTodoParser.Parse(box));
+        Assert.Equal(read, Assert.Single(NoteTodoParser.ParseCheckboxes(box)).Text);
+    }
+
+    // AC-11: what would do more in the note than its words say.
+    [Theory]
+    [InlineData("!d Use Postgres", true)]
+    [InlineData("!d", true)]
+    [InlineData("Call Bob [=>Home]", true)]
+    [InlineData("Look at ![x](a.png)", true)]
+    [InlineData("Call Bob #private", true)]
+    [InlineData("Call Bob #Private now", true)]
+    [InlineData("#[private] Call Bob", true)]
+    [InlineData("Call Bob due:2026-11-01", true)]
+    [InlineData("due:2026-11-01 Call Bob", true)]
+    [InlineData("Call Bob #privateer #team", false)]
+    [InlineData("Read [this](https://example.com) and [[Plan]]", false)]
+    [InlineData("Ask @[Anna Berg]!", false)]
+    [InlineData("Rent is due: Monday, not !d", false)]
+    public void HasNoteMarker_OnlyTheMarkers(string text, bool marker) =>
+        Assert.Equal(marker, AiTodoSuggestions.HasNoteMarker(text));
+
+    // The one suggestion from the first line of note that holds "Call Bob today".
+    private static AiTodoSuggestion Suggested(string note) => Assert.Single(Read(Json("Do it", "Call Bob today"), note)!);
 
     private static IReadOnlyList<AiTodoSuggestion>? Read(string reply, string note) => AiTodoSuggestions.Read(reply, note, [], Today);
 

@@ -645,6 +645,51 @@
     }
 
     /// <summary>
+    /// Job 1102: the editor's own Markdown as it is now, the text <see cref="AddTodoLineAsync"/> counts lines in; unlike
+    /// <see cref="CurrentTextAsync"/> never the file's. Null for a sensitive note, when the editor isn't mounted or the
+    /// page is gone.
+    /// </summary>
+    internal async Task<string?> MarkdownAsync()
+    {
+        if (disposed || !mounted || Sensitive)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await Interop.GetMarkdownAsync(host);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Job 1102: adds the line <paramref name="todo"/> right below <paramref name="line"/> (1-based) of
+    /// <paramref name="markdown"/> (<see cref="MarkdownAsync"/>), an ordinary edit that is saved like typed text. False,
+    /// with nothing changed, when the text is another one by now, and for a sensitive note, when the editor isn't
+    /// mounted or the page is gone.
+    /// </summary>
+    internal async Task<bool> AddTodoLineAsync(string markdown, int line, string todo)
+    {
+        if (disposed || !mounted || Sensitive)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await Interop.AddTodoLineAsync(host, markdown, line, todo);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Shows how a drop ended: inserts the link of every stored file at the drop position, in drop order (the editor
     /// becomes dirty), and one status line per file (accent when stored, red otherwise), or the one red refusal.
     /// </summary>

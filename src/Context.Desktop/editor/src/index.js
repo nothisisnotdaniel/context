@@ -1,7 +1,7 @@
 // The bundle's entry: everything the page and the tests use hangs off globalThis.ContextEditor.
 import { roundTrip, isLossless, renamedLinkMarkdown, inlineNodes, docJson, lowerInvariant, webHref, mailHref, splitTitle, outline, attributeRows, editAttributes, attributeSplit, isOutlineBody, oldEscapeCleanupJson, escapesReadDocJson, MaxEscapeChecks } from "./markdown.js";
 import { chipDom, headingDom } from "./schema.js";
-import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, changedCodeBlocksSpliceJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, scrollToLine, lineBlockText, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, setWorkItemHover, setWorkItemTip, workItemDecorationsJson, workItemMetaJson, isDrawingSrc, imageViewTest, imageKeyJson, removedImageJson, removeImage, appendSummary, appendedSummaryJson, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves, chipKeyJson, clickedChipJson, escapeStoppedJson, inlineCodeCopiesJson, inlineCodeTabJson, selectedText, selectedTextFor, tablePreviewJson, tableKeyJson, tableWidgetTest, noteLinkTargetsJson, noteLinkPickJson } from "./view.js";
+import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, changedCodeBlocksSpliceJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, scrollToLine, lineBlockText, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, setWorkItemHover, setWorkItemTip, workItemDecorationsJson, workItemMetaJson, isDrawingSrc, imageViewTest, imageKeyJson, removedImageJson, removeImage, appendSummary, appendedSummaryJson, addTodoLine, addedTodoLinesJson, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves, chipKeyJson, clickedChipJson, escapeStoppedJson, inlineCodeCopiesJson, inlineCodeTabJson, selectedText, selectedTextFor, tablePreviewJson, tableKeyJson, tableWidgetTest, noteLinkTargetsJson, noteLinkPickJson } from "./view.js";
 import { tableRows } from "./table.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText } from "./todomove.js";
 import { glossaryMatches } from "./glossary.js";
@@ -213,6 +213,9 @@ globalThis.ContextEditor = Object.freeze({
   // Job 1096: an AI summary's section at the end of the note, and its DOM-free test hook.
   appendSummary,
   appendedSummaryJson,
+  // Job 1102: a suggested todo right below a line of the note's text, and its DOM-free test hook.
+  addTodoLine,
+  addedTodoLinesJson,
   headings,
   scrollToHeading,
   // Job 683: the jump to a line of the note's text (a last closed task), and its DOM-free test hook.

@@ -10,7 +10,8 @@ namespace Context.Tests;
 
 /// <summary>
 /// Job 1101 (page side): Suggest todos shows the preview of its AI request, then one row per suggestion with the note's
-/// line it comes from; only a row's Add stores a todo. Every reply is canned; no request leaves the test.
+/// line it comes from; only a row's Add stores a todo. Add to note and Add as checkbox (job 1102) hand one line to the
+/// note's editor; <see cref="TodoLineBundleTests"/> covers where it goes. Every reply is canned; no request leaves the test.
 /// </summary>
 public sealed class TodoSuggestionsTests : IDisposable
 {
@@ -19,6 +20,8 @@ public sealed class TodoSuggestionsTests : IDisposable
     private const string Field = "[role=dialog] li.todo-suggestion:first-child input.todo-suggestion-text";
     private const string DueField = "[role=dialog] li.todo-suggestion:first-child input.todo-suggestion-due";
     private const string AddButton = "[role=dialog] li.todo-suggestion:first-child button.add";
+    private const string AddToNoteButton = "[role=dialog] li.todo-suggestion:first-child button.add-to-note";
+    private const string AddCheckboxButton = "[role=dialog] li.todo-suggestion:first-child button.add-checkbox";
     private const string IgnoreButton = "[role=dialog] li.todo-suggestion:first-child button.ignore";
 
     // "Buy a boat" is not in the note and "Book a room" is a todo there, so three stay.
@@ -66,6 +69,19 @@ public sealed class TodoSuggestionsTests : IDisposable
             cut.FindAll(".todo-suggestion-line").Select(l => l.TextContent));
         Assert.Equal(TodoSuggestionsDialog.ReadyText, State(cut));
         AssertNoTodoFile();
+    }
+
+    // Each Add button's title says where the todo goes; the checkbox one that the due date is left out.
+    [Fact]
+    public async Task AddButtons_TitlesSayWhere()
+    {
+        IRenderedComponent<Main> cut = await OpenPlan(Answer(Reply));
+        await AskAndSend(cut);
+
+        Assert.Equal(TodoSuggestionsDialog.AddTitle, cut.Find(AddButton).GetAttribute("title"));
+        Assert.Equal(TodoSuggestionsDialog.AddToNoteTitle, cut.Find(AddToNoteButton).GetAttribute("title"));
+        Assert.Equal(TodoSuggestionsDialog.AddCheckboxTitle, cut.Find(AddCheckboxButton).GetAttribute("title"));
+        Assert.Contains("without the due date", TodoSuggestionsDialog.AddCheckboxTitle, StringComparison.Ordinal);
     }
 
     // AC-4, AC-9: an open stored todo with the same text is left out, a done one is not. The store is read when the reply
@@ -428,6 +444,198 @@ public sealed class TodoSuggestionsTests : IDisposable
 
         Assert.Equal("<b>Call</b>\uFFFD Bob", Assert.Single(Todos()).Text);
         Assert.Equal(Note, File.ReadAllText(PlanPath));
+    }
+
+    // Job 1102, AC-1, AC-2, AC-5: both buttons hand the row's text, as it stands and trimmed, to the editor with the line it
+    // comes from; the date only with Add to note. Then the row goes and the next one has the focus, then Close.
+    [Fact]
+    public async Task AddToNote_HandsTheLineToTheEditor()
+    {
+        IRenderedComponent<Main> cut = await OpenPlan(Answer(Reply));
+        await AskAndSend(cut);
+        Assert.Equal(
+            ["Add", "Add to note", "Add as checkbox", "Ignore"],
+            cut.FindAll("[role=dialog] li.todo-suggestion:first-child button").Select(b => b.TextContent));
+        string line = cut.Find("[role=dialog] li.todo-suggestion:first-child .todo-suggestion-line").Id!;
+        Assert.All(
+            cut.FindAll("[role=dialog] li.todo-suggestion:first-child button"),
+            b => Assert.Equal(line, b.GetAttribute("aria-describedby")));
+        await Type(cut, Field, "  Send the long #report ");
+        await Type(cut, DueField, "2027-01-14");
+        string next = FieldId(cut, 1);
+
+        await StaleClick.ClickAsync(cut, AddToNoteButton);
+
+        WaitRows(cut, 2);
+        WaitStatus(cut, "Added to the note: Send the long #report", "accent");
+        WaitFocus(cut, next);
+
+        await StaleClick.ClickAsync(cut, AddCheckboxButton);
+        WaitRows(cut, 1);
+        WaitStatus(cut, "Added to the note: Call Bob", "accent");
+        await StaleClick.ClickAsync(cut, AddToNoteButton);
+        cut.WaitForAssertion(() => Assert.Equal(TodoSuggestionsDialog.NoneLeftText, State(cut)), Wait);
+
+        WaitFocus(cut, CloseId(cut));
+        Assert.Equal(
+            [
+                (Text, 3, "- GLATER Send the long #report due:2027-01-14"),
+                (Text, 4, "- LATER Call Bob"),
+                (Text, 6, "- GLATER Order paper due:2026-10-29"),
+            ],
+            js.TodoLines());
+        AssertNoTodoFile();
+        Assert.Equal(Text, File.ReadAllText(PlanPath));
+    }
+
+    // Job 1102, AC-9: the line is looked up in the editor's text at the click, also when it moved.
+    [Fact]
+    public async Task AddToNote_LineMoved_FoundInTheTextOfNow()
+    {
+        IRenderedComponent<Main> cut = await OpenPlan(Answer(Reply));
+        await AskAndSend(cut);
+        string moved = Text.Replace("\n\nAnna", "\n\nNew line\n\nAnna", StringComparison.Ordinal);
+        js.Edit(moved);
+
+        await StaleClick.ClickAsync(cut, AddToNoteButton);
+
+        WaitRows(cut, 2);
+        Assert.Equal([(moved, 5, "- GLATER Send the report due:2027-01-15")], js.TodoLines());
+    }
+
+    // Job 1102, AC-3, AC-10, AC-11: a refused add keeps the row as typed with the reason in red, and the editor is not asked
+    // to add anything (only when it is the one that could not); then it can be tried again.
+    [Theory]
+    [InlineData("empty", false, DesktopActions.EmptyTodoText)]
+    [InlineData("long", false, "A todo can be at most 200 characters. Nothing was done.")]
+    [InlineData("marker", false, TodoSuggestionsDialog.MarkerText)]
+    [InlineData("marker", true, TodoSuggestionsDialog.MarkerText)]
+    [InlineData("gone", false, "That line is no longer in the note. Nothing was added.")]
+    [InlineData("gone", true, "That line is no longer in the note. Nothing was added.")]
+    [InlineData("editor", false, "Can't add the todo to the note. Nothing was added.")]
+    public async Task AddToNote_Refused_RowStays(string why, bool checkbox, string reason)
+    {
+        IRenderedComponent<Main> cut = await OpenPlan(Answer(Reply));
+        await AskAndSend(cut);
+        string typed = why switch
+        {
+            "empty" => "  ",
+            "long" => new string('a', DesktopActions.MaxTodoLength + 1),
+            "marker" => "Typed #private",
+            _ => "Typed",
+        };
+        if (why == "gone")
+        {
+            js.Edit(Text.Replace("send the report", "send a report", StringComparison.Ordinal));
+        }
+        else if (why == "editor")
+        {
+            data.Bunit.JSInterop.Setup<bool>("ContextEditor.addTodoLine", _ => true).SetResult(false);
+        }
+
+        await Type(cut, Field, typed);
+        await Type(cut, DueField, "2027-02-01");
+        string field = FieldId(cut, 0);
+        await StaleClick.ClickAsync(cut, checkbox ? AddCheckboxButton : AddToNoteButton);
+
+        cut.WaitForAssertion(() => Assert.Equal(reason, cut.Find(Row + " [role=alert]").TextContent), Wait);
+        Assert.Contains("red", cut.Find(Row + " [role=alert]").ClassList);
+        WaitFocus(cut, field);
+        Assert.Equal([typed, "Call Bob", "Order paper"], Values(cut, "input.todo-suggestion-text"));
+        Assert.Equal(why == "editor" ? 1 : 0, js.TodoLines().Count);
+        AssertNoTodoFile();
+
+        js.Edit(Text);
+        data.Bunit.JSInterop.Setup<bool>("ContextEditor.addTodoLine", _ => true).SetResult(true);
+        await Type(cut, Field, "Now it works");
+        await StaleClick.ClickAsync(cut, AddToNoteButton);
+        WaitRows(cut, 2);
+        Assert.Equal("- GLATER Now it works due:2027-02-01", js.TodoLines()[^1].Todo);
+        Assert.Empty(cut.FindAll(Row + " [role=alert]"));
+    }
+
+    // Job 1102, AC-11: Add still stores a text with a marker.
+    [Fact]
+    public async Task Add_TextWithAMarker_Stored()
+    {
+        IRenderedComponent<Main> cut = await OpenPlan(Answer(Reply));
+        await AskAndSend(cut);
+        await Type(cut, Field, "Send it #private");
+
+        await StaleClick.ClickAsync(cut, AddButton);
+
+        WaitRows(cut, 2);
+        Assert.Equal("Send it #private", Assert.Single(Todos()).Text);
+    }
+
+    // Job 1102, AC-10: with another note open, the row says which note to open, and the other note's text isn't read.
+    [Fact]
+    public async Task AddToNote_OtherNoteOpen_SaysWhichToOpen()
+    {
+        data.WriteNote("Other", "other\n");
+        data.WriteRecent("Other");
+        IRenderedComponent<Main> cut = await OpenPlan(Answer(Reply));
+        await AskAndSend(cut);
+        await StaleClick.ClickAsync(cut, "li.note button.name[title='Other']");
+        cut.WaitForAssertion(() => Assert.Equal("Other", js.MountedName()), Wait);
+        await Settled(cut);
+        int reads = js.Calls("ContextEditor.getMarkdown").Count;
+
+        await StaleClick.ClickAsync(cut, AddToNoteButton);
+
+        cut.WaitForAssertion(
+            () => Assert.Equal("Open Plan to add the todo to it.", cut.Find(Row + " [role=alert]").TextContent), Wait);
+        Assert.Equal(3, cut.FindAll(Row).Count);
+        Assert.Equal(reads, js.Calls("ContextEditor.getMarkdown").Count);
+        Assert.Empty(js.TodoLines());
+        AssertNoTodoFile();
+    }
+
+    // Job 1102, AC-5: while the editor adds the line every row is locked, so a second click on any button adds nothing.
+    [Fact]
+    public async Task AddToNote_SecondClickWhileItRuns_OneLine()
+    {
+        IRenderedComponent<Main> cut = await OpenPlan(Answer(Reply));
+        await AskAndSend(cut);
+        JSRuntimeInvocationHandler<bool> held = data.Bunit.JSInterop.Setup<bool>("ContextEditor.addTodoLine", _ => true);
+
+        Task add = StaleClick.ClickAsync(cut, AddToNoteButton);
+        cut.WaitForAssertion(() => Assert.Single(js.TodoLines()), Wait);
+        cut.WaitForAssertion(
+            () => Assert.All(cut.FindAll(Row + " button"), b => Assert.True(b.HasAttribute("disabled"), b.OuterHtml)), Wait);
+        Assert.All(cut.FindAll(Row + " input"), i => Assert.True(i.HasAttribute("readonly"), i.OuterHtml));
+        foreach (string button in new[] { AddButton, AddToNoteButton, AddCheckboxButton, IgnoreButton })
+        {
+            await StaleClick.ClickAsync(cut, button).WaitAsync(Wait);
+        }
+
+        Assert.Equal(3, cut.FindAll(Row).Count);
+        held.SetResult(true);
+        await add.WaitAsync(Wait);
+
+        WaitRows(cut, 2);
+        Assert.Single(js.TodoLines());
+        AssertNoTodoFile();
+    }
+
+    // Job 1102, AC-10: the dialog closed while the editor adds the line: the status bar says how it ended.
+    [Theory]
+    [InlineData(true, "Added to the note: Send the report", "accent")]
+    [InlineData(false, "Can't add the todo to the note. Nothing was added.", "red")]
+    public async Task CloseWhileAddToNoteRuns_StatusSaysIt(bool added, string status, string kind)
+    {
+        IRenderedComponent<Main> cut = await OpenPlan(Answer(Reply));
+        await AskAndSend(cut);
+        JSRuntimeInvocationHandler<bool> held = data.Bunit.JSInterop.Setup<bool>("ContextEditor.addTodoLine", _ => true);
+        Task add = StaleClick.ClickAsync(cut, AddToNoteButton);
+        cut.WaitForAssertion(() => Assert.Single(js.TodoLines()), Wait);
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.close");
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        held.SetResult(added);
+        await add.WaitAsync(Wait);
+
+        WaitStatus(cut, status, kind);
     }
 
     private static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };

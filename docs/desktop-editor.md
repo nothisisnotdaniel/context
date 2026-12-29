@@ -285,6 +285,24 @@ takes the second, one bullet that joins its list, so it stays an outline note. A
 bullet of an empty outline note, makes room for it. The Jint hook `appendedSummaryJson` (`SummaryBundleTests`) gives the
 text before, after, undone and redone.
 
+## Add a todo below a line
+
+`addTodoLine(element, markdown, line, todo)` (job 1102, `EditorInterop.AddTodoLineAsync`) puts the list item `todo` (one line,
+`- GLATER …` or `- LATER …`, see [ai.md](ai.md)) right below the 1-based `line` of `markdown`, as one undo step of its own, and
+returns true. `markdown` must be the editor's own text as it is now; another text, a blank or missing line, or an unmounted
+editor gives false and changes nothing. The same goes for an add that would change more of the text than the new line and
+the blank lines around it (`onlyTodoAdded` compares both texts before anything is dispatched).
+
+- Below a list item it is the first child. Below a paragraph or heading it is a bullet of its own, or the first item of a
+  bulleted list that follows directly.
+- A paragraph with more lines is split below the line. A tight list stays tight.
+- Inside a table, code block, link definition or blockquote it goes below the whole block; for the title line or an attribute
+  line it is the first thing in the body.
+- An outline note stays an outline note while it is open. One case is not kept in the file: splitting an item with more lines
+  in a tight list needs a blank line there, so that note opens as prose the next time (`isOutlineBody`).
+
+The Jint hook `addedTodoLinesJson` (`TodoLineBundleTests`) gives the text before, after, undone and redone.
+
 ## Strikethrough
 
 Strikethrough (job 686): `~~text~~` is the mark `strikethrough` (`schema.js`, after `strong` and before `link`; drawn

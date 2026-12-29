@@ -1013,6 +1013,33 @@ export function textblockLines(markdown) {
   return lines;
 }
 
+// The serializer that also collects, for blockEnds, the line its output has reached after each textblock (options.ends).
+// The newlines are counted from the last block on, so a long note is read once.
+const endsSerializer = new MarkdownSerializer(Object.fromEntries(Object.entries(serializer.nodes).map(([name, write]) => [
+  name,
+  !schema.nodes[name].isTextblock ? write : (state, node, parent, index) => {
+    write(state, node, parent, index);
+    const reached = state.options.reached;
+    for (let at = state.out.indexOf("\n", reached.length); at >= 0; at = state.out.indexOf("\n", at + 1)) {
+      reached.line++;
+    }
+    reached.length = state.out.length;
+    // A tight link definition has already written the newline after it.
+    state.options.ends.push(name === "link_definition" && state.out.endsWith("\n") ? reached.line - 1 : reached.line);
+  },
+])), serializer.marks);
+
+/**
+ * Job 1102: the 0-based line of serialize(doc) each textblock of doc ends on, in document order. Unlike textblockLines
+ * it needs no second parse, so it also holds for a document whose Markdown would be read as other blocks. An empty
+ * paragraph writes nothing at top level; it gets the line reached before it.
+ */
+export function blockEnds(doc) {
+  const ends = [];
+  endsSerializer.serialize(linkSources(doc), { ends, reached: { length: 0, line: 0 } });
+  return ends;
+}
+
 /** Writes a document back as Markdown. */
 export function serialize(doc) {
   const out = serializer.serialize(linkSources(doc));
