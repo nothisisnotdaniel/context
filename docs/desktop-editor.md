@@ -139,10 +139,11 @@ list that round-trips losslessly. Any other body opens as prose; nothing is writ
 body opens as one empty bullet with the caret in it (`emptyOutline`) and saves back as the empty body
 (`serializeOutline`), so opening and leaving it changes nothing; the body gets class `outline-note`. In outline mode
 `outlinePlugin` (an `appendTransaction` that wraps any top-level block into the list) and `keymap(outlineKeys())` run
-in front of `editorKeys`: Enter at a bullet's end makes an empty sibling, in the middle splits it (after a task with
+in front of `editorKeys`: Enter at the end of a bullet without sub-bullets makes an empty sibling (with sub-bullets or
+a heading: see Enter in bullets below), in the middle splits it (after a task with
 text the sibling or second half is a plain bullet; Alt-Enter makes it an unchecked task of the same kind, and a done
 task's second half stays done, job 727; elsewhere Alt-Enter is Enter); Enter on an empty
-indented bullet outdents it, on an empty top-level bullet it is handled and changes nothing (the list never ends);
+last indented bullet outdents it, on an empty top-level bullet it is handled and changes nothing (the list never ends);
 Shift-Enter is a hard break in the bullet; Tab / Shift-Tab sink / lift the bullet with its children (no previous
 sibling or top level: handled, no change; inside a code block the job 447 code indent runs first); Backspace at a
 bullet's start (`outlineBackspace`, job 1072) first makes a task bullet of any kind a plain one (its text, children,
@@ -161,6 +162,28 @@ note, unchecked only while its body is empty; choosing it saves unsaved text fir
 keys)` (as `keySequenceMarkdown`, outline keymap first; a `type:<text>` key types through the input rules),
 `outlinePastedMarkdown(markdown, text)` (null when the usual paste runs) and `openedJson(markdown, name, outline)`
 (`{outline, markdown, bullets, caretInBullet, dirty}`).
+
+## Enter in bullets
+
+Enter and Alt-Enter in a bullet that has sub-bullets or a heading (job 1106, `view.js` `bulletEnter`) work the same in
+outline and ordinary notes; the outline keys and `editorKeys` both run it before their own handling:
+
+- At the end of an expanded bullet with sub-bullets, an empty one too, the new empty bullet becomes its first
+  sub-bullet, with the caret in it; the existing sub-bullets stay below it. This holds at the end of any paragraph or
+  heading above the sub-bullets, so from a bullet's first line the caret moves past a further paragraph or a code block
+  of that bullet. On a collapsed bullet the new one follows on the same level (see Collapsed bullets).
+- Enter never copies a heading to another bullet. In front of a heading the new empty bullet goes above, and the heading
+  bullet keeps its heading, task state, sub-bullets and collapsed state (the caret stays in front of the heading). In
+  the middle the first part keeps the heading and the second part, which takes the sub-bullets, is a paragraph
+  (`plainSecondHalf` in `splitItemCommand`). A heading further down in its bullet is different: Enter in front of it
+  starts the new bullet at the heading itself, which takes what follows it, and the blocks above stay in the old one.
+- On an empty sub-bullet with more bullets below it on its level the key is handled and changes nothing, because moving
+  it out would take the ones below along. An empty last sub-bullet still moves one level out.
+- The new bullet is plain on Enter. Alt-Enter uses the same places and makes an unchecked task of the same kind when the
+  bullet is a task (`siblingAttrs`).
+
+Every other bullet, and a heading outside a list, keeps its Enter: an empty top-level bullet ends the list in an ordinary
+note and stays in an outline. Each Enter is one undo step.
 
 ## Styling in lists
 

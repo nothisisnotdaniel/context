@@ -244,15 +244,22 @@ const plainItem = { checked: null, kind: null, now: false };
 // kind, checked and now state. Alt-Enter makes it an unchecked task of the same kind (a todo stays a todo, a checkbox a
 // checkbox; a carried item's is a plain checkbox, job 330; never in progress, job 602), except that the second half of
 // a done task split in the middle stays done. With the caret's paragraph empty both keys do what Enter did before job
-// 727 (the empty-item handling and an unchecked task of the same kind).
+// 727 (the empty-item handling and an unchecked task of the same kind). Of a split heading only the first half stays a
+// heading (job 1106).
 function splitItemCommand(todo) {
   return (state, dispatch) => {
     const { $from, $to } = state.selection;
     for (let depth = $from.depth; depth > 0; depth--) {
       const node = $from.node(depth);
       if (node.type === schema.nodes.list_item) {
-        if (node.attrs.checked === null || $from.parent.content.size === 0) {
+        if ($from.parent.content.size === 0) {
+          // An empty item may move out here, so what follows the caret is not always a second half.
           return splitListItem(schema.nodes.list_item, siblingAttrs(node))(state, dispatch);
+        }
+        if (node.attrs.checked === null) {
+          return splitListItem(schema.nodes.list_item)(state, dispatch && (tr => {
+            dispatch(plainSecondHalf(tr, $from.pos + 2));
+          }));
         }
         const middle = $to.pos !== $from.end();
         const attrs = !todo ? plainItem
@@ -265,12 +272,22 @@ function splitItemCommand(todo) {
           if (item !== null && item.type === schema.nodes.list_item) {
             tr.setNodeMarkup(at, null, attrs);
           }
-          dispatch(tr);
+          dispatch(plainSecondHalf(tr, at));
         }));
       }
     }
     return false;
   };
+}
+
+// Job 1106: tr with the first block of the list item at pos made a paragraph when it is a heading, so the second half of
+// a split bullet never copies the heading.
+function plainSecondHalf(tr, pos) {
+  const item = tr.doc.nodeAt(pos);
+  if (item !== null && item.type === schema.nodes.list_item && item.firstChild.type === schema.nodes.heading) {
+    tr.setNodeMarkup(pos + 1, schema.nodes.paragraph);
+  }
+  return tr;
 }
 
 // True in a code block, in inline code or (job 977) in a link definition, whose text stays plain: no chip, no link.
@@ -1296,7 +1313,7 @@ function deleteEmptyLine(state, dispatch) {
 // The editor's own key bindings, in front of baseKeymap. Enter in a code block is a newline first, so a code block in
 // a list item never splits the item; Mod-Enter (baseKeymap's exitCode) still leaves the block. Enter after a task with
 // text gives a plain item; Alt-Enter (job 727) gives the next task instead, and on any other line runs what Enter runs
-// there (baseKeymap's Enter included).
+// there (baseKeymap's Enter included). bulletEnter (job 1106) runs before the split, as in outline mode.
 function editorKeys() {
   return {
     "Mod-z": undo,
@@ -1310,9 +1327,10 @@ function editorKeys() {
     "Mod-Alt-c": toggleCodeBlock,
     "Mod-Alt-n": carryCommand,
     "Mod-Enter": cycleCommand,
-    "Enter": chainCommands(newlineInCode, enterFence, collapsedEnterCommand(false), splitItemCommand(false)),
-    "Alt-Enter": chainCommands(newlineInCode, enterFence, collapsedEnterCommand(true), splitItemCommand(true),
-      baseKeymap["Enter"]),
+    "Enter": chainCommands(newlineInCode, enterFence, collapsedEnterCommand(false), bulletEnterCommand(false),
+      splitItemCommand(false)),
+    "Alt-Enter": chainCommands(newlineInCode, enterFence, collapsedEnterCommand(true), bulletEnterCommand(true),
+      splitItemCommand(true), baseKeymap["Enter"]),
     "Tab": tabCommand(indentCode, sinkListItem(schema.nodes.list_item)),
     "Shift-Tab": tabCommand(outdentCode, liftNestedItem),
     "Shift-Ctrl-0": setBlockType(schema.nodes.paragraph),
@@ -1362,12 +1380,71 @@ function siblingAttrs(item) {
   return { checked: false, kind: item.attrs.kind === "carry" ? "local" : item.attrs.kind, now: false };
 }
 
+// Job 1106: the Enter (todo false) and Alt-Enter (todo true) rules that outline and ordinary notes share, for a caret in
+// a block directly in a list item. An empty sub-bullet with more bullets below it on its level stays as it is, because
+// moving it out would take those along. At the end of a block with a nested list after it in the item, a new empty item
+// becomes that list's first one, unless the item is collapsed. At the start of a heading a new empty item goes above
+// and the heading's item keeps everything (a heading further down in its item starts the new item instead). The new item
+// is plain on Enter and a task (siblingAttrs) on Alt-Enter. Anything else is left to the next binding.
+function bulletEnterCommand(todo) {
+  return (state, dispatch) => bulletEnter(state, dispatch, todo);
+}
+
+function bulletEnter(state, dispatch, todo) {
+  const { $from, $to, empty } = state.selection;
+  const found = itemAt($from);
+  if (found === null || $from.depth !== found.depth + 1 || !$from.sameParent($to) || $from.parent.type.spec.code) {
+    return false;
+  }
+  const { depth, item, list, index } = found;
+  const size = $from.parent.content.size;
+  if (empty && size === 0 && item.childCount === 1 && index < list.childCount - 1
+    && $from.node(depth - 2).type === schema.nodes.list_item) {
+    return true;
+  }
+  const attrs = todo ? siblingAttrs(item) : plainItem;
+  const start = $from.before(depth);
+  if (empty && $from.parentOffset === size && !isCollapsed(state, start)) {
+    let pos = $from.after();
+    for (let i = $from.index(depth) + 1; i < item.childCount; i++) {
+      const block = item.child(i);
+      if (block.type === schema.nodes.bullet_list || block.type === schema.nodes.ordered_list) {
+        if (dispatch) {
+          insertItem(state, dispatch, pos + 1, attrs);
+        }
+        return true;
+      }
+      pos += block.nodeSize;
+    }
+  }
+  if ($from.parent.type !== schema.nodes.heading || $from.parentOffset !== 0 || $to.parentOffset === size) {
+    return false;
+  }
+  if (dispatch) {
+    const tr = state.tr.delete($from.pos, $to.pos);
+    if ($from.index(depth) === 0) {
+      tr.insert(start, schema.nodes.list_item.create(attrs, schema.nodes.paragraph.create()));
+    } else {
+      tr.split($from.before(), 1, [{ type: schema.nodes.list_item, attrs }]);
+    }
+    dispatch(tr.scrollIntoView());
+  }
+  return true;
+}
+
+// Dispatches a new empty list item with attrs inserted at pos, the caret in it.
+function insertItem(state, dispatch, pos, attrs) {
+  const tr = state.tr.insert(pos, schema.nodes.list_item.create(attrs, schema.nodes.paragraph.create()));
+  tr.setSelection(TextSelection.create(tr.doc, pos + 2));
+  dispatch(tr.scrollIntoView());
+}
+
 // Enter (todo false) and Alt-Enter (todo true) in outline mode. A fence line becomes a code block in its bullet
-// (enterFence); in a code block the editor's Enter adds a line. An empty nested bullet moves one level out; an empty
-// top-level one stays (the list never ends). At the end of a bullet's first block an empty sibling follows the bullet
-// and its children: after a task with text a plain bullet on Enter and an unchecked task of the same kind on Alt-Enter
-// (job 727), after an empty first paragraph a task as before; elsewhere the bullet is split at the caret
-// (splitItemCommand).
+// (enterFence); in a code block the editor's Enter adds a line. Then the rules shared with ordinary notes run
+// (bulletEnter). An empty nested bullet moves one level out; an empty top-level one stays (the list never ends). At the
+// end of a bullet's first block, when it has no sub-bullets or is collapsed, an empty sibling follows the bullet: after
+// a task with text a plain bullet on Enter and an unchecked task of the same kind on Alt-Enter (job 727), after an empty
+// first paragraph a task as before; elsewhere the bullet is split at the caret (splitItemCommand).
 function outlineEnterCommand(todo) {
   return (state, dispatch) => outlineEnter(state, dispatch, todo);
 }
@@ -1384,6 +1461,9 @@ function outlineEnter(state, dispatch, todo) {
   if (found === null) {
     return false;
   }
+  if (bulletEnter(state, dispatch, todo)) {
+    return true;
+  }
   if (empty && emptyItem(found.item)) {
     if (found.depth > 2) {
       return liftListItem(schema.nodes.list_item)(state, dispatch);
@@ -1392,12 +1472,7 @@ function outlineEnter(state, dispatch, todo) {
   }
   if (empty && $from.depth === found.depth + 1 && $from.index(found.depth) === 0 && $from.parentOffset === $from.parent.content.size) {
     if (dispatch) {
-      const after = $from.after(found.depth);
-      const attrs = newSiblingAttrs(found.item, $from.parent, todo);
-      const sibling = schema.nodes.list_item.create(attrs, schema.nodes.paragraph.create());
-      const tr = state.tr.insert(after, sibling);
-      tr.setSelection(TextSelection.create(tr.doc, after + 2));
-      dispatch(tr.scrollIntoView());
+      insertItem(state, dispatch, $from.after(found.depth), newSiblingAttrs(found.item, $from.parent, todo));
     }
     return true;
   }
@@ -1979,12 +2054,7 @@ function collapsedEnter(state, dispatch, todo) {
     return false;
   }
   if (dispatch) {
-    const after = $from.after(found.depth);
-    const attrs = newSiblingAttrs(found.item, $from.parent, todo);
-    const sibling = schema.nodes.list_item.create(attrs, schema.nodes.paragraph.create());
-    const tr = state.tr.insert(after, sibling);
-    tr.setSelection(TextSelection.create(tr.doc, after + 2));
-    dispatch(tr.scrollIntoView());
+    insertItem(state, dispatch, $from.after(found.depth), newSiblingAttrs(found.item, $from.parent, todo));
   }
   return true;
 }
