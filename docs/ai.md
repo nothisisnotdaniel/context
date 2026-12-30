@@ -176,10 +176,12 @@ While AI is on, a selected passage in a note shows a small popup, `Rewrite: Clea
   selection over `AiRewrite.MaxPassageLength` (10,000 characters of Markdown), whose rewrite might not fit the reply.
 - **The reply** (`AiRewrite.Read`) is cleaned (`SafeText`). A marker the app acts on goes when the selection holds none of its
   kind: a task marker, `!d`, `?d`, an attribute's `::`, `[=>`, the `!` of an image; the `#` of `#private` always goes, also
-  straight behind a quote sign and in code. Otherwise code between fences in the first column stays as it is; in an indented
-  or quoted fence, which the editor and the app may read differently, code counts as text, in the selection too. What
-  is shown is what goes into the note. A reply with nothing left closes the dialog with `Main.RewriteUnreadableText`, a
-  failed request with its reason.
+  straight behind a quote sign and in code. Otherwise code between fences in the first column stays as it is, except a `!d`
+  or `?d` that `DecisionParser` would still find: it knows no `~~~`, and every line that starts with three backticks opens or
+  closes a block for it. From an indented or quoted fence on, which the editor and the app may read differently, code
+  counts as text, in the selection too, where a task marker without a bullet then counts as held. A reply equal to the
+  selection stays as it is. What is shown is what goes into the note. A reply with nothing left closes the dialog
+  with `Main.RewriteUnreadableText`, a failed request with its reason.
 - **Accept** replaces the selection in the editor, and it is saved like typed text. When another note is open by then, or the
   editor refuses (another text is selected, or text outside the selection would change), nothing changes and the dialog
   stays open and says why.

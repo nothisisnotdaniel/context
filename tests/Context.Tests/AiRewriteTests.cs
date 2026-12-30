@@ -104,7 +104,7 @@ public sealed class AiRewriteTests
     [InlineData("~~~~")]
     public void Read_FencedCode_Unchanged(string fence)
     {
-        string code = $"{fence}rust\nvec![1, 2]\nstd::cout\n{{ }}\nLATER x\n[=>y]\n!d z\n{fence}";
+        string code = $"{fence}rust\nvec![1, 2]\nstd::cout\n{{ }}\nLATER x\n[=>y]\n{fence}";
 
         Assert.Equal("One.\n\n" + code + "\n\n- send it", AiRewrite.Read("One.\n\n" + code + "\n\n- LATER send it", "Plain words."));
         Assert.Equal(code + "\n\nstatus: a", AiRewrite.Read(code + "\n\nstatus:: a", code + "\n\nPlain words."));
@@ -121,6 +121,7 @@ public sealed class AiRewriteTests
     [InlineData("- ```\n  a\n  ```\n- LATER y", "- ```\n  a\n  ```\n- y")]
     [InlineData("x\n```\na\n    ```\n```\n- LATER y", "x\n```\na\n    ```\n```\n- y")]
     [InlineData("x\n```a``` b\n- LATER y", "x\n```a``` b\n- y")]
+    [InlineData("x\n```\na\n```\u00a0\n```\n- LATER y", "x\n```\na\n```\u00a0\n```\n- y")]
     [InlineData("x\n\nLATER ```\n- a\n```\n- LATER y", "x\n\n```\n- a\n```\n- y")]
     [InlineData("```\n- LATER y\n```", "```\n- y\n```")]
     [InlineData("!d \n```\n- LATER y\n```", "```\n- y\n```")]
@@ -133,7 +134,54 @@ public sealed class AiRewriteTests
     [InlineData("- a\n\n  ```\n  vec![1]\n  LATER x\n  ```\n- LATER b")]
     [InlineData("- ```\n  vec![1]\n  ```\n- !d b")]
     [InlineData("> ```\n> vec![1]\n> ```\n\nstatus:: b")]
-    public void Read_PassageAsItWas_Unchanged(string passage) => Assert.Equal(passage, AiRewrite.Read(passage, passage));
+    [InlineData("- a\n\n  ```\n  DONE\n  { }\n  ```")]
+    [InlineData("> ```\n> LATER x\n> ```")]
+    [InlineData("- ```\n  LATER x\n  ```")]
+    [InlineData("- a\n\n  ```\n  b\n  ```\n\n```\nDONE\n[ ] c\n```")]
+    [InlineData("a\n\n~~~\n- !d b\n~~~")]
+    [InlineData("a\n\n````\n```\n- ?d b\n````")]
+    public void Read_PassageAsItWas_Unchanged(string passage)
+    {
+        Assert.Equal(passage, AiRewrite.Read(passage, passage));
+
+        // The same when only the text around the code is another.
+        Assert.Equal("New.\n\n" + passage, AiRewrite.Read("New.\n\n" + passage, passage));
+    }
+
+    // AC-12: words that look like a task marker, in a passage Claude found nothing to change in.
+    [Fact]
+    public void Read_SameTextStartingLikeATask_Unchanged()
+    {
+        const string Passage = "NOW is the time.";
+
+        Assert.Equal(Passage, AiRewrite.Read(Passage + "\n", Passage));
+        Assert.Equal("- is the time.", AiRewrite.Read("- " + Passage, Passage));
+    }
+
+    // AC-14: DecisionParser knows no ~~~ and ends a block at every ```, so it would find these in the editor's code.
+    [Theory]
+    [InlineData("One.\n\n~~~\n- !d Ship it\n~~~", "One.\n\n~~~\n- Ship it\n~~~")]
+    [InlineData("One.\n\n~~~\na\n\n?d Ship it\nvec![1]\n~~~", "One.\n\n~~~\na\n\nShip it\nvec![1]\n~~~")]
+    [InlineData("One.\n\n````\n```\n- !d Ship it\n````", "One.\n\n````\n```\n- Ship it\n````")]
+    [InlineData("One.\n\n~~~\n\n!d ```\n```\n- !d Ship it\n~~~", "One.\n\n~~~\n\n```\n```\n- Ship it\n~~~")]
+    public void Read_DecisionInCodeTheAppReadsAsText_IsGone(string reply, string expected)
+    {
+        Assert.NotEmpty(DecisionParser.Parse(reply));
+
+        string text = AiRewrite.Read(reply, "Plain words.")!;
+
+        Assert.Equal(expected, text);
+        Assert.Empty(DecisionParser.Parse(text));
+    }
+
+    [Fact]
+    public void Read_DecisionInCodeForTheAppToo_Unchanged()
+    {
+        const string Reply = "One.\n\n```\n- !d Ship it\n```";
+
+        Assert.Empty(DecisionParser.Parse(Reply));
+        Assert.Equal(Reply, AiRewrite.Read(Reply, "Plain words."));
+    }
 
     // Formatting, links, tags and ordinary words stay as they are.
     [Theory]
@@ -180,7 +228,7 @@ public sealed class AiRewriteTests
         string line = string.Concat(Enumerable.Repeat(piece, 1_000_000 / piece.Length)) + "x";
         Stopwatch clock = Stopwatch.StartNew();
 
-        Assert.NotNull(AiRewrite.Read(line, line));
+        Assert.NotNull(AiRewrite.Read(line + " y", line));
         Assert.NotNull(AiRewrite.Read(line, "Plain words."));
 
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), clock.Elapsed.ToString());
