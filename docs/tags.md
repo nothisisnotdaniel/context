@@ -293,15 +293,18 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     none; another graph's token stays as written; no numbers left keeps the markers (`Unnumbered`). `DecisionEdits(Text,
     Set, Folder)` (`Set` per marker `DecisionSet(Index, Old, New)`, `Reclosed`, `Changed`, `Noteworthy`).
     `DecisionNumbering.Number` (Core, under the caller's lock): `Sync`, keeps an own token that this note owns or whose
-    owner's paragraph has exactly this text (a copy), reserves through `ReserveDecisionNumbers(prefix, count, taken)`
-    (one `BEGIN IMMEDIATE` transaction, one shared counter for every prefix: the first free run above it, stepping over
-    the own prefix's numbers in use and `taken`; never reused; none left: `null`); `null` on any failure, over
-    `MaxNoteBytes`, or nothing to tell. `NumberWritten(index, store, folder, name[, out numbered])` numbers a note after
-    a write that was not a save (`ReadForEdit`, then `SaveIfUnchanged`); the overload with `Func<DecisionFolder?>` asks
-    for the folder only when the note holds a marker. **Ownership and copies**: `Sync` keys each row by `(prefix,
-    number)` and `AssignDecisionOwners` gives an unowned key to the holder with the oldest stored write (then name); the
-    same key with the same text in other notes are copies (`Decision.Places`, no marker stripped), with another text it is renumbered there on the next save. **Clash** (`decision_folders`): a note with a foreign `decision-folder::` GUID whose markers use an own prefix, a pair that is not `joined`, gives that GUID a random alias (unlike the own prefix and every stored prefix and alias) once; its decisions
-    are keyed as `<alias>-<n>` and those markers are never changed. `Main` shows grey `p.decision-clash`
+    owner's paragraph has exactly this text (a copy), reserves through `DecisionLedger.Reserve(count, taken)` (only the
+    migration still calls `ReserveDecisionNumbers`; one `BEGIN IMMEDIATE` transaction, one shared counter for every
+    prefix: the first free run above it, stepping over the own prefix's numbers in use and `taken`; never reused; none
+    left: `null`); `null` on any failure, over `MaxNoteBytes`, or nothing to tell. `NumberWritten(index, store, folder,
+    name[, out numbered])` numbers a note after a write that was not a save (`ReadForEdit`, then `SaveIfUnchanged`); the
+    overload with `Func<DecisionFolder?>` asks for the folder only when the note holds a marker. **Ownership and
+    copies**: `Sync` keys each row by `(prefix, number)` and `AssignDecisionOwners` gives an unowned key to the holder
+    with the oldest stored write (then name); the same key with the same text in other notes are copies
+    (`Decision.Places`, no marker stripped), with another text it is renumbered there on the next save. **Clash**
+    (`decision_folders`): a note with a foreign `decision-folder::` GUID whose markers use an own prefix, a pair that is
+    not `joined`, gives that GUID a random alias (unlike the own prefix and every stored prefix and alias) once; its
+    decisions are keyed as `<alias>-<n>` and those markers are never changed. `Main` shows grey `p.decision-clash`
     (`role="status"`) `Notes from another folder also use the decision prefix <p>. Here they show as <alias>.` with
     `Dismiss`, once per GUID (`DesktopState.TakeDecisionClashes` sets `warned` through `MarkDecisionFolderWarned`). It
     reads them off the dispatcher and nothing waits for it, only while `DesktopState.DecisionClashesDue`
@@ -336,8 +339,9 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     Changing `?d` to `!d` decides it, and it keeps its number, so `#!d<ref>` works before and after (record 748). **Not
     reopened** (record 749): a `?d` on an own number that was saved as decided becomes `!d` on every numbering write
     (`Reclosed`), and until then the index counts it as decided. **Options** (`DecisionOptions.Read`): the top-level
-    items of the list right after the question, or the items one level below a question that is a list item; `- + x`
-    below an option is a pro, `- - x` a con. At most 20 options, 20 pros and 20 cons each and 500 characters per text;
+    items of the bulleted list (`-`, `*` or `+`, not `1.`) right after the question, or the items one level below a
+    question that is a list item; `- + x` below an option is a pro, `- - x` a con. At most 20 options, 20 pros and 20
+    cons each and 500 characters per text;
     `More` says that something was left out. `DecisionsView` has `Questions` beside `Decisions`; the command line lists
     decisions only. **Numbers that outlive the index** (`decision-numbers.json` in the data folder):
     `{"prefix","high","used","decided"}`, the counter, the numbers in use above it and the decided numbers per prefix,

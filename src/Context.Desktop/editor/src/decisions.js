@@ -1,7 +1,7 @@
-// Decisions (job 343, the !d grammar of job 349, the ?d open questions of job 1110), DOM-free: the marker and reference rules of the C# DecisionParser,
-// mirrored char for char (the same lines, fences, code spans, BOM and .NET whitespace), so the page replays a save's
-// numbering and links exactly the paragraphs the index reads; plus the folder line, the picker and the Copy reference
-// button. The tests run both on the same fixtures.
+// Decisions (job 343, the !d grammar of job 349, the ?d open questions of job 1110), DOM-free: the marker and reference
+// rules of the C# DecisionParser, mirrored char for char (the same lines, fences, code spans, BOM and .NET whitespace),
+// so the page replays a save's numbering and links exactly the paragraphs the index reads; plus the folder line, the
+// picker and the Copy reference button. The tests run both on the same fixtures.
 import { isNetWhite } from "./markdown.js";
 
 export const Marker = "!d";
@@ -482,8 +482,9 @@ function tokenOf(d) {
 /**
  * markdown with a save's edits applied (DecisionNumbers.Apply as the page replays it): the k-th decision whose token
  * (lower case, null when bare) is still old gets the new token (a bare one " <token>" after its marker), a k-th
- * "?d" whose token is still the one of a decide row becomes "!d" (job 1110), every other char stays; then, with a folder and no decision-folder:: line yet, withFolderLine. Entries whose decision changed during
- * the save are left out. Returns null for malformed edits.
+ * "?d" whose token is still the one of a decide row becomes "!d" (job 1110), every other char stays; then, with a
+ * folder and no decision-folder:: line yet, withFolderLine. Entries whose decision changed during the save are left out.
+ * Returns null for malformed edits.
  */
 export function applyDecisionEditsText(markdown, editsJson) {
   const edits = readEdits(editsJson);
@@ -640,7 +641,8 @@ function shownName(shownLabel, open) { return (open ? "Question " : "Decision ")
 /**
  * The picker rows for decisions ([{ label, ref, headline, open }]) and the typed query: those whose headline contains it
  * (ignoring case), whose ref or label starts with it or whose ref it is, at most MaxPickerRows, as { text: "Decision
- * <label>  <headline>" ("Question <label> (open)  <headline>" for an open one), ref, selectable: true }; with none, the one row { text: NoMatchText, ref: null, selectable: false }.
+ * <label>  <headline>" ("Question <label> (open)  <headline>" for an open one), ref, selectable: true }; with none, the
+ * one row { text: NoMatchText, ref: null, selectable: false }.
  */
 export function pickerRows(decisionList, query) {
   const q = typeof query === "string" ? query.trim().toLowerCase() : "";

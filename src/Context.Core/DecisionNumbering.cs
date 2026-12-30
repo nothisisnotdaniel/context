@@ -1,8 +1,8 @@
 namespace Context;
 
 /// <summary>
-/// Numbers a plain note's <c>!d</c> and <c>?d</c> markers against the index (job 349; moved out of the desktop's state so the
-/// command-line tool numbers the same way). The caller holds whatever lock guards <paramref name="index"/> and passes
+/// Numbers a plain note's <c>!d</c> and <c>?d</c> markers against the index (job 349; moved out of the desktop's state so
+/// the command-line tool numbers the same way). The caller holds whatever lock guards <paramref name="index"/> and passes
 /// only plain notes: a sensitive note is never numbered.
 /// </summary>
 internal static class DecisionNumbering

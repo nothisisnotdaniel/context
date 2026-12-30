@@ -1606,6 +1606,18 @@ public sealed class TagIndexTests : IDisposable
             "{\"prefix\":\"" + prefix + "\",\"high\":0,\"used\":[],\"decided\":{}}");
     }
 
+    private IReadOnlyDictionary<int, string> Owners(string prefix)
+    {
+        using SqliteConnection connection = Open();
+        return TagIndex.DecisionOwners(connection, null, prefix);
+    }
+
+    private IReadOnlyDictionary<int, string> OwnedTexts(string prefix)
+    {
+        using SqliteConnection connection = Open();
+        return TagIndex.OwnedDecisionTexts(connection, null, prefix);
+    }
+
     private List<(string Note, long Line, string? Prefix, long? Number, string Text)> DecisionRows()
     {
         using SqliteConnection connection = Open();
@@ -1689,7 +1701,7 @@ public sealed class TagIndexTests : IDisposable
         Assert.Equal(TagIndex.ParserVersion, UserVersion());
         IndexedDecision decision = Assert.Single(index.Decisions(null));
         Assert.Equal(("ab12", (int?)5), (decision.Prefix, decision.Number));
-        Assert.Equal(new Dictionary<int, string> { [5] = "Plan" }, index.DecisionOwners("ab12"));
+        Assert.Equal(new Dictionary<int, string> { [5] = "Plan" }, Owners("ab12"));
     }
 
     // 349 AC-11: a sensitive .ctxs note never adds decision rows and owns nothing.
@@ -1704,7 +1716,7 @@ public sealed class TagIndexTests : IDisposable
 
         Assert.Equal([("Other", 1L, "ab12", 1L, "kept")], DecisionRows());
         Assert.DoesNotContain(index.Decisions(null), r => r.Note == "Plan");
-        Assert.Equal(new Dictionary<int, string> { [1] = "Other" }, index.DecisionOwners("ab12"));
+        Assert.Equal(new Dictionary<int, string> { [1] = "Other" }, Owners("ab12"));
     }
 
     // 343 AC-3: Decisions(tag) gives the stored time and key and filters by the note's tag, as a parameter.
@@ -1773,8 +1785,8 @@ public sealed class TagIndexTests : IDisposable
         WriteNoteAt("Copy", "!d ab12-4 other", Day1.AddDays(1));
         index.Sync(store);
 
-        Assert.Equal(new Dictionary<int, string> { [4] = "first" }, index.OwnedDecisionTexts("ab12"));
-        Assert.Empty(index.OwnedDecisionTexts("zz99"));
+        Assert.Equal(new Dictionary<int, string> { [4] = "first" }, OwnedTexts("ab12"));
+        Assert.Empty(OwnedTexts("zz99"));
     }
 
     // 349 AC-5: an unowned key goes to the holder with the oldest last-write time; non-owners with another text are left
@@ -1787,7 +1799,7 @@ public sealed class TagIndexTests : IDisposable
         WriteNoteAt("Original", "!d ab12-7 original text", Day1);
         index.Sync(store);
 
-        Assert.Equal("Original", index.DecisionOwners("ab12")[7]);
+        Assert.Equal("Original", Owners("ab12")[7]);
         IndexedDecision owned = Assert.Single(index.Decisions(null), d => d.Number == 7);
         Assert.Equal("Original", owned.Note);
         Assert.Empty(owned.Places);
@@ -1800,12 +1812,12 @@ public sealed class TagIndexTests : IDisposable
         // A newer copy doesn't take the number over while the owner holds it.
         WriteNoteAt("Original", "!d ab12-7 original text\nmore", Day3);
         index.Sync(store);
-        Assert.Equal("Original", index.DecisionOwners("ab12")[7]);
+        Assert.Equal("Original", Owners("ab12")[7]);
 
         // The owner drops it: the copy becomes the owner on the next Sync.
         WriteNoteAt("Original", "no decision", Day3.AddHours(1));
         index.Sync(store);
-        Assert.Equal("Copy", index.DecisionOwners("ab12")[7]);
+        Assert.Equal("Copy", Owners("ab12")[7]);
         Assert.Equal("copy text", index.DecisionByKey("ab12", 7)?.Text);
     }
 
@@ -1838,7 +1850,7 @@ public sealed class TagIndexTests : IDisposable
         WriteNoteAt(second, "!d ab12-9 y", Day1);
         index.Sync(store);
 
-        Assert.Equal(winner, index.DecisionOwners("ab12")[9]);
+        Assert.Equal(winner, Owners("ab12")[9]);
     }
 
     // 343 AC-5: an unreadable (oversized) owner keeps the number.
@@ -1849,12 +1861,12 @@ public sealed class TagIndexTests : IDisposable
         WriteNoteAt("Owner", "!d ab12-3 x", Day1);
         WriteNoteAt("Copy", "!d ab12-3 y", Day2);
         index.Sync(store);
-        Assert.Equal("Owner", index.DecisionOwners("ab12")[3]);
+        Assert.Equal("Owner", Owners("ab12")[3]);
 
         WriteNoteAt("Owner", "!d ab12-3 x\n" + new string('a', (int)NoteStore.MaxNoteBytes), Day3);
         index.Sync(store);
 
-        Assert.Equal("Owner", index.DecisionOwners("ab12")[3]);
+        Assert.Equal("Owner", Owners("ab12")[3]);
         Assert.Null(index.DecisionByKey("ab12", 3));
     }
 
@@ -1874,14 +1886,14 @@ public sealed class TagIndexTests : IDisposable
 
         Assert.Equal(
             new Dictionary<int, string> { [1] = "Z", [2] = "Z/Sub", [3] = "AB", [4] = "A_x" },
-            index.DecisionOwners("ab12"));
+            Owners("ab12"));
 
         // The files moved too: the next Sync keeps the moved owners.
         File.Move(Path.Combine(root, "A.md"), Path.Combine(root, "Z.md"));
         Directory.Move(Path.Combine(root, "A"), Path.Combine(root, "Z"));
         index.Sync(store);
-        Assert.Equal("Z", index.DecisionOwners("ab12")[1]);
-        Assert.Equal("Z/Sub", index.DecisionOwners("ab12")[2]);
+        Assert.Equal("Z", Owners("ab12")[1]);
+        Assert.Equal("Z/Sub", Owners("ab12")[2]);
     }
 
     // 349 AC-6: a foreign note that uses the own prefix gets one random alias (unlike the own prefix and every stored

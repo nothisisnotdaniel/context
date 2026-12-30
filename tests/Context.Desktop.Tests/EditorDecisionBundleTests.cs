@@ -103,7 +103,8 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
     public void ApplyEdits_MatchCore(string markdown, string keep)
     {
         HashSet<int> kept = keep.Length == 0 ? [] : keep.Split(',').Select(int.Parse).ToHashSet();
-        DecisionEdits edits = DecisionNumbers.Apply(markdown, Folder, (n, _) => kept.Contains(n), _ => 40);
+        DecisionEdits edits = DecisionNumbers.Apply(
+            markdown, Folder.Guid, Folder.Owns, (_, n, _) => kept.Contains(n), (_, _) => false, _ => (Folder.Prefix, 40));
 
         Assert.True(edits.Changed);
         Assert.Equal(edits.Text, Edited(markdown, NoteEditor.DecisionEditsJson(edits)));

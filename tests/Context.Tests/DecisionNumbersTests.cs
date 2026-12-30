@@ -17,15 +17,27 @@ public sealed class DecisionNumbersTests
 
     private static bool KeepNone(int number, string text) => false;
 
+    // Core's numbering for this folder as it is, with nothing saved as decided yet.
+    private static DecisionEdits Apply(string text, Func<int, string, bool> keeps, Func<int, int?> next)
+    {
+        Guid? noteGuid = DecisionFolder.NoteGuid(text);
+        return DecisionNumbers.Apply(
+            text,
+            Folder.Guid,
+            prefix => Folder.Owns(prefix) && !Folder.Clashes(noteGuid, prefix),
+            (_, number, decision) => keeps(number, decision),
+            (_, _) => false,
+            count => next(count) is int first ? (Folder.Prefix, first) : null);
+    }
+
     // AC-3, AC-4: bare markers get consecutive own-prefix tokens in document order, next is called once with their
     // count, and the folder line goes after the title.
     [Fact]
     public void Apply_NumbersBareMarkers_InOrder_AddsFolderLine()
     {
         List<int> calls = [];
-        DecisionEdits edits = DecisionNumbers.Apply(
+        DecisionEdits edits = Apply(
             "# Plan\n!d one\n\n- !d two\n\n!d three",
-            Folder,
             KeepAll,
             count =>
             {
@@ -48,7 +60,7 @@ public sealed class DecisionNumbersTests
     public void Apply_ReplacesPlainAndRefused_KeepsForeign()
     {
         string text = $"{Line}\n!d 12 plain\n\n!d zz99-3 other\n\n!d ab12-7 refused\n\n!d AB12-8 kept";
-        DecisionEdits edits = DecisionNumbers.Apply(text, Folder, (n, _) => n == 8, _ => 50);
+        DecisionEdits edits = Apply(text, (n, _) => n == 8, _ => 50);
 
         Assert.Equal(
             $"{Line}\n!d ab12-50 plain\n\n!d zz99-3 other\n\n!d ab12-51 refused\n\n!d AB12-8 kept",
@@ -64,7 +76,7 @@ public sealed class DecisionNumbersTests
     public void Apply_KeepsEveryOtherChar()
     {
         string text = "﻿!d\r\nOne\r\n\r\n!d\t two  \r\n\r\n!d\r\n";
-        DecisionEdits edits = DecisionNumbers.Apply(text, Folder, KeepAll, _ => 5);
+        DecisionEdits edits = Apply(text, KeepAll, _ => 5);
 
         Assert.Equal($"﻿{Line}\r\n!d ab12-5\r\nOne\r\n\r\n!d ab12-6\t two  \r\n\r\n!d\r\n", edits.Text);
     }
@@ -74,7 +86,7 @@ public sealed class DecisionNumbersTests
     public void Apply_NothingToDo_SameText()
     {
         string text = $"{Line}\n!d ab12-12 x\nsee #!d3\n\nDecision: old";
-        DecisionEdits edits = DecisionNumbers.Apply(text, Folder, KeepAll, Never);
+        DecisionEdits edits = Apply(text, KeepAll, Never);
 
         Assert.Same(text, edits.Text);
         Assert.False(edits.Changed);
@@ -85,7 +97,7 @@ public sealed class DecisionNumbersTests
     [Fact]
     public void Apply_KeptToken_AddsLineAsFirstLine()
     {
-        DecisionEdits edits = DecisionNumbers.Apply("!d ab12-4 x\n", Folder, KeepAll, Never);
+        DecisionEdits edits = Apply("!d ab12-4 x\n", KeepAll, Never);
 
         Assert.Equal($"{Line}\n!d ab12-4 x\n", edits.Text);
         Assert.Empty(edits.Set);
@@ -97,7 +109,7 @@ public sealed class DecisionNumbersTests
     [Fact]
     public void Apply_FolderLine_JoinsAttributeBlock()
     {
-        DecisionEdits edits = DecisionNumbers.Apply("# T\n\nstatus:: open\n\n!d x", Folder, KeepAll, _ => 1);
+        DecisionEdits edits = Apply("# T\n\nstatus:: open\n\n!d x", KeepAll, _ => 1);
 
         Assert.Equal($"# T\n\n{Line}\nstatus:: open\n\n!d ab12-1 x", edits.Text);
     }
@@ -108,7 +120,7 @@ public sealed class DecisionNumbersTests
     public void Apply_ForeignNote_Numbered_LineStays()
     {
         string text = $"# T\ndecision-folder:: {Other:D}\n!d bare\n\n!d 12 plain";
-        DecisionEdits edits = DecisionNumbers.Apply(text, Folder, KeepNone, _ => 7);
+        DecisionEdits edits = Apply(text, KeepNone, _ => 7);
 
         Assert.Equal($"# T\ndecision-folder:: {Other:D}\n!d ab12-7 bare\n\n!d ab12-8 plain", edits.Text);
         Assert.Null(edits.Folder);
@@ -121,14 +133,14 @@ public sealed class DecisionNumbersTests
     {
         Assert.Equal(
             "decision-folder:: nope\n!d ab12-7 x",
-            DecisionNumbers.Apply("decision-folder:: nope\n!d x", Folder, KeepAll, _ => 7).Text);
+            Apply("decision-folder:: nope\n!d x", KeepAll, _ => 7).Text);
     }
 
     // 1110 AC-1: questions and decisions share one series, in document order.
     [Fact]
     public void Apply_QuestionsAndDecisions_OneSeries()
     {
-        DecisionEdits edits = DecisionNumbers.Apply($"{Line}\n?d one\n\n!d two\n\n- ?d 9 three", Folder, KeepAll, _ => 5);
+        DecisionEdits edits = Apply($"{Line}\n?d one\n\n!d two\n\n- ?d 9 three", KeepAll, _ => 5);
 
         Assert.Equal($"{Line}\n?d ab12-5 one\n\n!d ab12-6 two\n\n- ?d ab12-7 three", edits.Text);
         Assert.Empty(edits.Reclosed);
@@ -142,7 +154,7 @@ public sealed class DecisionNumbersTests
     {
         string text = $"{Line}\n{marker}";
 
-        Assert.Same(text, DecisionNumbers.Apply(text, Folder, KeepAll, Never).Text);
+        Assert.Same(text, Apply(text, KeepAll, Never).Text);
     }
 
     // 1110 AC-11: a kept question on a decided number of this folder is a decision again, zeros as typed; one that is
@@ -172,9 +184,8 @@ public sealed class DecisionNumbersTests
     {
         int asked = 0;
         string text = $"{Line}\n!d ab12-5 x\n\n!d ab12-5 x\n\n!d ab12-5 y";
-        DecisionEdits edits = DecisionNumbers.Apply(
+        DecisionEdits edits = Apply(
             text,
-            Folder,
             (_, _) =>
             {
                 asked++;
@@ -192,9 +203,8 @@ public sealed class DecisionNumbersTests
     public void Apply_KeepsCallback_GetsNumberAndText()
     {
         List<(int, string)> asked = [];
-        DecisionNumbers.Apply(
+        Apply(
             $"{Line}\n!d ab12-1234 x\nsee #!d1234\n\n!d ab12-9 mine",
-            Folder,
             (n, text) =>
             {
                 asked.Add((n, text));
@@ -210,7 +220,7 @@ public sealed class DecisionNumbersTests
     public void Apply_NoNumbersLeft_Unnumbered()
     {
         string text = "!d a\n\n!d 3 b";
-        DecisionEdits edits = DecisionNumbers.Apply(text, Folder, KeepAll, _ => null);
+        DecisionEdits edits = Apply(text, KeepAll, _ => null);
 
         Assert.Same(text, edits.Text);
         Assert.Equal(2, edits.Unnumbered);
@@ -224,7 +234,7 @@ public sealed class DecisionNumbersTests
     [InlineData(999_999_999)]
     public void Apply_OutOfRangeStart_Throws(int start)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => DecisionNumbers.Apply("!d a\n\n!d b", Folder, KeepAll, _ => start));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Apply("!d a\n\n!d b", KeepAll, _ => start));
     }
 
     // The records never print raw text.

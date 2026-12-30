@@ -1008,9 +1008,6 @@ internal sealed class TagIndex
     }
 
     /// <summary>The <c>decision_owners</c> rows of <paramref name="prefix"/>: number -> owning note's full name.</summary>
-    public IReadOnlyDictionary<int, string> DecisionOwners(string prefix) =>
-        Run(connection => DecisionOwners(connection, null, prefix));
-
     internal static IReadOnlyDictionary<int, string> DecisionOwners(
         SqliteConnection connection, SqliteTransaction? transaction, string prefix)
     {
@@ -1035,9 +1032,6 @@ internal sealed class TagIndex
     /// first row with it (the one the log shows). An owner with no row (unreadable or oversized) has no entry. Raw note
     /// text.
     /// </summary>
-    public IReadOnlyDictionary<int, string> OwnedDecisionTexts(string prefix) =>
-        Run(connection => OwnedDecisionTexts(connection, null, prefix));
-
     internal static IReadOnlyDictionary<int, string> OwnedDecisionTexts(
         SqliteConnection connection, SqliteTransaction? transaction, string prefix)
     {

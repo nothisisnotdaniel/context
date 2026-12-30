@@ -101,7 +101,7 @@ internal sealed class DesktopState
     // 1 while the last numbering found no decision numbers left (job 343).
     private int decisionNumbersRanOut;
 
-    // Job 349: the folder's decision id, loaded once; 1 while it can't be read.
+    // 1 while decision-folder.json (job 349) or decision-numbers.json (job 1110) can't be used.
     private int decisionFolderUnreadable;
     private int decisionNumbersUnreadable;
     private TaskCompletionSource? reloadsSettled;
@@ -2460,17 +2460,27 @@ internal sealed class DesktopState
     /// <see cref="DecisionFolderUnreadable"/>) when the file can't be read or made. Under the index lock.
     /// </summary>
     internal DecisionFolder? LoadDecisionFolder() =>
-        WithDecisionFiles(refused => DecisionNumbering.EnsureFolder(index, notes, DecisionRandom, DecisionGuid, refused));
+        WithDecisionFiles(
+            refused => DecisionNumbering.EnsureFolder(index, notes, DecisionRandom, DecisionGuid, refused), numbers: false);
 
-    // Runs numbering work under the index lock and keeps the two red lines by the file it was refused by, if any.
-    private T WithDecisionFiles<T>(Func<Action<string>, T> work)
+    // Runs numbering work under the index lock and keeps the two red lines by the file it was refused by, if any. The one
+    // for decision-numbers.json goes only when the work uses that file (numbers) and got past decision-folder.json.
+    private T WithDecisionFiles<T>(Func<Action<string>, T> work, bool numbers = true)
     {
         lock (indexGate)
         {
             string? unusable = null;
             T result = work(file => unusable = file);
             Volatile.Write(ref decisionFolderUnreadable, unusable == DecisionFolder.FileName ? 1 : 0);
-            Volatile.Write(ref decisionNumbersUnreadable, unusable == DecisionNumberFile.FileName ? 1 : 0);
+            if (unusable == DecisionNumberFile.FileName)
+            {
+                Volatile.Write(ref decisionNumbersUnreadable, 1);
+            }
+            else if (numbers && unusable is null)
+            {
+                Volatile.Write(ref decisionNumbersUnreadable, 0);
+            }
+
             return result;
         }
     }
@@ -2492,15 +2502,16 @@ internal sealed class DesktopState
     }
 
     /// <summary>
-    /// Job 349: numbers the <c>!d</c> and <c>?d</c> markers of the plain note <paramref name="note"/>'s new <paramref name="text"/>
-    /// with the folder's prefix through <see cref="DecisionNumbering.Number"/>, under the index lock. With no numbers left
-    /// the markers stay as typed (<see cref="DecisionEdits.Unnumbered"/>, <see cref="DecisionNumbersRanOut"/>).
-    /// <c>null</c> when there is nothing to tell, the folder id can't be read, or anything fails: the note is then saved
-    /// as typed.
+    /// Job 349: numbers the <c>!d</c> and <c>?d</c> markers of the plain note <paramref name="note"/>'s new
+    /// <paramref name="text"/> with the folder's prefix through <see cref="DecisionNumbering.Number"/>, under the index
+    /// lock. With no numbers left the markers stay as typed (<see cref="DecisionEdits.Unnumbered"/>,
+    /// <see cref="DecisionNumbersRanOut"/>). <c>null</c> when there is nothing to tell, the folder id can't be read, or
+    /// anything fails: the note is then saved as typed.
     /// </summary>
     internal DecisionEdits? NumberDecisions(string note, string text)
     {
-        if (!DecisionParser.MayHaveMarker(text))
+        // A text without a decision (as page?d=1) uses neither file, so it leaves the red lines as they are.
+        if (!DecisionParser.MayHaveMarker(text) || DecisionParser.Parse(text).Count == 0)
         {
             return null;
         }

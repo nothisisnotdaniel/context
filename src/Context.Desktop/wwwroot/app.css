@@ -1547,6 +1547,7 @@ input[type="password"]:disabled {
 
 .question-rows .option-points ul {
     flex: 1;
+    list-style: disc;
     margin: 0;
     min-width: 0;
     padding-left: 18px;

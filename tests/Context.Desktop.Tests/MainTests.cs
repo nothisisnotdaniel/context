@@ -4790,6 +4790,9 @@ public sealed class MainTests : IDisposable
         Assert.Equal("{broken", File.ReadAllText(path));
         Assert.Contains("\n?d keep it\n", File.ReadAllText(Path.Combine(data.Root, "inbox.md")), StringComparison.Ordinal);
 
+        Assert.Null(data.State!.NumberDecisions("Links", "see https://example.org/page?d=1\n"));
+        Assert.True(data.State.DecisionNumbersUnreadable);
+
         File.WriteAllBytes(path, good);
         await data.Actions.CaptureText("two");
 

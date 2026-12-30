@@ -74,23 +74,6 @@ internal sealed record DecisionEdits
 internal static class DecisionNumbers
 {
     /// <summary>
-    /// <see cref="Apply(string, Guid, Func{string, bool}, Func{string, int, string, bool}, Func{string, int, bool}, Func{int, ValueTuple{string, int}?})"/>
-    /// for <paramref name="folder"/> as it is, with nothing saved as decided yet.
-    /// </summary>
-    public static DecisionEdits Apply(
-        string text, DecisionFolder folder, Func<int, string, bool> keeps, Func<int, int?> next)
-    {
-        Guid? noteGuid = DecisionFolder.NoteGuid(text);
-        return Apply(
-            text,
-            folder.Guid,
-            prefix => folder.Owns(prefix) && !folder.Clashes(noteGuid, prefix),
-            (_, number, decision) => keeps(number, decision),
-            (_, _) => false,
-            count => next(count) is int first ? (folder.Prefix, first) : null);
-    }
-
-    /// <summary>
     /// Gives every decision and open question of <paramref name="text"/> (<see cref="DecisionParser.Parse"/>) that has no
     /// number yet a fresh <c>&lt;prefix&gt;-&lt;n&gt;</c>, in document order: a bare marker, a plain number, and a token
     /// with a prefix of this folder (<paramref name="owns"/>) that <paramref name="keeps"/> (given the prefix, the number

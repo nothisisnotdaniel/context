@@ -102,8 +102,8 @@ never numbered. A number is never given twice, and numbers you type yourself are
 A copy of a decision with the same text keeps its number; with another text it gets a new one at the next save. Renaming
 or moving a note in the app keeps its numbers.
 
-Start the paragraph with `?d` instead to note an open question. List the options right below it, with their pros and
-cons one level deeper:
+Start the paragraph with `?d` instead to note an open question. List the options right below it as a bulleted list, with
+their pros and cons one level deeper:
 
 ```
 ?d Which database do we use?

@@ -147,6 +147,21 @@ public sealed class DecisionActionsTests : IDisposable
         Assert.Empty(DecisionNumberFile.Read(data.Root)!.Decided);
     }
 
+    // 1110: a write other than a save (here a rename that rewrites a link) also records the numbers it decided at once.
+    [Fact]
+    public async Task RenameNote_RewritesANote_RecordsItsDecisions()
+    {
+        data.WriteNote("Plan", $"{Line}\n!d ab12-1 see [[Old]]\n");
+        data.WriteNote("Old", "# Old\n");
+        await data.RefreshAsync();
+
+        ActionResult renamed = await data.Actions!.RenameNote("Old", "New", new Confirmation());
+
+        Assert.Equal(ActionKind.Done, renamed.Kind);
+        Assert.Equal($"{Line}\n!d ab12-1 see [[New]]\n", File.ReadAllText(PathOf("Plan")));
+        Assert.Equal([1], DecisionNumberFile.Read(data.Root)!.Decided["ab12"]);
+    }
+
     // AC-3: the numbers are reserved before the write, so a save refused as changed on disk only leaves a gap.
     [Fact]
     public async Task SaveNote_ChangedOnDisk_LeavesAGap()
@@ -323,8 +338,8 @@ public sealed class DecisionActionsTests : IDisposable
         // 632: the automatic day's end is gone, so EndDay and WriteStandup remain.
         Assert.Equal(3, CountOf(source, "NumberDayEnd("));
         // 1002: MailNote.Numbered numbers a clashing title, not decisions (the mail body sits in a fence, which the
-        // decision parser skips).
-        Assert.Equal(7, CountOf(source, "Numbered(") - CountOf(source, "MailNote.Numbered("));
+        // decision parser skips). 1110: both ways to a briefing share EnsureBriefing.
+        Assert.Equal(6, CountOf(source, "Numbered(") - CountOf(source, "MailNote.Numbered("));
     }
 
     // 351 AC-4: a capture that numbers the inbox keeps the inbox as captured (its "!d 3 people hired" paragraph with

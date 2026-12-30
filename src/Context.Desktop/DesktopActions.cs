@@ -5950,11 +5950,12 @@ internal sealed class DesktopActions
 
                 EditableNote opened = notes.ReadForEdit(found);
                 BeforeNoteTodaySave?.Invoke(attempt);
-                NoteSaveResult result = notes.SaveIfUnchanged(
-                    opened, Numbered(found.Name, Appended(opened.Text, line)), out _, state.HistoryStore);
+                string numbered = Numbered(found.Name, Appended(opened.Text, line));
+                NoteSaveResult result = notes.SaveIfUnchanged(opened, numbered, out _, state.HistoryStore);
                 switch (result)
                 {
                     case NoteSaveResult.Saved:
+                        state.RecordSavedDecisions(numbered);
                         return new ActionResult(ActionKind.Done, ActionReason.None, NoteAddedText(found.Name), name: found.Name);
                     case NoteSaveResult.TooLarge:
                         return Refused(ActionReason.Invalid, TooLargeText(found.Name));
@@ -5989,7 +5990,9 @@ internal sealed class DesktopActions
         NoteInfo created;
         try
         {
-            created = notes.CreateWithText(title, Numbered(normalized, $"# {normalized}\n\n{item.Text}\n"));
+            string text = Numbered(normalized, $"# {normalized}\n\n{item.Text}\n");
+            created = notes.CreateWithText(title, text);
+            state.RecordSavedDecisions(text);
         }
         catch (NoteExistsException e)
         {
@@ -6093,6 +6096,7 @@ internal sealed class DesktopActions
                 switch (result)
                 {
                     case NoteSaveResult.Saved:
+                        state.RecordSavedDecisions(text);
                         return TriageRemove(item, found.Name, TriageAddedText(found.Name), saved);
                     case NoteSaveResult.TooLarge:
                         return Refused(ActionReason.Invalid, TooLargeText(found.Name));
@@ -6198,9 +6202,9 @@ internal sealed class DesktopActions
             : new ActionResult(ActionKind.Failed, ActionReason.LineKept, TriageKeptText(target), saved);
     }
 
-    // Job 343, 349: the text an app write other than SaveNote puts into the plain note `name`: its !d and ?d markers numbered
-    // with the folder's prefix (DesktopState.NumberDecisions). As given when nothing
-    // changes, the index can't be read or the numbered text would be too large.
+    // Job 343, 349: the text an app write other than SaveNote puts into the plain note `name`: its !d and ?d markers
+    // numbered with the folder's prefix (DesktopState.NumberDecisions). As given when nothing changes, the index can't be
+    // read or the numbered text would be too large. After the write the caller records it (RecordSavedDecisions, job 1110).
     private string Numbered(string name, string text) =>
         state.NumberDecisions(name, text) is { Changed: true } edits
             && System.Text.Encoding.UTF8.GetByteCount(edits.Text) <= MaxNoteBytes
@@ -6280,12 +6284,25 @@ internal sealed class DesktopActions
         return newest;
     }
 
+    // The day's briefing, made with its markers numbered when it is missing; a new one's decided numbers are recorded.
+    private BriefingResult EnsureBriefing(DateOnly day)
+    {
+        string text = string.Empty;
+        BriefingResult result = Briefing.Ensure(notes, day, () => text = Numbered(Briefing.NameFor(day), ComposeBriefing(day)));
+        if (result.Kind == BriefingKind.Created)
+        {
+            state.RecordSavedDecisions(text);
+        }
+
+        return result;
+    }
+
     private ActionResult OpenBriefingNow()
     {
         DateOnly day = DateOnly.FromDateTime(localNow());
         try
         {
-            BriefingResult result = Briefing.Ensure(notes, day, () => Numbered(Briefing.NameFor(day), ComposeBriefing(day)));
+            BriefingResult result = EnsureBriefing(day);
             return result.Kind switch
             {
                 BriefingKind.Created => new ActionResult(ActionKind.Done, ActionReason.None, result.Name),
@@ -6335,7 +6352,7 @@ internal sealed class DesktopActions
 
         try
         {
-            BriefingResult result = Briefing.Ensure(notes, day, () => Numbered(Briefing.NameFor(day), ComposeBriefing(day)));
+            BriefingResult result = EnsureBriefing(day);
             switch (result.Kind)
             {
                 case BriefingKind.Created:
@@ -7029,8 +7046,13 @@ internal sealed class DesktopActions
                     BeforeLinkSave?.Invoke(current);
                 }
 
-                NoteSaveResult result = notes.SaveIfUnchanged(
-                    opened, Numbered(found.Name, rewritten), out _, state.HistoryStore);
+                string text = Numbered(found.Name, rewritten);
+                NoteSaveResult result = notes.SaveIfUnchanged(opened, text, out _, state.HistoryStore);
+                if (result == NoteSaveResult.Saved)
+                {
+                    state.RecordSavedDecisions(text);
+                }
+
                 if (result != NoteSaveResult.ChangedOnDisk)
                 {
                     return result;
