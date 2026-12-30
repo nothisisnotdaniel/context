@@ -723,7 +723,8 @@ public sealed class DesktopSourceTests
     }
 
     // 211 AC-1, AC-5: no selector in app.css (inside @media blocks too) pairs the editor with a focus pseudo-class;
-    // editor.css has only the chip's focus ring and (job 349) the Copy reference button's.
+    // editor.css has only the chip's focus ring, (job 349) the Copy reference button's, the inline code's Copy button's and
+    // (job 1116) the rewrite popup's buttons'.
     [Fact]
     public void Css_HasNoEditorFocusSelector()
     {
@@ -739,6 +740,7 @@ public sealed class DesktopSourceTests
                 ".note-editor-body button.decision-copy:focus-visible",
                 ".note-editor-body button.inline-code-copy:focus",
                 ".note-editor-body button.inline-code-copy:focus-visible",
+                ".note-editor-body button.rewrite-pick:focus-visible",
             ],
             CssSelectors(editorCss).Where(IsEditorFocusSelector));
 
@@ -812,6 +814,7 @@ public sealed class DesktopSourceTests
         const int HistoryThinRing = 1; // Job 1092: the scrolled list of notes whose versions would go.
         const int AiSummaryRing = 1; // Job 1096: the scrolled text of an AI summary.
         const int TodoSuggestionsRing = 1; // Job 1101: the scrolled todo suggestions of a note.
+        const int AiRewriteRing = 1; // Job 1116: the scrolled texts of an AI rewrite.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
@@ -819,7 +822,8 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
                 + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing + HandoverRing
-                + AiRequestRing + OnThisDayRing + DoneTodoRing + HistoryThinRing + AiSummaryRing + TodoSuggestionsRing,
+                + AiRequestRing + OnThisDayRing + DoneTodoRing + HistoryThinRing + AiSummaryRing + TodoSuggestionsRing
+                + AiRewriteRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
@@ -1787,7 +1791,12 @@ public sealed class DesktopSourceTests
         // 836: OnViewportWidth adds one; it only raises ViewportWidthChanged, and only for 1 to 100000.
         // 957: NoteLinkPicks adds one; it only reads through NoteLinkPicksSource (DesktopState.NoteLinkPicks: List() names without ListSensitive() ones).
         // 1012: OnWorkItemHover adds one; it only raises WorkItemHovered, and only for 1 to 999999999.
-        Assert.Equal(21, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 1116: OnRewrite adds one; it only raises RewritePicked, and only for a kind AiRewrite.KindOf knows.
+        Assert.Equal(22, Regex.Matches(text, @"\[JSInvokable").Count);
+        Assert.Contains(
+            "public Task OnRewrite(string kind) =>\n        AiRewrite.KindOf(kind) is not null ? RewritePicked?.Invoke(kind) ?? Task.CompletedTask : Task.CompletedTask;",
+            text.Replace("\r\n", "\n", StringComparison.Ordinal),
+            StringComparison.Ordinal);
         Assert.Contains(
             "public Task OnWorkItemHover(int item) =>\n        item >= 1 && item <= 999999999 ? WorkItemHovered?.Invoke(item) ?? Task.CompletedTask : Task.CompletedTask;",
             text.Replace("\r\n", "\n", StringComparison.Ordinal),
@@ -1888,8 +1897,9 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"handleDOMEvents:\s*\{\s*(?://[^\n]*\n\s*)*keydown\(", text);
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
         // 836: the bundle (sidebars.js, not view.js) reports the window's width through OnViewportWidth. 1012: the view
-        // reports a hovered work item reference through OnWorkItemHover.
-        List<string> callbacks = ["DecisionPicks", "MoveTargets", "NoteLinkPicks", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink", "OnWorkItemHover"];
+        // reports a hovered work item reference through OnWorkItemHover. 1116: the rewrite popup reports its pick through
+        // OnRewrite.
+        List<string> callbacks = ["DecisionPicks", "MoveTargets", "NoteLinkPicks", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnRewrite", "OnTag", "OnWebLink", "OnWorkItemHover"];
         if (file == "wwwroot/editor/editor.js")
         {
             callbacks.Add("OnViewportWidth");

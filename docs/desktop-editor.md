@@ -308,6 +308,27 @@ takes the second, one bullet that joins its list, so it stays an outline note. A
 bullet of an empty outline note, makes room for it. The Jint hook `appendedSummaryJson` (`SummaryBundleTests`) gives the
 text before, after, undone and redone.
 
+## Rewrite a selected passage
+
+`setRewrite(element, on)` (job 1116, `EditorInterop.SetRewriteAsync`) turns the rewrite popup on or off; it is off after every
+mount. While it is on, a selection of text (or select all) shows the popup below its end: a `role="toolbar"` with the buttons
+Clearer, Shorter and More formal. Without room below, it stands above the selection's start; only a selection that leaves
+no room on either side is covered, at the column's lower edge. It is placed again on every scroll and window resize. A
+caret, a selected image or chip and blank text show none, and it goes when the focus is in neither the text nor the popup.
+`Ctrl/Cmd+Alt+R` (`Mod-Alt-r`) moves the focus into it (the buttons' titles name the key, and the first one has it as
+`aria-keyshortcuts`), Left and Right move between the buttons, Enter or Space picks and Esc goes back with the selection
+kept; without a popup the key does nothing. A pick calls `OnRewrite(kind)`, which only raises `EditorInterop.RewritePicked`.
+The popup changes no text and is not part of the note.
+
+- `rewriteSelection(element)` gives the selection as Markdown, unsaved edits included, or `""`. Spaces at its two ends are left
+  out and stay in the note. In a code block it is the literal code.
+- `replaceSelection(element, passage, rewrite)` replaces it with the Markdown `rewrite` (literal in a code block) as one undo
+  step, and what is typed next is a step of its own. It gives false and changes nothing when the selection is no longer
+  `passage`, when text outside it would change (a list put into half a paragraph, `---` below a line), or when an outline
+  note would stop being one. Inside a list a rewrite without bullets becomes one item.
+
+The Jint hooks `rewrittenJson` and `rewritePopupTest` serve `RewriteBundleTests`. What is sent is in [ai.md](ai.md).
+
 ## Add a todo below a line
 
 `addTodoLine(element, markdown, line, todo)` (job 1102, `EditorInterop.AddTodoLineAsync`) puts the list item `todo` (one line,

@@ -269,6 +269,10 @@
     [Parameter]
     public EventCallback<string> OnOpenWebLink { get; set; }
 
+    /// <summary>Called with the kind picked in the rewrite popup (job 1116); the parent asks about the request.</summary>
+    [Parameter]
+    public EventCallback<string> OnRewrite { get; set; }
+
     /// <summary>True when <see cref="Name"/> is a sensitive note: it is unlocked instead of read.</summary>
     [Parameter]
     public bool Sensitive { get; set; }
@@ -652,6 +656,49 @@
     }
 
     /// <summary>
+    /// Job 1116: the selected passage as Markdown, unsaved edits included; empty when there is none. Null for a sensitive
+    /// note (its text is never read for it), when the editor isn't mounted or the page is gone.
+    /// </summary>
+    internal async Task<string?> RewriteSelectionAsync()
+    {
+        if (disposed || !mounted || Sensitive)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await Interop.RewriteSelectionAsync(host);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Job 1116: replaces the selected passage with <paramref name="rewrite"/>, an ordinary edit that is saved like typed
+    /// text. False, with nothing changed, when the passage is no longer <paramref name="passage"/>, when text outside it
+    /// would change, for a sensitive note, when the editor isn't mounted or the page is gone.
+    /// </summary>
+    internal async Task<bool> ReplaceSelectionAsync(string passage, string rewrite)
+    {
+        if (disposed || !mounted || Sensitive)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await Interop.ReplaceSelectionAsync(host, passage, rewrite);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Job 1102: the editor's own Markdown as it is now, the text <see cref="AddTodoLineAsync"/> counts lines in; unlike
     /// <see cref="CurrentTextAsync"/> never the file's. Null for a sensitive note, when the editor isn't mounted or the
     /// page is gone.
@@ -765,6 +812,7 @@
             await LoadDecisionTitlesAsync();
             await LoadGlossaryAsync();
             await LoadWorkItemHoverAsync();
+            await LoadRewriteAsync();
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -801,6 +849,7 @@
             await LoadDecisionTitlesAsync();
             await LoadGlossaryAsync();
             await LoadWorkItemHoverAsync();
+            await LoadRewriteAsync();
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -840,6 +889,7 @@
         Interop.DecisionClicked -= DecisionClicked;
         Interop.DecisionCopied -= DecisionCopied;
         Interop.WorkItemHovered -= WorkItemHovered;
+        Interop.RewritePicked -= RewritePicked;
         Interop.DecisionPicksSource = null;
         Interop.MoveTargetsSource = null;
         Interop.NoteLinkPicksSource = null;
@@ -886,6 +936,7 @@
             Interop.DecisionClicked += DecisionClicked;
             Interop.DecisionCopied += DecisionCopied;
             Interop.WorkItemHovered += WorkItemHovered;
+            Interop.RewritePicked += RewritePicked;
             Interop.DecisionPicksSource = State.DecisionPicks;
 
             // Job 599: a sensitive note never moves todos, so its picker gets no targets.
@@ -928,6 +979,7 @@
             await LoadDecisionTitlesAsync();
             await LoadGlossaryAsync();
             await LoadWorkItemHoverAsync();
+            await LoadRewriteAsync();
             if (Heading is { } heading)
             {
                 await JumpToHeadingAsync(heading);
@@ -1549,6 +1601,35 @@
             // The page is gone; the hover stays as it is.
         }
     }
+
+    /// <summary>
+    /// Job 1116: turns the rewrite popup on while AI is on in this graph (<see cref="DesktopState.AiOn"/>), else off. Runs
+    /// after every mount, since a new editor starts with it off, and when Settings closed.
+    /// </summary>
+    internal async Task LoadRewriteAsync()
+    {
+        if (!mounted || disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            bool on = await State.AiOn();
+            if (disposed)
+            {
+                return;
+            }
+
+            await Interop.SetRewriteAsync(host, on);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or ObjectDisposedException)
+        {
+            // The page is gone; the popup stays as it is.
+        }
+    }
+
+    private Task RewritePicked(string kind) => InvokeAsync(() => disposed ? Task.CompletedTask : OnRewrite.InvokeAsync(kind));
 
     // Job 1012: the pointer went onto a work item reference; its Azure DevOps status is looked up in the background
     // (through the item page's lookup and cache) and comes back as the reference's tip.

@@ -277,7 +277,7 @@
                                         <NoteEditor @key="(paneName, paneSensitive, paneLink)" @ref="LeftEditor" Name="@paneName" Sensitive="paneSensitive" JournalLink="paneLink"
                                                 Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
                                                 OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
-                                                OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink"
+                                                OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
                                                 OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded" />
                                     }
                                     else
@@ -285,7 +285,7 @@
                                         <NoteEditor @key="(paneName, paneSensitive, paneLink)" @ref="RightEditor" Name="@paneName" Sensitive="paneSensitive" JournalLink="paneLink"
                                                 Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
                                                 OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
-                                                OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink"
+                                                OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
                                                 OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded" />
                                     }
                                     @if (active)
@@ -307,7 +307,7 @@
                             int shownEditor = editorGeneration;
                             <NoteEditor @key="(name, openSensitive, journalNote)" @ref="editor" Name="@name" Sensitive="openSensitive" JournalLink="journalNote"
                                         OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" Line="@openLine" ScrollTop="@openScrollTop" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
-                                        OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink"
+                                        OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
                                         OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded" />
                             @below
                         }
@@ -463,6 +463,15 @@
         {
             <TodoSuggestionsDialog @key="suggested" Name="@suggested.Name" Suggestions="suggested.Result"
                                    AddToNote="AddTodoToNote" OnClose="CloseTodoSuggestions" />
+        }
+        @if (rewriteAsked is { } rewriteRequest)
+        {
+            <AiRequestDialog Request="rewriteRequest.Request" OnConfirm="RewriteConfirmed" OnCancel="CancelRewrite" />
+        }
+        @if (rewrite is { } rewriting)
+        {
+            <RewriteDialog @key="rewriting" Rewrite="rewriting.Shown" Problem="@rewriting.Problem"
+                           OnAccept="AcceptRewrite" OnCancel="CloseRewrite" />
         }
         @if (paletteOpen)
         {
@@ -637,8 +646,19 @@ else
     private (string Name, string NoteText, AskedAiRequest Request)? todosAsked;
     private TodoSuggestionsSession? todoSuggestions;
 
+    // Job 1116: the rewrite of a selected passage, in the same way: the preview, then RewriteDialog.
+    private (string Name, AiRewriteKind Kind, string Passage, AskedAiRequest Request)? rewriteAsked;
+    private RewriteSession? rewrite;
+
+    // Set while Settings is shown; the first render after it tells the editors whether AI is on.
+    private bool settingsShown;
+
+    /// <summary>Done once the editors were told whether AI is on after Settings was left; a test waits for it.</summary>
+    internal Task RewriteSwitch { get; private set; } = Task.CompletedTask;
+
     private bool AiDialogOpen =>
-        summaryAsked is not null || summary is not null || todosAsked is not null || todoSuggestions is not null;
+        summaryAsked is not null || summary is not null || todosAsked is not null || todoSuggestions is not null
+        || rewriteAsked is not null || rewrite is not null;
 
     private bool historyShown;
 
@@ -1083,6 +1103,18 @@ else
         {
             focusField = false;
             await (subpaging ? subpageField : moveField).FocusAsync();
+        }
+
+        // Job 1116: the editors stay mounted behind Settings, so its AI switch reaches them once it was left, however.
+        if (page == Page.Settings)
+        {
+            settingsShown = true;
+        }
+        else if (settingsShown)
+        {
+            settingsShown = false;
+            RewriteSwitch = Task.WhenAll(new[] { editor, otherEditor }.OfType<NoteEditor>().Select(shown => shown.LoadRewriteAsync()));
+            await RewriteSwitch;
         }
     }
 
@@ -3046,6 +3078,7 @@ else
         sharing = false;
         summaryAsked = null;
         todosAsked = null;
+        rewriteAsked = null;
         historyShown = false;
         restoring = null;
         cleaning = null;
@@ -5836,17 +5869,25 @@ else
     // Summarize: asks about the AI request for a summary of the open note.
     private async Task AskSummary()
     {
-        if (await PrepareNoteAi(AiSummary.Feature, AiSummary.Instructions, AiSummary.RequestText, AiSummary.MaxReplyTokens) is { } asked)
+        if (await PrepareNoteAi(
+            AiSummary.Feature, AiSummary.Instructions, WholeNote(AiSummary.RequestText), AiSummary.MaxReplyTokens) is { } asked)
         {
             summaryAsked = (asked.Name, asked.Request);
         }
     }
 
+    // The request text of a feature that sends the whole note.
+    private static Func<NoteEditor, SaveRequest, Task<(string Text, string Problem)>> WholeNote(
+        Func<string, string, string> requestText) =>
+        (_, current) => Task.FromResult((requestText(current.Note.Name, current.Text), string.Empty));
+
     // Prepares an AI request for the open note's current text, unsaved edits included: the preview to ask about, or null
     // once the status bar says why it can't be sent. Sends nothing. A sensitive note's text is never read for it: the
-    // request holds the instructions only, and the AI layer refuses it because of its source.
+    // request holds the instructions only, and the AI layer refuses it because of its source. requestText gives the text to
+    // send for the note as it is now, or a Problem: why nothing is asked, for the status bar.
     private async Task<(string Name, string NoteText, AskedAiRequest Request)?> PrepareNoteAi(
-        string feature, string instructions, Func<string, string, string> requestText, int maxReplyTokens)
+        string feature, string instructions, Func<NoteEditor, SaveRequest, Task<(string Text, string Problem)>> requestText,
+        int maxReplyTokens)
     {
         if (openName is not { } name || StepBlocked || aiPreparing)
         {
@@ -5857,7 +5898,8 @@ else
         ShowStatus(string.Empty, string.Empty);
         aiPreparing = true;
         string noteText = string.Empty;
-        AiPrepared prepared;
+        string problem = string.Empty;
+        AiPrepared? prepared = null;
         try
         {
             string text = instructions;
@@ -5865,19 +5907,23 @@ else
             bool readable = true;
             if (!openSensitive)
             {
-                SaveRequest? current = editor is null ? null : await editor.CurrentTextAsync();
+                NoteEditor? from = editor;
+                SaveRequest? current = from is null ? null : await from.CurrentTextAsync();
                 readable = current is not null && string.Equals(current.Note.Name, name, StringComparison.Ordinal);
-                if (current is not null && readable)
+                if (from is not null && current is not null && readable)
                 {
                     noteText = current.Text;
-                    text = requestText(name, noteText);
+                    (text, problem) = await requestText(from, current);
                     path = current.Note.Path;
                 }
             }
 
-            prepared = readable
-                ? await State.PrepareAi(new AiRequest(feature, text, maxReplyTokens, [new NoteInfo(name, default, path)]))
-                : new AiPrepared(AiRefusal.UnreadableSource);
+            if (problem.Length == 0)
+            {
+                prepared = readable
+                    ? await State.PrepareAi(new AiRequest(feature, text, maxReplyTokens, [new NoteInfo(name, default, path)]))
+                    : new AiPrepared(AiRefusal.UnreadableSource);
+            }
         }
         finally
         {
@@ -5889,12 +5935,17 @@ else
             return null;
         }
 
-        if (prepared.Refusal is { } refusal)
+        if (prepared?.Refusal is { } refusal)
         {
-            ShowStatus(DesktopText.AiRefusalText(refusal, prepared.Detail), "red");
+            problem = DesktopText.AiRefusalText(refusal, prepared.Detail);
         }
 
-        return prepared.Preview is { } preview ? (name, noteText, new AskedAiRequest(preview)) : null;
+        if (problem.Length > 0)
+        {
+            ShowStatus(problem, "red");
+        }
+
+        return prepared?.Preview is { } preview ? (name, noteText, new AskedAiRequest(preview)) : null;
     }
 
     // Why a request brought no reply (nothing was sent, or it failed); empty when there is one.
@@ -6034,7 +6085,7 @@ else
         if (await PrepareNoteAi(
             AiTodoSuggestions.Feature,
             AiTodoSuggestions.Instructions,
-            (name, text) => AiTodoSuggestions.RequestText(name, text, State.Today),
+            WholeNote((name, text) => AiTodoSuggestions.RequestText(name, text, State.Today)),
             AiTodoSuggestions.MaxReplyTokens) is { } asked)
         {
             todosAsked = asked;
@@ -6125,6 +6176,157 @@ else
         }
 
         return await current.AddTodoLineAsync(markdown, line, AiTodoSuggestions.NoteLine(text, due)) ? string.Empty : TodoNotInNoteText;
+    }
+
+    // Job 1116: one rewrite of a selected passage, from Send until its dialog closes. Shown.Text is null while Claude
+    // writes; Passage is the Markdown that was sent, and the selection must still be it when the rewrite goes in.
+    private sealed class RewriteSession
+    {
+        public RewriteSession(string name, AiRewriteKind kind, string passage)
+        {
+            Name = name;
+            Kind = kind;
+            Passage = passage;
+            Shown = new ShownRewrite(kind, passage, null);
+        }
+
+        public string Name { get; }
+
+        public AiRewriteKind Kind { get; }
+
+        public string Passage { get; }
+
+        public ShownRewrite Shown { get; set; }
+
+        public string Problem { get; set; } = string.Empty;
+
+        // Set while Accept runs, so a second click replaces nothing twice.
+        public bool Replacing { get; set; }
+    }
+
+    internal const string RewriteNoSelectionText = "No text is selected. Select a passage to rewrite.";
+    internal const string RewriteTooLongText = "The selection is longer than 10,000 characters of Markdown. Nothing was sent.";
+    internal const string RewriteUnreadableText = "Claude's reply was not a usable rewrite. The note is unchanged.";
+    internal const string RewriteNotReplacedText =
+        "Can't replace the text: the selection has changed, or text around it would change too. The note is unchanged. "
+        + "To keep the rewrite, copy it from here.";
+
+    /// <summary>The latest rewrite request, done once its reply was shown or dropped; a test waits for it.</summary>
+    internal Task RewriteSend { get; private set; } = Task.CompletedTask;
+
+    // A button of the editor's popup: asks about the AI request to rewrite the selected passage.
+    private async Task AskRewrite(string picked)
+    {
+        if (AiRewrite.KindOf(picked) is not { } kind)
+        {
+            return;
+        }
+
+        string passage = string.Empty;
+        if (await PrepareNoteAi(
+            AiRewrite.Feature,
+            AiRewrite.Instructions(kind),
+            async (from, current) =>
+            {
+                passage = await from.RewriteSelectionAsync() ?? string.Empty;
+                return (AiRewrite.RequestText(kind, passage), RewriteProblem(passage, current.Text));
+            },
+            AiRewrite.MaxReplyTokens) is { } asked)
+        {
+            rewriteAsked = (asked.Name, kind, passage, asked.Request);
+        }
+    }
+
+    // Why the passage of a note may not be sent, as far as the AI layer can't tell; empty when it finds nothing. The layer
+    // reads the saved note and the request's text, so it misses a #private typed elsewhere in the note and not saved yet.
+    private static string RewriteProblem(string passage, string noteText) =>
+        passage.Length == 0 ? RewriteNoSelectionText
+        : !PrivateText.IsPrivateNote(passage) && PrivateText.IsPrivateNote(noteText) ? DesktopText.AiRefusalText(AiRefusal.PrivateSource)
+        : AiRewrite.IsTooLong(passage) ? RewriteTooLongText
+        : string.Empty;
+
+    // Cancel in the preview; the focus goes back to the text.
+    private void CancelRewrite()
+    {
+        rewriteAsked = null;
+        focusEditor = true;
+    }
+
+    // The preview's Send, as for a summary: the dialog opens at once and waits for the reply, and closing it, or the
+    // window, drops the reply. A request without a usable reply closes the dialog, and the status bar says why.
+    private async Task RewriteConfirmed(Confirmation confirmed)
+    {
+        if (rewriteAsked is not { } asked)
+        {
+            return;
+        }
+
+        rewriteAsked = null;
+        RewriteSession session = new RewriteSession(asked.Name, asked.Kind, asked.Passage);
+        rewrite = session;
+        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        RewriteSend = ended.Task;
+        try
+        {
+            AiResult result = await Actions.SendAiRequest(confirmed, asked.Request.Preview);
+            if (disposed || !ReferenceEquals(rewrite, session))
+            {
+                return;
+            }
+
+            string problem = AiProblem(result);
+            string? text = problem.Length > 0 ? null : AiRewrite.Read(result.Reply?.Text ?? string.Empty, session.Passage);
+            if (text is null)
+            {
+                CloseRewrite();
+                ShowStatus(problem.Length > 0 ? problem : RewriteUnreadableText, "red");
+            }
+            else
+            {
+                session.Shown = new ShownRewrite(session.Kind, session.Passage, text);
+            }
+        }
+        finally
+        {
+            ended.SetResult();
+        }
+    }
+
+    // Accept: the rewrite takes the passage's place in the note's own editor, an edit that is saved like typed text. When
+    // the note is no longer the open one, or the editor refuses, nothing changes and the dialog says why.
+    private async Task AcceptRewrite()
+    {
+        if (rewrite is not { Shown.Text: { } text } session || session.Replacing)
+        {
+            return;
+        }
+
+        session.Replacing = true;
+        bool open = IsOpenNote(session.Name);
+        bool replaced = open && editor is { } current && await current.ReplaceSelectionAsync(session.Passage, text);
+        session.Replacing = false;
+        if (disposed || !ReferenceEquals(rewrite, session))
+        {
+            return;
+        }
+
+        if (replaced)
+        {
+            CloseRewrite();
+        }
+        else
+        {
+            session.Problem = open
+                ? RewriteNotReplacedText
+                : $"{DesktopText.OneLine(session.Name)} is no longer the open note, so nothing was replaced. "
+                    + "To keep the rewrite, copy it from here.";
+        }
+    }
+
+    private void CloseRewrite()
+    {
+        rewrite = null;
+        focusEditor = true;
     }
 
     // Share: refused with no note open, for a sensitive note (as Export) or with unsaved changes, otherwise asked in

@@ -1,0 +1,78 @@
+@* The AI rewrite of a selected passage (job 1116): the original beside the rewrite, first with a line that Claude is writing,
+   then with Accept. Focus starts on Cancel and Esc cancels. Nothing here writes to the note: Accept only tells the parent.
+   Each text scrolls in its own box, so the buttons stay in view, and is plain encoded text, already clean: the original
+   (SafeText) for showing only, the rewrite (AiRewrite) as it is inserted. *@
+
+<div class="dialog-backdrop">
+    <div class="dialog rewrite-dialog" role="dialog" aria-modal="true" aria-labelledby="rewrite-title" tabindex="-1" @onkeydown="Key">
+        <p id="rewrite-title" class="question">@Title</p>
+        <div class="ai-rewrite">
+            @* One element for both states, so a screen reader hears that the rewrite is there. *@
+            <p class="@(Rewrite.Text is null ? "ai-rewrite-writing grey" : "ai-rewrite-ready visually-hidden")"
+               role="status">@(Rewrite.Text is null ? WritingText : ReadyText)</p>
+            <div class="ai-rewrite-sides">
+                <div class="ai-rewrite-side">
+                    <p id="rewrite-original" class="ai-rewrite-label">Original</p>
+                    <div class="ai-rewrite-text original" role="region" tabindex="0" aria-labelledby="rewrite-original">@SafeText.Clean(Rewrite.Passage)</div>
+                </div>
+                @if (Rewrite.Text is { } text)
+                {
+                    <div class="ai-rewrite-side">
+                        <p id="rewrite-result" class="ai-rewrite-label">Rewrite</p>
+                        <div class="ai-rewrite-text result" role="region" tabindex="0" aria-labelledby="rewrite-result">@text</div>
+                    </div>
+                }
+            </div>
+            @if (Problem.Length > 0)
+            {
+                <p class="ai-rewrite-problem red" role="alert">@Problem</p>
+            }
+        </div>
+        <div class="dialog-buttons">
+            @if (Rewrite.Text is not null)
+            {
+                <button type="button" class="confirm accept" @onclick="OnAccept">Accept</button>
+            }
+            <button type="button" class="cancel" @onclick="OnCancel" @ref="cancelButton">Cancel</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    public const string WritingText = "Claude is writing the rewrite…";
+    public const string ReadyText = "The rewrite is ready.";
+
+    private ElementReference cancelButton;
+
+    /// <summary>The kind, the passage and, once Claude has written it, the rewrite.</summary>
+    [Parameter]
+    [EditorRequired]
+    public ShownRewrite Rewrite { get; set; } = default!;
+
+    /// <summary>Why the text could not be replaced; empty when there is nothing to say.</summary>
+    [Parameter]
+    public string Problem { get; set; } = string.Empty;
+
+    [Parameter]
+    public EventCallback OnAccept { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private string Title => Rewrite.Kind switch
+    {
+        AiRewriteKind.Clearer => "Rewrite: clearer",
+        AiRewriteKind.Shorter => "Rewrite: shorter",
+        _ => "Rewrite: more formal",
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await cancelButton.FocusAsync();
+        }
+    }
+
+    private Task Key(KeyboardEventArgs e) => e.Key == "Escape" ? OnCancel.InvokeAsync() : Task.CompletedTask;
+}
