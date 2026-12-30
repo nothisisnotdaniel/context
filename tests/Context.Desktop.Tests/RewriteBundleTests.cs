@@ -8,11 +8,16 @@ public sealed class RewriteBundleTests : IClassFixture<EditorBundle>
 {
     private const string Selected = "One ⟦two⟧ three\n";
 
-    // A document with just what the popup uses; listening() counts the listeners that are left.
+    // A document with just what the popup uses; listening() counts the listeners that are left. The popup is 30px high, and
+    // the note's column shows the page from 100 to 600.
     private const string FakeDocument = """
+        const region = {
+          clientLeft: 0, clientWidth: 800,
+          getBoundingClientRect() { return { left: 0, top: 100, right: 800, bottom: 600, width: 800, height: 500 }; },
+        };
         const element = tag => ({
           tagName: tag.toUpperCase(), className: "", textContent: "", tabIndex: 0, style: {}, children: [],
-          attributes: {}, listeners: {}, parentNode: null, offsetParent: null, offsetHeight: 0,
+          attributes: {}, listeners: {}, parentNode: null, offsetParent: null, offsetHeight: 30,
           setAttribute(name, value) { this.attributes[name] = value; },
           appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
           remove() { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; },
@@ -21,19 +26,19 @@ public sealed class RewriteBundleTests : IClassFixture<EditorBundle>
             return false;
           },
           focus() { document.activeElement = this; },
-          closest() { return null; },
+          closest(selector) { return selector === ".current-region" ? region : null; },
           getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; },
           addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener); },
           fire(type, event) { for (const listener of this.listeners[type] ?? []) { listener(event); } },
         });
         const listeners = {};
-        globalThis.document = {
-          activeElement: null, body: element("body"), createElement: element,
+        const events = {
           addEventListener(type, listener) { (listeners[type] ??= []).push(listener); },
           removeEventListener(type, listener) { listeners[type] = (listeners[type] ?? []).filter(l => l !== listener); },
           fire(type, event) { for (const listener of [...(listeners[type] ?? [])]) { listener(event); } },
           listening() { return Object.values(listeners).reduce((sum, l) => sum + l.length, 0); },
         };
+        globalThis.document = { ...events, activeElement: null, body: element("body"), createElement: element, defaultView: events };
         """;
 
     private readonly EditorBundle bundle;
@@ -43,7 +48,7 @@ public sealed class RewriteBundleTests : IClassFixture<EditorBundle>
         this.bundle = bundle;
     }
 
-    private sealed record Step(bool Shown, string Focus, string? Role, string? Label, string[] Buttons, int Calls, string[]? Last, bool Handled, string Markdown, int Undo);
+    private sealed record Step(bool Shown, string Focus, string? Role, string? Label, string[] Buttons, string[] Titles, string[] Shortcuts, string? Top, int Calls, string[]? Last, bool Handled, string Markdown, int Undo);
 
     private sealed record PopupRun(Step[] Steps, int Listening);
 
@@ -129,6 +134,50 @@ public sealed class RewriteBundleTests : IClassFixture<EditorBundle>
         Assert.False(steps[8].Handled);
         Assert.All(steps.Where((_, i) => i is not (0 or 8)), s => Assert.True(s.Handled));
         Assert.True(steps[^1].Shown);
+    }
+
+    // AC-3: the buttons name the key, and the one it goes to has it for screen readers (Jint has no navigator, so not a Mac).
+    [Fact]
+    public void Popup_NamesItsKey()
+    {
+        Step step = Popup(Selected, "on")[0];
+
+        Assert.Equal(Enumerable.Repeat("Press Ctrl+Alt+R in the text to get to these buttons", 3), step.Titles);
+        Assert.Equal(["Control+Alt+R", string.Empty, string.Empty], step.Shortcuts);
+
+        string view = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor", "src", "view.js"));
+        Assert.Contains("const rewriteKeyTitle = onMac ? \"Cmd+Option+R\" : \"Ctrl+Alt+R\";", view, StringComparison.Ordinal);
+        Assert.Contains("const rewriteKeyAria = onMac ? \"Meta+Alt+R\" : \"Control+Alt+R\";", view, StringComparison.Ordinal);
+    }
+
+    // It stands 4px below the selection's end; without room there (the column ends at 600) 4px above its start, so it covers
+    // no selected line. Its place stays inside the column, below the editor bar.
+    [Theory]
+    [InlineData("200:300", "304px")]
+    [InlineData("200:558", "562px")]
+    [InlineData("200:559", "166px")]
+    [InlineData("200:900", "166px")]
+    [InlineData("560:590", "526px")]
+    [InlineData("700:800", "562px")]
+    [InlineData("20:60", "153px")]
+    [InlineData("160:590", "562px")]
+    [InlineData("0:900", "562px")]
+    public void Popup_BelowTheSelectionElseAbove(string at, string top) =>
+        Assert.Equal(top, Popup(Selected, "at:" + at, "on")[^1].Top);
+
+    // It follows the selection while it is shown, with the focus where it was; without a popup nothing happens.
+    [Theory]
+    [InlineData("scroll")]
+    [InlineData("resize")]
+    public void Popup_PlacedAgain(string moved)
+    {
+        Step[] steps = Popup(
+            Selected, "at:200:300", "on", "at:250:350", moved, "key:Mod-Alt-r", "at:200:590", moved, "key:Escape", "caret", moved);
+
+        Assert.Equal(
+            [null, "304px", "304px", "354px", "354px", "354px", "166px", "166px", null, null], steps.Select(s => s.Top));
+        Assert.Equal(("Clearer", true), (steps[6].Focus, steps[6].Shown));
+        Assert.False(steps[^1].Shown);
     }
 
     // AC-3: with no popup the key is the page's.

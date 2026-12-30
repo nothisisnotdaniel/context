@@ -1,4 +1,3 @@
-using System.Diagnostics;
 
 namespace Context.Tests;
 
@@ -174,14 +173,43 @@ public sealed class AiRewriteTests
         Assert.Empty(DecisionParser.Parse(text));
     }
 
-    [Fact]
-    public void Read_DecisionInCodeForTheAppToo_Unchanged()
+    // AC-14: in a selection inside a code block the reply goes in as literal text and the block's fence grows to four
+    // backticks. DecisionParser still ends the block at the reply's own fence.
+    [Theory]
+    [InlineData("!d")]
+    [InlineData("?d")]
+    public void Read_DecisionInTheRepliesOwnFence_IsGone(string marker)
     {
-        const string Reply = "One.\n\n```\n- !d Ship it\n```";
+        string reply = $"One.\n```\n- {marker} Ship it\n```";
+        Assert.Single(DecisionParser.Parse($"````\n{reply}\n````"));
 
-        Assert.Empty(DecisionParser.Parse(Reply));
-        Assert.Equal(Reply, AiRewrite.Read(Reply, "Plain words."));
+        string text = AiRewrite.Read(reply, "Plain words.")!;
+
+        Assert.Equal("One.\n```\n- Ship it\n```", text);
+        Assert.Empty(DecisionParser.Parse($"````\n{text}\n````"));
     }
+
+    // AC-12, AC-14: a decision in the selection's code stays in the reply's code, but allows none outside it, no open
+    // question, and none in code the app reads as text.
+    [Theory]
+    [InlineData("One.\n\n```\n- !d Ship it\n```", "One.\n\n```\n- !d Ship it\n```")]
+    [InlineData("- !d Go\n\n```\n- !d Ship it\n```", "- Go\n\n```\n- !d Ship it\n```")]
+    [InlineData("One.\n\n```\n- ?d Ship it\n```", "One.\n\n```\n- Ship it\n```")]
+    [InlineData("One.\n\n~~~\n- !d Ship it\n~~~", "One.\n\n~~~\n- Ship it\n~~~")]
+    public void Read_DecisionOnlyInThePassagesCode_StaysInCodeOnly(string reply, string expected)
+    {
+        string text = AiRewrite.Read(reply, "Plain words.\n\n```\n- !d Ship this\n```")!;
+
+        Assert.Equal(expected, text);
+        Assert.Empty(DecisionParser.Parse(text));
+    }
+
+    // AC-14: a decision the app finds in the selection's ~~~ code allows none outside code either.
+    [Fact]
+    public void Read_DecisionInThePassagesOpenCode_AllowsNoneOutside() =>
+        Assert.Equal(
+            "- Go\n\n~~~\n- !d Ship it\n~~~",
+            AiRewrite.Read("- !d Go\n\n~~~\n- !d Ship it\n~~~", "Plain words.\n\n~~~\n- !d Ship this\n~~~"));
 
     // Formatting, links, tags and ordinary words stay as they are.
     [Theory]
@@ -210,7 +238,8 @@ public sealed class AiRewriteTests
     [InlineData("- LATER ")]
     public void Read_NothingLeft_IsNull(string reply) => Assert.Null(AiRewrite.Read(reply, "Plain words."));
 
-    // AC-9: a quadratic step would need minutes for these; the bound is far above what a linear one needs.
+    // AC-9: 250,000 chars, so a linear read stays within the bound on a loaded machine and one that rescans the line from
+    // every marker doesn't.
     [Theory]
     [InlineData("!")]
     [InlineData("> ")]
@@ -225,12 +254,11 @@ public sealed class AiRewriteTests
     [InlineData("a")]
     public void Read_VeryLongLine_IsLinear(string piece)
     {
-        string line = string.Concat(Enumerable.Repeat(piece, 1_000_000 / piece.Length)) + "x";
-        Stopwatch clock = Stopwatch.StartNew();
+        string line = string.Concat(Enumerable.Repeat(piece, 250_000 / piece.Length)) + "x";
 
-        Assert.NotNull(AiRewrite.Read(line + " y", line));
-        Assert.NotNull(AiRewrite.Read(line, "Plain words."));
-
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), clock.Elapsed.ToString());
+        ScaledTiming.AssertWithin(
+            ScaledTiming.HostileBound, ScaledTiming.HostileLimit, line, () => Assert.NotNull(AiRewrite.Read(line + " y", line)));
+        ScaledTiming.AssertWithin(
+            ScaledTiming.HostileBound, ScaledTiming.HostileLimit, line, () => Assert.NotNull(AiRewrite.Read(line, "Plain words.")));
     }
 }

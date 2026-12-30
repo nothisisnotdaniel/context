@@ -88,8 +88,8 @@ internal static partial class AiRewrite
     /// The rewrite in <paramref name="reply"/>, safe to show and to insert as Markdown: cleaned (<see cref="SafeText"/>),
     /// and without the markers the app acts on (task, decision, open question, attribute, moved line, image and the tag
     /// that keeps a note private) of a kind <paramref name="passage"/> doesn't hold. Code between fences stays as it is
-    /// (<see cref="CodeLines"/>), apart from the private tag and a decision or question the app would still find there. A
-    /// passage that comes back as it was stays so. <c>null</c> when nothing is left.
+    /// (<see cref="CodeLines"/>), apart from the private tag and a decision or question of a kind the passage holds neither in
+    /// its text nor in its code. A passage that comes back as it was stays so. <c>null</c> when nothing is left.
     /// Every step reads a line once, so a long line costs no more than its length.
     /// </summary>
     public static string? Read(string reply, string passage)
@@ -102,10 +102,10 @@ internal static partial class AiRewrite
             return reply.All(IsNothing) ? null : reply;
         }
 
-        Markers held = HeldBy(passage);
+        (Markers held, Markers inCode, Markers inOpenCode) = HeldBy(passage);
         string[] lines = reply.Split('\n');
         bool[] code = CodeLines(lines, out _);
-        string[] kept = WithoutMarkers(lines, held, code);
+        string[] kept = WithoutMarkers(lines, held, code, held | inCode, held | inOpenCode);
 
         // Taking a marker out can move a fence ("LATER ```"), and a rewrite put into the middle of a paragraph loses a fence
         // it starts with. What was read as code may then be text, so nothing counts as code.
@@ -113,7 +113,7 @@ internal static partial class AiRewrite
             || !DecisionCodeLines(kept).SequenceEqual(DecisionCodeLines(lines))
             || (StartsWithCode(kept) && !StartsWithCode(passage.Split('\n'))))
         {
-            kept = WithoutMarkers(lines, held, new bool[lines.Length]);
+            kept = WithoutMarkers(lines, held, new bool[lines.Length], held, held);
         }
 
         string text = string.Join('\n', kept).Trim();
@@ -121,9 +121,10 @@ internal static partial class AiRewrite
     }
 
     // The lines without the markers held lacks. Those code names keep all but the private tag: the AI layer and the MCP
-    // server look for it in code too, so a passage that holds it anywhere is refused. A decision or question goes from code
-    // that DecisionParser reads as text.
-    private static string[] WithoutMarkers(string[] lines, Markers held, bool[] code)
+    // server look for it in code too, so a passage that holds it anywhere is refused. A decision or question stays in
+    // code only when inCode holds it, or inOpenCode where DecisionParser reads the code as text: it can't be seen here
+    // whether the rewrite goes into a code block, where a fence of its own would end the block for DecisionParser.
+    private static string[] WithoutMarkers(string[] lines, Markers held, bool[] code, Markers inCode, Markers inOpenCode)
     {
         // In this order no step can put a marker together that an earlier one takes out.
         IEnumerable<string> unmarked = lines.Select((line, i) =>
@@ -140,8 +141,7 @@ internal static partial class AiRewrite
         Markers seen = Markers.None;
         bool[] decisionCode = DecisionCodeLines(lines);
         return [.. text.Split('\n').Select((line, i) => !code[i] ? Line(line, held, ref seen)
-            : decisionCode[i] ? line
-            : Line(line, held | ~Decisions, ref seen))];
+            : Line(line, (decisionCode[i] ? inCode : inOpenCode) | ~Decisions, ref seen))];
     }
 
     // Which lines DecisionParser takes for fenced code, fence lines included: it knows no ~~~, and every line that starts
@@ -223,12 +223,14 @@ internal static partial class AiRewrite
     };
 
     // The kinds of marker the (cleaned) passage holds, by the rules the reply is read with, so its code comes back as it
-    // was: none in fenced code (CodeLines), apart from a decision or question DecisionParser finds there, and from the first
-    // unsure fence on a task without a bullet too, as it may be code. The private tag never counts: a passage with it is
-    // refused.
-    private static Markers HeldBy(string passage)
+    // was. held: outside fenced code (CodeLines), from the first unsure fence on a task without a bullet too, as it may be
+    // code. inCode: the decisions and questions in fenced code; inOpenCode: those of them that DecisionParser reads as text.
+    // The private tag never counts: a passage with it is refused.
+    private static (Markers Held, Markers InCode, Markers InOpenCode) HeldBy(string passage)
     {
         Markers held = Markers.None;
+        Markers inCode = Markers.None;
+        Markers inOpenCode = Markers.None;
         string[] lines = passage.Split('\n');
         bool[] code = CodeLines(lines, out int unsure);
         bool[] decisionCode = DecisionCodeLines(lines);
@@ -239,7 +241,8 @@ internal static partial class AiRewrite
             Line(line, held, ref found, mayBeCode: i >= unsure);
             if (code[i])
             {
-                held |= decisionCode[i] ? Markers.None : found & Decisions;
+                inCode |= found & Decisions;
+                inOpenCode |= decisionCode[i] ? Markers.None : found & Decisions;
                 continue;
             }
 
@@ -248,7 +251,7 @@ internal static partial class AiRewrite
             held |= Image().IsMatch(line) ? Markers.Image : Markers.None;
         }
 
-        return held;
+        return (held, inCode, inOpenCode);
     }
 
     // One line without the markers at its start that kept doesn't hold; every other character stays. The markers found are

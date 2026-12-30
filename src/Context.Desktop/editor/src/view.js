@@ -593,6 +593,10 @@ const onMac = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navi
 const carryKeyTitle = onMac ? "Cmd+Option+N" : "Ctrl+Alt+N";
 const carryKeyAria = onMac ? "Meta+Alt+N" : "Control+Alt+N";
 
+// Job 1116: the same for the key that moves to the rewrite popup.
+const rewriteKeyTitle = onMac ? "Cmd+Option+R" : "Ctrl+Alt+R";
+const rewriteKeyAria = onMac ? "Meta+Alt+R" : "Control+Alt+R";
+
 // `text` becomes inline code when the closing backtick is typed (job 290): a span of at least one character with no
 // backtick, chip or line break, whose opening backtick follows neither a backtick nor a backslash. Never in a code
 // block, never over text that already has the code mark (inCodeMark false checks the whole span), and not while a
@@ -4907,8 +4911,12 @@ function rewriteDom(pick, back) {
     button.type = "button";
     button.className = "rewrite-pick";
     button.textContent = text;
-    // One stop for Tab; the arrow keys move between the buttons.
+    button.title = "Press " + rewriteKeyTitle + " in the text to get to these buttons";
+    // One stop for Tab; the arrow keys move between the buttons. The key goes to the first one.
     button.tabIndex = i === 0 ? 0 : -1;
+    if (i === 0) {
+      button.setAttribute("aria-keyshortcuts", rewriteKeyAria);
+    }
     button.addEventListener("click", () => pick(kind));
     bar.appendChild(button);
     return button;
@@ -4937,17 +4945,28 @@ function rewriteDom(pick, back) {
   return { bar, buttons };
 }
 
-// Puts the popup below the end of the selection, inside the visible part of the note's column (a long selection can end
-// far below it).
-function placeRewrite(view, bar, to) {
-  const at = view.coordsAtPos(to);
+// Puts the popup below the end of the selection or, without room there, above its start, inside the visible part of the
+// note's column. Only a selection that leaves no room on either side is covered, at the column's lower edge.
+function placeRewrite(view, bar, { from, to }) {
+  const end = view.coordsAtPos(to);
+  placePicker(bar, end);
   const region = regionOf(bar);
-  let bottom = at.bottom;
-  if (region !== null) {
-    const box = region.getBoundingClientRect();
-    bottom = Math.max(Math.min(bottom, box.bottom - bar.offsetHeight - 12), box.top + EditorBarMargin);
+  if (region === null) {
+    return;
   }
-  placePicker(bar, { left: at.left, bottom });
+  // The height counts from here on: placePicker has set the width the buttons wrap in.
+  const height = bar.offsetHeight;
+  const box = region.getBoundingClientRect();
+  const highest = box.top + EditorBarMargin;
+  const lowest = box.bottom - height - 12;
+  if (end.bottom <= lowest) {
+    placePicker(bar, { left: end.left, bottom: Math.max(end.bottom, highest) });
+    return;
+  }
+  const start = view.coordsAtPos(from);
+  const above = start.top - height - 8;
+  placePicker(bar, above >= highest ? { left: start.left, bottom: Math.min(above, lowest) }
+    : { left: end.left, bottom: Math.max(lowest, highest) });
 }
 
 // The popup's plugin: shown while AI is on (setRewrite), a passage is selected (rewriteRange) and the focus is in the
@@ -4978,7 +4997,8 @@ function rewritePopup(editor) {
       });
       (view.dom.parentNode || document.body).appendChild(popup.bar);
     }
-    placeRewrite(view, popup.bar, range.to);
+    popup.range = range;
+    placeRewrite(view, popup.bar, range);
   };
   const hasFocus = view => view.hasFocus() || inPopup(document.activeElement);
   return new Plugin({
@@ -4989,9 +5009,18 @@ function rewritePopup(editor) {
           refresh(view, hasFocus(view));
         }
       };
+      const moved = () => {
+        if (popup !== null) {
+          placeRewrite(view, popup.bar, popup.range);
+        }
+      };
       // A drag of selected text ends with dragend and no mouseup.
       document.addEventListener("mouseup", released);
       document.addEventListener("dragend", released);
+      // A scroll event doesn't bubble: the column's is seen on its way down.
+      document.addEventListener("scroll", moved, true);
+      const page = document.defaultView;
+      page.addEventListener("resize", moved);
       rewriteBars.set(view, {
         refresh: () => refresh(view, hasFocus(view)),
         focus() {
@@ -5011,6 +5040,8 @@ function rewritePopup(editor) {
         destroy() {
           document.removeEventListener("mouseup", released);
           document.removeEventListener("dragend", released);
+          document.removeEventListener("scroll", moved, true);
+          page.removeEventListener("resize", moved);
           rewriteBars.delete(view);
           close();
         },
@@ -5120,8 +5151,10 @@ export function rewrittenJson(markdown, rewrite, sent, outline, mode) {
 /**
  * Test hook (job 1116) over a fake document: the page's own rewrite plugin on markdown's ⟦ ⟧ selection, in a stand-in
  * view, driven by steps: "on", "off", "caret", "select", "down", "up", "focus", "blur", "away" (the focus leaves the
- * popup) and "key:<key>" (Mod-Alt-r in the editor, any other on the focused button). Returns JSON [{ step, shown, focus
- * (the focused button's text, "editor" or ""), calls, handled, markdown, undo }], one entry per step.
+ * popup), "at:<top>:<bottom>" (where the selection is on the page from now on), "scroll", "resize" and "key:<key>"
+ * (Mod-Alt-r in the editor, any other on the focused button). Returns JSON { steps: [{ step, shown, focus (the focused
+ * button's text, "editor" or ""), role, label, buttons, titles, shortcuts, top, calls, last, handled, markdown, undo }],
+ * listening }, one entry per step.
  */
 export function rewritePopupTest(markdown, steps) {
   let state = markedState(markdown).state;
@@ -5132,12 +5165,14 @@ export function rewritePopupTest(markdown, steps) {
   const host = document.createElement("div");
   host.appendChild(dom);
   const plugin = rewritePopup(editor);
+  let place = { top: 0, bottom: 0 };
   const view = {
     dom,
     get state() { return state; },
     hasFocus: () => document.activeElement === dom,
     focus() { dom.focus(); plugin.props.handleDOMEvents.focus(view); },
-    coordsAtPos: () => ({ left: 0, bottom: 0 }),
+    coordsAtPos: pos => pos <= selection.from ? { left: 0, top: place.top, bottom: place.top + 20 }
+      : { left: 0, top: place.bottom - 20, bottom: place.bottom },
   };
   dom.focus();
   const drawn = plugin.spec.view(view);
@@ -5157,6 +5192,8 @@ export function rewritePopupTest(markdown, steps) {
     focus() { view.focus(); },
     blur() { document.activeElement = null; plugin.props.handleDOMEvents.blur(view, { relatedTarget: null }); },
     away() { document.activeElement = null; popup().fire("focusout", { relatedTarget: null }); },
+    scroll() { document.fire("scroll", {}); },
+    resize() { document.defaultView.fire("resize", {}); },
   };
   const results = steps.map(step => {
     let handled = false;
@@ -5170,6 +5207,9 @@ export function rewritePopupTest(markdown, steps) {
         popup().fire("keydown", event);
         handled = handled && event.stopped;
       }
+    } else if (step.startsWith("at:")) {
+      const [top, bottom] = step.slice(3).split(":").map(Number);
+      place = { top, bottom };
     } else {
       actions[step]();
     }
@@ -5178,6 +5218,9 @@ export function rewritePopupTest(markdown, steps) {
     return { step, shown: bar !== undefined, focus: active === dom ? "editor" : active ? active.textContent : "",
       role: bar ? bar.attributes.role : null, label: bar ? bar.attributes["aria-label"] : null,
       buttons: bar ? bar.children.slice(1).map(button => button.tagName + ":" + button.type + ":" + button.textContent) : [],
+      titles: bar ? bar.children.slice(1).map(button => button.title) : [],
+      shortcuts: bar ? bar.children.slice(1).map(button => button.attributes["aria-keyshortcuts"] || "") : [],
+      top: bar ? bar.style.top : null,
       calls: dotnet.calls.length, last: dotnet.calls.length > 0 ? dotnet.calls[dotnet.calls.length - 1] : null, handled,
       markdown: serialize(state.doc), undo: undoDepth(state) };
   });
