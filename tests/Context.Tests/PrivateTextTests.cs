@@ -74,6 +74,8 @@ public sealed class PrivateTextTests
     [InlineData("[[Hidden/Child/Missing]]")]
     [InlineData("[[Hidden/No/Missing]]")]
     [InlineData("[[ Hidden / Missing ]]")]
+    [InlineData("[[/Hidden/Missing]]")]
+    [InlineData("[[Hidden//Missing]]")]
     public void ReplaceLinks_MissingNoteUnderPrivate_BecomesThePlaceholder(string link) =>
         Assert.Equal("see [[private note]] now, [[Open]]", Replace($"see {link} now, [[Open]]"));
 
@@ -85,9 +87,9 @@ public sealed class PrivateTextTests
         NameLookup names = new(["Open", "Open/Secret"]);
 
         Assert.Equal(
-            "[[private note]] and [[Open/Missing]]",
+            "[[private note]], [[private note]] and [[Open/Missing]]",
             PrivateText.ReplaceLinks(
-                "[[Open/Secret/Missing]] and [[Open/Missing]]",
+                "[[Open/Secret/Missing]], [[Open / Secret/Missing]] and [[Open/Missing]]",
                 names,
                 n => PrivateText.IsPrivateName(n, privateNotes)));
     }

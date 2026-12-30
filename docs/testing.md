@@ -15,9 +15,12 @@ Read this before you add a test class or a test helper, or a test that waits on 
     tracked private key), plus shared helpers such as
     `RemovedFeature.cs` and `RemovedConsole.cs` (the names of the removed whole-folder protection and of the removed
     terminal console, spelled in pieces; `RemovedFeatureSourceTests.cs` fails when `src/`, `tests/` or this file
-    names either again) and `FakeHttpHandler.cs` (canned HTTP responses). `NoteAndCalendarFiles.cs`
-    snapshots the `.md` and `.ics` files under a folder with their bytes (job 1115). The view tests (`CurrentViewTests`, `ReviewViewTests`, `DoneLogTests` (the done log), `DoneLogViewTests` (its weeks), `LastClosedTests` (`LastClosed.Build`, job 683), `TagsViewTests`, `LinksViewTests`, `FindViewTests`, `SearchViewTests`, `DecisionsViewTests`, `CalendarLinkViewTests`) check the view data field by field. Note, todo, tag and calendar tests use their
-    own temp folder (deleted in `Dispose`), never the real app data folder.
+    names either again) and `FakeHttpHandler.cs` (canned HTTP responses). `NoteAndCalendarFiles.cs` snapshots the `.md`
+    and `.ics` files under a folder with their bytes (job 1115). The view tests (`CurrentViewTests`, `ReviewViewTests`,
+    `DoneLogTests` (the done log), `DoneLogViewTests` (its weeks), `LastClosedTests` (`LastClosed.Build`, job 683),
+    `TagsViewTests`, `LinksViewTests`, `FindViewTests`, `SearchViewTests`, `DecisionsViewTests`,
+    `CalendarLinkViewTests`) check the view data field by field. Note, todo, tag and calendar tests use their own temp
+    folder (deleted in `Dispose`), never the real app data folder.
   - `tests/Context.Desktop.Tests/`: xUnit + bunit, references `Context.Desktop` and `Context.Core`; one test class per
     component or class, plus `EditorBundleTests` (Jint on the committed `editor.js` against `RoundTrip/lossless` and
     `RoundTrip/lossy` fixtures, compared with the C# parsers; `.gitattributes` keeps their bytes), `EditorJs` (bunit

@@ -1,6 +1,8 @@
 namespace Context.Tests;
 
-/// <summary>Job 1115: the note and calendar files under a folder with their bytes, to compare before and after a read.</summary>
+/// <summary>
+/// Job 1115: the note and calendar files under a folder with their bytes, to compare before and after a read.
+/// </summary>
 internal static class NoteAndCalendarFiles
 {
     /// <summary>Path and bytes (hex) of every <c>.md</c> and <c>.ics</c> file under <paramref name="root"/>, sorted.</summary>

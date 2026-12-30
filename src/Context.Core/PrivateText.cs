@@ -15,7 +15,9 @@ internal static class PrivateText
     /// <summary>The tag that keeps a note or a line from the MCP client.</summary>
     public const string Tag = "private";
 
-    /// <summary>What a <c>[[link]]</c> to a private note, or to a missing note under one, becomes (<see cref="ReplaceLinks"/>).</summary>
+    /// <summary>
+    /// What a <c>[[link]]</c> to a private note, or to a missing note under one, becomes (<see cref="ReplaceLinks"/>).
+    /// </summary>
     public const string LinkPlaceholder = "[[private note]]";
 
     private const string Fence = "```";
@@ -213,14 +215,25 @@ internal static class PrivateText
             : IsUnderPrivateNote(target, names, isPrivateName);
     }
 
-    // Whether a part of the target before a '/' ("A" and "A/B" for "A/B/C") names a private note. The caller found no
-    // note for the whole target; a target is at most NoteLinkParser.MaxTargetLength long, which bounds the parts.
+    // Whether a part of the target before a '/' ("A" and "A/B" for "A/B/C") names a private note, with each segment
+    // trimmed and empty ones dropped ("/A/B" and "A /B/C"). The caller found no note for the whole target; a target is
+    // at most NoteLinkParser.MaxTargetLength long, which bounds the parts.
     private static bool IsUnderPrivateNote(string target, NameLookup names, Func<string, bool> isPrivateName)
     {
+        string prefix = string.Empty;
+        int start = 0;
         for (int slash = target.IndexOf('/', StringComparison.Ordinal); slash >= 0;
-            slash = target.IndexOf('/', slash + 1))
+            slash = target.IndexOf('/', start))
         {
-            if (names.Resolve(target[..slash].Trim()) is { } parent && isPrivateName(parent))
+            string segment = target[start..slash].Trim();
+            start = slash + 1;
+            if (segment.Length == 0)
+            {
+                continue;
+            }
+
+            prefix = prefix.Length == 0 ? segment : prefix + "/" + segment;
+            if (names.Resolve(prefix) is { } parent && isPrivateName(parent))
             {
                 return true;
             }
