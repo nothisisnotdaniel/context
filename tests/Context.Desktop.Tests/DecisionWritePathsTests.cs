@@ -39,6 +39,7 @@ public sealed class DecisionWritePathsTests : IDisposable
 
         Assert.Equal(ActionKind.Done, result.Kind);
         Assert.Equal($"# 2026-10-29\n{Line}\n\n!d ab12-1 ship on Friday\n- 10:05 met Anna\n", ReadNote("2026-10-29"));
+        Assert.Equal([1], DecidedNumbers());
     }
 
     // Triage to a new note and onto an existing one: the item's bare marker is numbered as it lands.
@@ -53,6 +54,7 @@ public sealed class DecisionWritePathsTests : IDisposable
         ActionResult made = await data.Actions!.TriageToNote(InboxTriage.Parse(Item)!, "Vendor");
         Assert.Equal(ActionKind.Done, made.Kind);
         Assert.Equal($"# Vendor\n{Line}\n\n!d ab12-1 use the new vendor\n", ReadNote("Vendor"));
+        Assert.Equal([1], DecidedNumbers());
 
         const string Next = "- 2026-10-28 09:20 !d hire two people";
         data.WriteNote("inbox", "# inbox\n" + Next + "\n");
@@ -60,6 +62,7 @@ public sealed class DecisionWritePathsTests : IDisposable
         ActionResult added = await data.Actions.TriageAppend(InboxTriage.Parse(Next)!, "Plan", null);
         Assert.Equal(ActionKind.Done, added.Kind);
         Assert.Equal($"# Plan\n{Line}\n- !d ab12-2 hire two people\n", ReadNote("Plan"));
+        Assert.Equal([1, 2], DecidedNumbers());
     }
 
     // Import: the stored file is numbered right after it is written; the source stays.
@@ -104,6 +107,7 @@ public sealed class DecisionWritePathsTests : IDisposable
         string text = ReadNote(Path.Combine("briefings", "2026-10-29"));
         Assert.Contains("!d ab12-1 pick the venue", text, StringComparison.Ordinal);
         Assert.Contains(Line, text, StringComparison.Ordinal);
+        Assert.Equal([1], DecidedNumbers());
     }
 
     // Link rewrites: each note whose links a rename rewrites is numbered in the same write (the counter starts at 1, the
@@ -191,6 +195,9 @@ public sealed class DecisionWritePathsTests : IDisposable
         Assert.Equal("# inbox\n\n!d keep it\n- 2026-10-29 10:05 call Anna\n", ReadNote("inbox"));
         Assert.True(data.State!.DecisionNumbersRanOut);
     }
+
+    // The decided numbers of the folder's prefix, as the numbers file holds them.
+    private IEnumerable<int> DecidedNumbers() => DecisionNumberFile.Read(data.Root)!.Decided["ab12"].Order();
 
     private string ReadNote(string name) => File.ReadAllText(Path.Combine(data.Root, name + ".md"));
 }
