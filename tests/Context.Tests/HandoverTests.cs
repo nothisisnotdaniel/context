@@ -202,6 +202,31 @@ public sealed class HandoverTests : IDisposable
         Assert.DoesNotContain("salary", text, StringComparison.Ordinal);
     }
 
+    // Job 1115 AC-2, AC-3, AC-10: a link to a missing note under a private one is replaced in an open todo, a
+    // waiting-for todo and a meeting title; one under a public note stays, and no file changes.
+    [Fact]
+    public void Compose_MissingNoteUnderPrivate_Replaced()
+    {
+        TodoStore todos = Todos();
+        todos.Add("read [[Hidden/Missing]] and [[Open/Missing]]", new DateOnly(2027, 1, 6));
+        todos.Add("waiting: @[Cleo] notes from [[Hidden/Missing]] and [[Open/Missing]]", new DateOnly(2027, 1, 7));
+        WriteNote("Hidden", "# Hidden\n#private\n");
+        WriteNote("Open", "# Open\n");
+        WriteIcs(Event("Review [[Hidden/Missing]] with [[Open/Missing]]", "20270108T090000Z", "20270108T100000Z"));
+        IReadOnlyList<string> before = NoteAndCalendarFiles.Snapshot(root);
+
+        string text = Compose();
+
+        Assert.Contains(
+            "\n## Open todos\n- read [[private note]] and [[Open/Missing]] (due 2027-01-06)\n"
+            + "\n## Waiting for\n- Cleo: notes from [[private note]] and [[Open/Missing]] (follow up 2027-01-07)\n"
+            + "\n## Meetings\n- 2027-01-08 10:00\u201311:00 Review [[private note]] with [[Open/Missing]]\n",
+            text,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("Hidden", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(before, NoteAndCalendarFiles.Snapshot(root));
+    }
+
     // AC-7: with an unreadable index every link in a meeting title is replaced.
     [Fact]
     public void Compose_IndexUnreadable_ReplacesEveryMeetingLink()

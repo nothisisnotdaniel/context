@@ -58,11 +58,61 @@ public sealed class PrivateTextTests
     // AC-3: links to a public note and to no note, and a text with no private link, come back as written.
     [Theory]
     [InlineData("[[Open]] and [[Nowhere]] and [[Hiddenness]]")]
-    [InlineData("[[Open/Child#Intro|x]] and [[Hidden/Missing]]")]
+    [InlineData("[[Open/Child#Intro|x]] and [[Open/Missing]]")]
     [InlineData("no links here\nat all\r\n")]
     [InlineData("")]
     public void ReplaceLinks_NoPrivateLink_ReturnsTheTextUnchanged(string text) =>
         Assert.Equal(text, Replace(text));
+
+    // Job 1115 AC-6: a link to a missing note under a private one is replaced whole, in every spelling.
+    [Theory]
+    [InlineData("[[Hidden/Missing]]")]
+    [InlineData("[[hidden/Missing]]")]
+    [InlineData("[[Hidden/Missing#Intro]]")]
+    [InlineData("[[Hidden/Missing|Label]]")]
+    [InlineData("[[Hidden/Missing.md]]")]
+    [InlineData("[[Hidden/Child/Missing]]")]
+    [InlineData("[[Hidden/No/Missing]]")]
+    [InlineData("[[ Hidden / Missing ]]")]
+    [InlineData("[[/Hidden/Missing]]")]
+    [InlineData("[[Hidden//Missing]]")]
+    public void ReplaceLinks_MissingNoteUnderPrivate_BecomesThePlaceholder(string link) =>
+        Assert.Equal("see [[private note]] now, [[Open]]", Replace($"see {link} now, [[Open]]"));
+
+    // Job 1115 AC-6: the private note can itself be a subpage of a public one.
+    [Fact]
+    public void ReplaceLinks_MissingNoteUnderPrivateSubpage_BecomesThePlaceholder()
+    {
+        HashSet<string> privateNotes = new(["Open/Secret"], StringComparer.Ordinal);
+        NameLookup names = new(["Open", "Open/Secret"]);
+
+        Assert.Equal(
+            "[[private note]], [[private note]] and [[Open/Missing]]",
+            PrivateText.ReplaceLinks(
+                "[[Open/Secret/Missing]], [[Open / Secret/Missing]] and [[Open/Missing]]",
+                names,
+                n => PrivateText.IsPrivateName(n, privateNotes)));
+    }
+
+    // Job 1115 AC-3, AC-7: a missing link that is under no private note stays as written.
+    [Theory]
+    [InlineData("[[Hiddenness/Missing]]")]
+    [InlineData("[[Open/Missing]]")]
+    [InlineData("[[Nowhere/Missing]]")]
+    [InlineData("[[Nowhere]]")]
+    public void ReplaceLinks_MissingNoteElsewhere_StaysAsWritten(string link) =>
+        Assert.Equal($"see {link} now", Replace($"see {link} now"));
+
+    // Job 1115 AC-9: targets of the maximum length with as many parts as fit, 1,000 on one line, are all replaced.
+    [Fact]
+    public void ReplaceLinks_LongestTargetsWithManyParts_AllReplaced()
+    {
+        string target = "Hidden" + string.Concat(Enumerable.Repeat("/a", NoteLinkParser.MaxTargetLength));
+        target = target[..(NoteLinkParser.MaxTargetLength - 1)] + "b";
+        string line = string.Concat(Enumerable.Repeat($"[[{target}]] ", 1000));
+
+        Assert.Equal(string.Concat(Enumerable.Repeat("[[private note]] ", 1000)), Replace(line));
+    }
 
     // 957 AC-9: a link written in the escaped form to a private note is replaced; one to a public note stays.
     [Theory]

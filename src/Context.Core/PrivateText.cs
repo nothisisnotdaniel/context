@@ -7,14 +7,17 @@ namespace Context;
 /// text holds <c>private</c>, and a line is private when <see cref="TagParser.LineHasTag"/> holds on it (inside a
 /// fenced code block too, so nothing that looks like <c>#private</c> leaves). A note's name is private when the note
 /// or any note above it (the parts of the name before each <c>/</c>) is private, and a <c>[[link]]</c> to such a note
-/// becomes <see cref="LinkPlaceholder"/> in returned text (job 933). Plain text in, plain text out: no cleaning here.
+/// becomes <see cref="LinkPlaceholder"/> in returned text (job 933), as does a link to a missing note under one
+/// (job 1115). Plain text in, plain text out: no cleaning here.
 /// </summary>
 internal static class PrivateText
 {
     /// <summary>The tag that keeps a note or a line from the MCP client.</summary>
     public const string Tag = "private";
 
-    /// <summary>What a <c>[[link]]</c> to a private note becomes (<see cref="ReplaceLinks"/>).</summary>
+    /// <summary>
+    /// What a <c>[[link]]</c> to a private note, or to a missing note under one, becomes (<see cref="ReplaceLinks"/>).
+    /// </summary>
     public const string LinkPlaceholder = "[[private note]]";
 
     private const string Fence = "```";
@@ -146,9 +149,10 @@ internal static class PrivateText
     /// fenced lines too) that names a private note replaced by <see cref="LinkPlaceholder"/>, heading and label parts
     /// included. A link's note is <see cref="NameLookup.ResolveLink"/> of its whole target, then, when that names no
     /// note and the target has a <c>|</c>, of the trimmed text before the first <c>|</c>; it is private when
-    /// <paramref name="isPrivateName"/> holds for it. Links to no note or to a public note, and every other character
-    /// and line ending, stay as they are. With <paramref name="names"/> <c>null</c> (the notes can't be listed) every
-    /// link is replaced.
+    /// <paramref name="isPrivateName"/> holds for it. A link that names no note is private when a part of its target
+    /// before a <c>/</c> names a private note (<c>[[Hidden/Missing]]</c>, job 1115). Every other link to no note,
+    /// links to a public note, and every other character and line ending stay as they are. With
+    /// <paramref name="names"/> <c>null</c> (the notes can't be listed) every link is replaced.
     /// </summary>
     public static string ReplaceLinks(string text, NameLookup? names, Func<string, bool> isPrivateName)
     {
@@ -206,6 +210,35 @@ internal static class PrivateText
             resolved = names.ResolveLink(target[..pipe].Trim());
         }
 
-        return resolved is not null && isPrivateName(resolved.Note);
+        return resolved is not null
+            ? isPrivateName(resolved.Note)
+            : IsUnderPrivateNote(target, names, isPrivateName);
+    }
+
+    // Whether a part of the target before a '/' ("A" and "A/B" for "A/B/C") names a private note, with each segment
+    // trimmed and empty ones dropped ("/A/B" and "A /B/C"). The caller found no note for the whole target; a target is
+    // at most NoteLinkParser.MaxTargetLength long, which bounds the parts.
+    private static bool IsUnderPrivateNote(string target, NameLookup names, Func<string, bool> isPrivateName)
+    {
+        string prefix = string.Empty;
+        int start = 0;
+        for (int slash = target.IndexOf('/', StringComparison.Ordinal); slash >= 0;
+            slash = target.IndexOf('/', start))
+        {
+            string segment = target[start..slash].Trim();
+            start = slash + 1;
+            if (segment.Length == 0)
+            {
+                continue;
+            }
+
+            prefix = prefix.Length == 0 ? segment : prefix + "/" + segment;
+            if (names.Resolve(prefix) is { } parent && isPrivateName(parent))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

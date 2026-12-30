@@ -129,8 +129,9 @@ internal static class IcsParser
     /// <summary>
     /// Returns every event in <paramref name="text"/> that has a valid <c>DTSTART</c>, isn't
     /// <c>STATUS:CANCELLED</c>, isn't private (<c>CLASS:PRIVATE</c> or <c>CLASS:CONFIDENTIAL</c>) and doesn't end
-    /// before it starts, in file order. Start and end are converted to
-    /// <paramref name="local"/>.
+    /// before it starts, in file order. An event with a <c>RECURRENCE-ID</c> whose <c>UID</c> belongs to a private
+    /// series is left out too, even without a <c>CLASS</c> of its own, as in
+    /// <see cref="Parse(string, TimeZoneInfo, DateOnly)"/>. Start and end are converted to <paramref name="local"/>.
     /// </summary>
     /// <remarks>Recurrence is not expanded: each <c>VEVENT</c> gives at most one appointment, its <c>DTSTART</c>.</remarks>
     /// <exception cref="FormatException">The text has no <c>BEGIN:VCALENDAR</c> line.</exception>
@@ -145,10 +146,14 @@ internal static class IcsParser
     internal static IReadOnlyList<Appointment> Parse(
         string text, TimeZoneInfo local, Func<string, TimeZoneInfo>? findSystemZone)
     {
+        List<EventBuilder> events = Scan(text, new ZoneCache(findSystemZone));
+        HashSet<string> privateSeries = PrivateSeries(events);
         List<Appointment> result = [];
-        foreach (EventBuilder builder in Scan(text, new ZoneCache(findSystemZone)))
+        foreach (EventBuilder builder in events)
         {
-            Appointment? appointment = builder.Build(local);
+            Appointment? appointment = builder.RecurrenceId is null
+                ? builder.Build(local)
+                : VisibleOverride(builder, local, privateSeries);
             if (appointment is not null)
             {
                 result.Add(appointment);
@@ -186,7 +191,8 @@ internal static class IcsParser
         DateTime from = day.ToDateTime(TimeOnly.MinValue);
         DateTime to = day == DateOnly.MaxValue ? DateTime.MaxValue : from.AddDays(1);
 
-        (Dictionary<string, Exclusions> replaced, HashSet<string> privateSeries) = Replacements(events, local);
+        Dictionary<string, Exclusions> replaced = Replacements(events, local);
+        HashSet<string> privateSeries = PrivateSeries(events);
         RecurrenceBudget budget = new RecurrenceBudget();
         List<Appointment> result = [];
         foreach (EventBuilder builder in events)
@@ -300,42 +306,53 @@ internal static class IcsParser
         return result;
     }
 
-    private static (Dictionary<string, Exclusions>, HashSet<string>) Replacements(List<EventBuilder> events, TimeZoneInfo local)
+    /// <summary>The occurrence starts that <c>RECURRENCE-ID</c> events replace, by the <c>UID</c> of their series.</summary>
+    private static Dictionary<string, Exclusions> Replacements(List<EventBuilder> events, TimeZoneInfo local)
     {
         Dictionary<string, Exclusions> replaced = new Dictionary<string, Exclusions>(StringComparer.Ordinal);
-        // Private series: their overrides are hidden too. A cancelled series is not listed: its overrides keep their
-        // own STATUS and CLASS (job 944).
-        HashSet<string> privateSeries = new HashSet<string>(StringComparer.Ordinal);
         foreach (EventBuilder builder in events)
         {
-            if (builder.Uid is null)
+            if (builder.Uid is null || builder.RecurrenceId is null)
             {
                 continue;
             }
 
-            if (builder.RecurrenceId is not null)
+            if (!replaced.TryGetValue(builder.Uid, out Exclusions? exclusions))
             {
-                if (!replaced.TryGetValue(builder.Uid, out Exclusions? exclusions))
-                {
-                    exclusions = new Exclusions();
-                    replaced.Add(builder.Uid, exclusions);
-                }
-
-                exclusions.Add(builder.RecurrenceId.Value, builder.RecurrenceId, local);
+                exclusions = new Exclusions();
+                replaced.Add(builder.Uid, exclusions);
             }
-            else if (builder.Private)
+
+            exclusions.Add(builder.RecurrenceId.Value, builder.RecurrenceId, local);
+        }
+
+        return replaced;
+    }
+
+    /// <summary>
+    /// The <c>UID</c>s of the private series: their overrides are hidden too. A cancelled series is not listed: its
+    /// overrides keep their own <c>STATUS</c> and <c>CLASS</c> (job 944). Reads no date, so it looks up no
+    /// <c>TZID</c>.
+    /// </summary>
+    private static HashSet<string> PrivateSeries(List<EventBuilder> events)
+    {
+        HashSet<string> privateSeries = new HashSet<string>(StringComparer.Ordinal);
+        foreach (EventBuilder builder in events)
+        {
+            if (builder.Uid is not null && builder.RecurrenceId is null && builder.Private)
             {
                 privateSeries.Add(builder.Uid);
             }
         }
 
-        return (replaced, privateSeries);
+        return privateSeries;
     }
 
     internal static IReadOnlyList<Appointment> HistoryStarts(string text, TimeZoneInfo local, DateOnly through, Action<DateOnly> incomplete)
     {
         List<EventBuilder> events = Scan(text, new ZoneCache(null));
-        (Dictionary<string, Exclusions> replaced, HashSet<string> privateSeries) = Replacements(events, local);
+        Dictionary<string, Exclusions> replaced = Replacements(events, local);
+        HashSet<string> privateSeries = PrivateSeries(events);
         RecurrenceBudget budget = new RecurrenceBudget();
         List<Appointment> result = [];
         foreach (EventBuilder item in events)
@@ -359,6 +376,10 @@ internal static class IcsParser
         return result;
     }
 
+    /// <summary>
+    /// The appointment of the <c>RECURRENCE-ID</c> event <paramref name="item"/>, or <c>null</c> when its series is
+    /// private or the event itself gives none (<c>EventBuilder.Build</c>).
+    /// </summary>
     private static Appointment? VisibleOverride(EventBuilder item, TimeZoneInfo local, HashSet<string> privateSeries) =>
         item.Uid is not null && privateSeries.Contains(item.Uid) ? null : item.Build(local);
 
