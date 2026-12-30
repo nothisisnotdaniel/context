@@ -119,8 +119,8 @@ internal sealed record ActionResult
         ? [.. RecoveryFiles, folder] : RecoveryFiles;
 
     /// <summary>
-    /// For a <see cref="DesktopActions.SaveNote"/> that numbered or removed <c>#!d</c> markers (job 343): the edits, whose
-    /// <see cref="DecisionEdits.Text"/> is what was saved; else <c>null</c>.
+    /// For a <see cref="DesktopActions.SaveNote"/> that numbered <c>!d</c> or <c>?d</c> markers or turned a <c>?d</c>
+    /// back into <c>!d</c>: the edits, whose <see cref="DecisionEdits.Text"/> is what was saved; else <c>null</c>.
     /// </summary>
     public DecisionEdits? Decisions { get; }
 
@@ -908,29 +908,33 @@ internal sealed class DesktopActions
 
     /// <summary>Job 343: the red line while no decision numbers are left (<see cref="DesktopState.DecisionNumbersRanOut"/>).</summary>
     public const string DecisionNumbersRanOutText =
-        "No decision numbers are left, so new !d markers stay unnumbered.";
+        "No decision numbers are left, so new !d and ?d markers stay unnumbered.";
 
-    /// <summary>Job 349: the notice after saving a note whose <c>decision-folder::</c> line names another folder.</summary>
-    public const string DecisionForeignText = "Decisions in notes from another folder are not numbered.";
+    /// <summary>
+    /// Job 1110: the notice after a save turned the <c>?d</c> of decided numbers back into <c>!d</c>: the first one's
+    /// <paramref name="token"/> (<c>ab12-42</c>) and how many <paramref name="more"/> there were.
+    /// </summary>
+    public static string DecisionReclosedText(string token, int more) =>
+        more > 0
+            ? $"{token} and {more} more are already decided, so they are !d again. Write a new question to change them."
+            : $"{token} is already decided, so it is !d again. Write a new question to change it.";
 
     /// <summary>
     /// Job 349: what a save did to the note's decision markers that the user should know, or <c>null</c>: markers left
-    /// as typed because no numbers are left (<see cref="DecisionNumbersRanOutText"/>), or a note from another folder
-    /// that is never numbered (<see cref="DecisionForeignText"/>). Fixed texts only, never note text.
+    /// as typed because no numbers are left (<see cref="DecisionNumbersRanOutText"/>), questions that are decisions again
+    /// (<see cref="DecisionReclosedText"/>), or both. Fixed texts and tokens only, never note text.
     /// </summary>
     public static string? DecisionNoticeText(DecisionEdits? decisions)
     {
-        if (decisions is null)
+        string? reclosed = decisions is { Reclosed.Count: > 0 }
+            ? DecisionReclosedText(decisions.Reclosed[0].Token, decisions.Reclosed.Count - 1)
+            : null;
+        if (decisions is not { Unnumbered: > 0 })
         {
-            return null;
+            return reclosed;
         }
 
-        if (decisions.Foreign)
-        {
-            return DecisionForeignText;
-        }
-
-        return decisions.Unnumbered > 0 ? DecisionNumbersRanOutText : null;
+        return reclosed is null ? DecisionNumbersRanOutText : $"{DecisionNumbersRanOutText} {reclosed}";
     }
 
     /// <summary>The red line when the top-level <c>briefings</c> note is sensitive.</summary>
@@ -2480,10 +2484,11 @@ internal sealed class DesktopActions
     /// <summary>
     /// The one-time move of job 343's <c>#!d</c> markers to <c>!d &lt;prefix&gt;-&lt;n&gt;</c> (job 349), called only by
     /// <c>Program.cs</c> at start, after the todo marker conversion and before the watcher, the first refresh and the
-    /// first numbering: <see cref="DesktopState.MigrateDecisions"/> (with the history, so every rewritten note keeps its
-    /// old bytes as a version). Done/<see cref="ActionReason.Unchanged"/> when the folder was migrated already or no
-    /// note changed, Done when notes changed, Failed/<see cref="ActionReason.WriteFailed"/> when a note failed (the
-    /// next start runs again) or the folder id can't be read. No text. Never refreshes or throws.
+    /// first numbering: <see cref="DesktopState.MigrateDecisions"/> (job 1110: which first writes
+    /// <c>decision-numbers.json</c>, and takes a new prefix when the counter is not known; with the history, so every
+    /// rewritten note keeps its old bytes as a version). Done/<see cref="ActionReason.Unchanged"/> when the folder was
+    /// migrated already or no note changed, Done when notes changed, Failed/<see cref="ActionReason.WriteFailed"/> when
+    /// a note failed (the next start runs again) or a decision file can't be used. No text. Never refreshes or throws.
     /// </summary>
     public Task<ActionResult> MigrateDecisions() => Run(MigrateDecisionsNow, refresh: false);
 
@@ -5397,8 +5402,8 @@ internal sealed class DesktopActions
 
         try
         {
-            // Job 343: bare #!d markers get their numbers (reserved before the write, so a failed write only leaves a
-            // gap) and markers owned by another note go; an unreadable index saves the text as typed.
+            // Jobs 349, 1110: !d and ?d markers get their numbers (reserved before the write, so a failed write only
+            // leaves a gap); an unreadable index saves the text as typed.
             DecisionEdits? decisions = state.NumberDecisions(opened.Name, text);
             if (restore is null && decisions is not null && System.Text.Encoding.UTF8.GetByteCount(decisions.Text) > MaxNoteBytes)
             {
@@ -5412,6 +5417,12 @@ internal sealed class DesktopActions
                 decisions = null;
                 saved = notes.SaveIfUnchanged(opened, text, out savedNote, history, restore);
             }
+
+            if (saved == NoteSaveResult.Saved)
+            {
+                state.RecordSavedDecisions(decisions?.Text ?? text);
+            }
+
             TodoMoveEdits? moves = null;
             if (saved == NoteSaveResult.Saved && restore is null && savedNote is not null)
             {
@@ -5424,7 +5435,10 @@ internal sealed class DesktopActions
             {
                 NoteSaveResult.Saved => new ActionResult(
                     ActionKind.Done, ActionReason.None, opened.Name, savedNote, decisions: decisions) { TodoMoves = moves },
-                NoteSaveResult.Unchanged => new ActionResult(ActionKind.Done, ActionReason.Unchanged, opened.Name, opened),
+                // Job 1110: only !d became ?d, which is !d again: nothing to write, but the editor still needs the edits.
+                NoteSaveResult.Unchanged => new ActionResult(
+                    ActionKind.Done, ActionReason.Unchanged, opened.Name, opened,
+                    decisions: decisions is { Reclosed.Count: > 0 } ? decisions : null),
                 NoteSaveResult.ChangedOnDisk => Refused(ActionReason.ChangedOnDisk, ChangedOnDiskText(opened.Name)),
                 NoteSaveResult.TooLarge => Refused(ActionReason.Invalid, TooLargeText(opened.Name)),
                 _ => Refused(ActionReason.Missing, MissingText(opened.Name)),
@@ -5605,6 +5619,7 @@ internal sealed class DesktopActions
 
         EditableNote opened = notes.ReadForEdit(note);
         string text = TodoMove.Appended(opened.Text, line.Moved, line.Children);
+        state.JoinPastedDecisions(note.Name, text);
         if (System.Text.Encoding.UTF8.GetByteCount(text) > MaxNoteBytes
             || notes.SaveIfUnchanged(opened, text, out _, state.HistoryStore) != NoteSaveResult.Saved)
         {
@@ -5935,11 +5950,12 @@ internal sealed class DesktopActions
 
                 EditableNote opened = notes.ReadForEdit(found);
                 BeforeNoteTodaySave?.Invoke(attempt);
-                NoteSaveResult result = notes.SaveIfUnchanged(
-                    opened, Numbered(found.Name, Appended(opened.Text, line)), out _, state.HistoryStore);
+                string numbered = Numbered(found.Name, Appended(opened.Text, line));
+                NoteSaveResult result = notes.SaveIfUnchanged(opened, numbered, out _, state.HistoryStore);
                 switch (result)
                 {
                     case NoteSaveResult.Saved:
+                        state.RecordSavedDecisions(numbered);
                         return new ActionResult(ActionKind.Done, ActionReason.None, NoteAddedText(found.Name), name: found.Name);
                     case NoteSaveResult.TooLarge:
                         return Refused(ActionReason.Invalid, TooLargeText(found.Name));
@@ -5974,7 +5990,9 @@ internal sealed class DesktopActions
         NoteInfo created;
         try
         {
-            created = notes.CreateWithText(title, Numbered(normalized, $"# {normalized}\n\n{item.Text}\n"));
+            string text = Numbered(normalized, $"# {normalized}\n\n{item.Text}\n");
+            created = notes.CreateWithText(title, text);
+            state.RecordSavedDecisions(text);
         }
         catch (NoteExistsException e)
         {
@@ -6078,6 +6096,7 @@ internal sealed class DesktopActions
                 switch (result)
                 {
                     case NoteSaveResult.Saved:
+                        state.RecordSavedDecisions(text);
                         return TriageRemove(item, found.Name, TriageAddedText(found.Name), saved);
                     case NoteSaveResult.TooLarge:
                         return Refused(ActionReason.Invalid, TooLargeText(found.Name));
@@ -6183,9 +6202,9 @@ internal sealed class DesktopActions
             : new ActionResult(ActionKind.Failed, ActionReason.LineKept, TriageKeptText(target), saved);
     }
 
-    // Job 343, 349: the text an app write other than SaveNote puts into the plain note `name`: its !d markers numbered
-    // with the folder's prefix (DesktopState.NumberDecisions). As given when nothing
-    // changes, the index can't be read or the numbered text would be too large.
+    // Job 343, 349: the text an app write other than SaveNote puts into the plain note `name`: its !d and ?d markers
+    // numbered with the folder's prefix (DesktopState.NumberDecisions). As given when nothing changes, the index can't be
+    // read or the numbered text would be too large. After the write the caller records it (RecordSavedDecisions, job 1110).
     private string Numbered(string name, string text) =>
         state.NumberDecisions(name, text) is { Changed: true } edits
             && System.Text.Encoding.UTF8.GetByteCount(edits.Text) <= MaxNoteBytes
@@ -6265,12 +6284,25 @@ internal sealed class DesktopActions
         return newest;
     }
 
+    // The day's briefing, made with its markers numbered when it is missing; a new one's decided numbers are recorded.
+    private BriefingResult EnsureBriefing(DateOnly day)
+    {
+        string text = string.Empty;
+        BriefingResult result = Briefing.Ensure(notes, day, () => text = Numbered(Briefing.NameFor(day), ComposeBriefing(day)));
+        if (result.Kind == BriefingKind.Created)
+        {
+            state.RecordSavedDecisions(text);
+        }
+
+        return result;
+    }
+
     private ActionResult OpenBriefingNow()
     {
         DateOnly day = DateOnly.FromDateTime(localNow());
         try
         {
-            BriefingResult result = Briefing.Ensure(notes, day, () => Numbered(Briefing.NameFor(day), ComposeBriefing(day)));
+            BriefingResult result = EnsureBriefing(day);
             return result.Kind switch
             {
                 BriefingKind.Created => new ActionResult(ActionKind.Done, ActionReason.None, result.Name),
@@ -6320,7 +6352,7 @@ internal sealed class DesktopActions
 
         try
         {
-            BriefingResult result = Briefing.Ensure(notes, day, () => Numbered(Briefing.NameFor(day), ComposeBriefing(day)));
+            BriefingResult result = EnsureBriefing(day);
             switch (result.Kind)
             {
                 case BriefingKind.Created:
@@ -6866,6 +6898,8 @@ internal sealed class DesktopActions
                 return Failed(ActionReason.WriteFailed, MergeKeepFailedText(merged.Name));
             }
 
+            // Job 1110: the source's markers of this folder stay its own in another folder's note.
+            state.JoinPastedDecisions(kept.Name, combined);
             NoteSaveResult saved;
             try
             {
@@ -7012,8 +7046,13 @@ internal sealed class DesktopActions
                     BeforeLinkSave?.Invoke(current);
                 }
 
-                NoteSaveResult result = notes.SaveIfUnchanged(
-                    opened, Numbered(found.Name, rewritten), out _, state.HistoryStore);
+                string text = Numbered(found.Name, rewritten);
+                NoteSaveResult result = notes.SaveIfUnchanged(opened, text, out _, state.HistoryStore);
+                if (result == NoteSaveResult.Saved)
+                {
+                    state.RecordSavedDecisions(text);
+                }
+
                 if (result != NoteSaveResult.ChangedOnDisk)
                 {
                     return result;

@@ -1,14 +1,22 @@
 namespace Context;
 
 /// <summary>
-/// A <c>!d</c> decision found by <see cref="DecisionParser.Parse"/>: a marked paragraph (job 343, the <c>!d</c> grammar
-/// of job 349). Its number token is <c>&lt;prefix&gt;-&lt;n&gt;</c> (<see cref="Prefix"/> set), a plain <c>&lt;n&gt;</c>
-/// (<see cref="Prefix"/> <c>null</c>, <see cref="Number"/> set; always renumbered) or missing (bare).
+/// A <c>!d</c> decision or <c>?d</c> open question (<see cref="Open"/>, job 1110) found by
+/// <see cref="DecisionParser.Parse"/>: a marked paragraph (job 343, the <c>!d</c> grammar of job 349). Its number token is
+/// <c>&lt;prefix&gt;-&lt;n&gt;</c> (<see cref="Prefix"/> set), a plain <c>&lt;n&gt;</c> (<see cref="Prefix"/> <c>null</c>,
+/// <see cref="Number"/> set; always renumbered) or missing (bare).
 /// </summary>
 internal sealed record ParsedDecision
 {
     public ParsedDecision(
-        int line, string? prefix, int? number, string text, int markerIndex, int tokenIndex, int tokenLength)
+        int line,
+        string? prefix,
+        int? number,
+        string text,
+        int markerIndex,
+        int tokenIndex,
+        int tokenLength,
+        bool open = false)
     {
         Line = line;
         Prefix = prefix;
@@ -17,6 +25,7 @@ internal sealed record ParsedDecision
         MarkerIndex = markerIndex;
         TokenIndex = tokenIndex;
         TokenLength = tokenLength;
+        Open = open;
     }
 
     /// <summary>
@@ -26,6 +35,9 @@ internal sealed record ParsedDecision
 
     /// <summary>The 1-based number of the marker line in the note.</summary>
     public int Line { get; }
+
+    /// <summary>Whether the marker is <c>?d</c>: a question that is still open (job 1110).</summary>
+    public bool Open { get; }
 
     /// <summary>The token's prefix in lower case (<c>ab12</c>), or <c>null</c> for a plain number or a bare marker.</summary>
     public string? Prefix { get; }
@@ -48,7 +60,7 @@ internal sealed record ParsedDecision
     /// <summary>The first line of <see cref="Text"/>.</summary>
     public string Headline => Text.IndexOf('\n', StringComparison.Ordinal) is int end and >= 0 ? Text[..end] : Text;
 
-    /// <summary>The index in the note of the marker's <c>!</c>.</summary>
+    /// <summary>The index in the note of the marker's <c>!</c> or <c>?</c>.</summary>
     public int MarkerIndex { get; }
 
     /// <summary>
@@ -63,7 +75,9 @@ internal sealed record ParsedDecision
     /// <summary>The index after the marker and its token: where the Copy reference widget sits.</summary>
     public int MarkerEnd => TokenLength > 0 ? TokenIndex + TokenLength : MarkerIndex + DecisionParser.Marker.Length;
 
-    /// <summary>The token as written in lower case (<c>ab12-1234</c>, <c>12</c>), or <c>null</c> when bare.</summary>
+    /// <summary>
+    /// The token in lower case, without leading zeros (<c>ab12-1234</c>, <c>12</c>), or <c>null</c> when bare.
+    /// </summary>
     public string? Token => Number is int n ? DecisionParser.Label(Prefix, n) : null;
 }
 
@@ -78,8 +92,9 @@ internal readonly record struct DecisionRef(string? Prefix, int Number)
 }
 
 /// <summary>
-/// Finds <c>!d</c> decisions (a marked paragraph) and <c>#!d1234</c> / <c>#!dab12-1234</c> references in Markdown text
-/// (jobs 343 and 349). Mirrored by <c>editor/src/decisions.js</c>; both are tested on the same fixtures.
+/// Finds <c>!d</c> decisions and <c>?d</c> open questions (marked paragraphs) and <c>#!d1234</c> / <c>#!dab12-1234</c>
+/// references in Markdown text (jobs 343, 349 and 1110). Mirrored by <c>editor/src/decisions.js</c>; both are tested on
+/// the same fixtures.
 /// </summary>
 internal static class DecisionParser
 {
@@ -92,13 +107,23 @@ internal static class DecisionParser
     /// <summary>The marker every decision starts with.</summary>
     public const string Marker = "!d";
 
+    /// <summary>The marker every open question starts with (job 1110); as long as <see cref="Marker"/>.</summary>
+    public const string OpenMarker = "?d";
+
     /// <summary>The token every reference starts with.</summary>
     public const string Token = "#!d";
 
     private const string Fence = "```";
 
     /// <summary>
-    /// The decisions in <paramref name="markdown"/>, in document order: every counted marker
+    /// Whether <paramref name="text"/> holds the chars of a marker anywhere: the cheap check before a parse, true also
+    /// for text that is no marker.
+    /// </summary>
+    public static bool MayHaveMarker(string text) =>
+        text.Contains(Marker, StringComparison.Ordinal) || text.Contains(OpenMarker, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The decisions and open questions in <paramref name="markdown"/>, in document order: every counted marker
     /// (<see cref="Markers"/>) whose <see cref="ParsedDecision.Text"/> is not empty.
     /// </summary>
     public static IReadOnlyList<ParsedDecision> Parse(string markdown) =>
@@ -107,11 +132,12 @@ internal static class DecisionParser
     /// <summary>
     /// Every counted marker in <paramref name="markdown"/>, in document order, those with an empty text included. A
     /// marker line is outside fences: an optional BOM, optional spaces or tabs, an optional <c>-</c>, <c>*</c> or
-    /// <c>+</c> plus one space, then <c>!d</c>, then nothing or a space or tab. Directly after <c>!d</c> and that one
-    /// space or tab, a number token is <c>&lt;p&gt;-&lt;n&gt;</c> (<c>p</c> 4 <see cref="DecisionFolder.Alphabet"/> chars,
-    /// any case) or a plain <c>&lt;n&gt;</c> (1-9 digits starting with 1-9), followed by nothing or a space or tab;
-    /// anything else is the paragraph's text. A marker counts when it has a list marker, is in the head (only blank
-    /// lines, headings and <c>key:: value</c> lines before it), or follows a blank line, an ATX heading or a fence line.
+    /// <c>+</c> plus one space, then <c>!d</c> or <c>?d</c>, then nothing or a space or tab. Directly after the marker and
+    /// that one space or tab, a number token is <c>&lt;p&gt;-&lt;n&gt;</c> (<c>p</c> 4 <see cref="DecisionFolder.Alphabet"/>
+    /// chars, any case; <c>n</c> 1-9 digits, leading zeros allowed, not all zeros) or a plain <c>&lt;n&gt;</c> (1-9 digits
+    /// starting with 1-9), followed by nothing or a space or tab; anything else is the paragraph's text. A marker counts
+    /// when it has a list marker, is in the head (only blank lines, headings and <c>key:: value</c> lines before it), or
+    /// follows a blank line, an ATX heading or a fence line.
     /// Its paragraph runs to the line before the next blank line, heading, fence line or list-marker line.
     /// </summary>
     public static IReadOnlyList<ParsedDecision> Markers(string markdown)
@@ -149,9 +175,9 @@ internal static class DecisionParser
     /// <summary>
     /// The distinct references in <paramref name="markdown"/>, in order of first appearance. A reference is
     /// <c>#!d&lt;n&gt;</c> or <c>#!d&lt;p&gt;-&lt;n&gt;</c> (<c>p</c> 4 <see cref="DecisionFolder.Alphabet"/> chars, any
-    /// case; <c>n</c> 1-9 digits starting with 1-9) at a line start or after whitespace, outside fences and code spans,
-    /// and not followed by a letter, digit, <c>-</c>, <c>_</c> or <c>#</c>. A marker starts with <c>!</c>, so it is never
-    /// one.
+    /// case; <c>n</c> 1-9 digits, starting with 1-9 without a prefix, leading zeros allowed after one) at a line start or
+    /// after whitespace, outside fences and code spans, and not followed by a letter, digit, <c>-</c>, <c>_</c> or
+    /// <c>#</c>. A marker starts with <c>!</c> or <c>?</c>, so it is never one.
     /// </summary>
     public static IReadOnlyList<DecisionRef> References(string markdown)
     {
@@ -228,7 +254,7 @@ internal static class DecisionParser
     public static string Format(int number) => Format(null, number);
 
     // The lines of the text with the index of each first char; a trailing '\r' is not part of the line.
-    private static List<(int Start, string Line)> Lines(string markdown)
+    internal static List<(int Start, string Line)> Lines(string markdown)
     {
         List<(int Start, string Line)> lines = [];
         int start = 0;
@@ -312,7 +338,8 @@ internal static class DecisionParser
             text.TrimEnd(),
             lineStart + marker.At,
             lineStart + marker.TokenAt,
-            marker.TokenLength);
+            marker.TokenLength,
+            marker.Open);
     }
 
     private static void AddPart(List<string> parts, ReadOnlySpan<char> line)
@@ -344,11 +371,12 @@ internal static class DecisionParser
         return i;
     }
 
-    // The !d marker at the start of line, or null when the line is no marker line.
+    // The !d or ?d marker at the start of line, or null when the line is no marker line.
     private static Match? MarkerOf(string line)
     {
         int i = MarkerStart(line, out bool listed);
-        if (!line.AsSpan(i).StartsWith(Marker, StringComparison.Ordinal))
+        bool open = line.AsSpan(i).StartsWith(OpenMarker, StringComparison.Ordinal);
+        if (!open && !line.AsSpan(i).StartsWith(Marker, StringComparison.Ordinal))
         {
             return null;
         }
@@ -363,10 +391,10 @@ internal static class DecisionParser
         if (after < line.Length && NumberToken(line, tokenAt, out string? prefix, out int number) is int length
             && (tokenAt + length == line.Length || line[tokenAt + length] is ' ' or '\t'))
         {
-            return new Match(i, tokenAt + length, tokenAt, length, prefix, number, listed);
+            return new Match(i, tokenAt + length, tokenAt, length, prefix, number, listed, open);
         }
 
-        return new Match(i, after, after, 0, null, null, listed);
+        return new Match(i, after, after, 0, null, null, listed, open);
     }
 
     // Job 343's #!d marker at the start of line (the token, its digits, then nothing or a space or tab), or null.
@@ -387,11 +415,11 @@ internal static class DecisionParser
         }
 
         int? number = digits == 0 ? null : ParseDigits(line, digitsAt, digits);
-        return new Match(i, end, digitsAt, digits, null, number, listed);
+        return new Match(i, end, digitsAt, digits, null, number, listed, Open: false);
     }
 
-    // The number token at start: <p>-<n> (prefix lower-cased) or a plain <n>; its length, or null when there is none.
-    // The char after it is the caller's to check.
+    // The number token at start: <p>-<n> (prefix lower-cased, leading zeros allowed) or a plain <n>; its length, or null when
+    // there is none. The char after it is the caller's to check.
     private static int? NumberToken(string text, int start, out string? prefix, out int number)
     {
         prefix = null;
@@ -401,11 +429,12 @@ internal static class DecisionParser
             && DecisionFolder.IsPrefix(text.Substring(start, DecisionFolder.PrefixLength)))
         {
             int at = start + DecisionFolder.PrefixLength + 1;
-            int count = Digits(text, at);
-            if (count > 0 && !(at + count < text.Length && text[at + count] is >= '0' and <= '9'))
+            int count = Digits(text, at, leadingZeros: true);
+            if (count > 0 && !(at + count < text.Length && text[at + count] is >= '0' and <= '9')
+                && ParseDigits(text, at, count) is int prefixed and > 0)
             {
                 prefix = text.Substring(start, DecisionFolder.PrefixLength).ToLowerInvariant();
-                number = ParseDigits(text, at, count);
+                number = prefixed;
                 return at + count - start;
             }
         }
@@ -450,11 +479,11 @@ internal static class DecisionParser
         return true;
     }
 
-    // The count of ASCII digits at start (1-9 first, at most 9), or 0. Ten or more digits give 9, so the caller sees a
-    // digit after them and refuses.
-    private static int Digits(string text, int start)
+    // The count of ASCII digits at start (1-9 first unless leading zeros are allowed, at most 9), or 0. Ten or more digits
+    // give 9, so the caller sees a digit after them and refuses.
+    private static int Digits(string text, int start, bool leadingZeros = false)
     {
-        if (start >= text.Length || text[start] is < '1' or > '9')
+        if (start >= text.Length || text[start] < (leadingZeros ? '0' : '1') || text[start] > '9')
         {
             return 0;
         }
@@ -468,7 +497,7 @@ internal static class DecisionParser
         return end - start;
     }
 
-    private static bool IsFence(string line) => line.TrimStart().StartsWith(Fence, StringComparison.Ordinal);
+    internal static bool IsFence(string line) => line.TrimStart().StartsWith(Fence, StringComparison.Ordinal);
 
     private static bool IsListLine(string line)
     {
@@ -499,7 +528,7 @@ internal static class DecisionParser
         return line.AsSpan(end).StartsWith("::", StringComparison.Ordinal);
     }
 
-    private static LineKind Kind(string line)
+    internal static LineKind Kind(string line)
     {
         int i = line.Length > 0 && line[0] == '﻿' ? 1 : 0;
         while (i < line.Length && line[i] is ' ' or '\t')
@@ -526,11 +555,12 @@ internal static class DecisionParser
         return LineKind.Text;
     }
 
-    // A marker on its line: where it starts (its '!' or '#'), the index after it and its token, the token's place and
-    // length (0 when bare), the token's prefix and number, and whether a list marker came first.
-    private sealed record Match(int At, int End, int TokenAt, int TokenLength, string? Prefix, int? Number, bool Listed);
+    // A marker on its line: where it starts (its '!', '?' or '#'), the index after it and its token, the token's place and
+    // length (0 when bare), the token's prefix and number, whether a list marker came first, and whether it is ?d.
+    private sealed record Match(
+        int At, int End, int TokenAt, int TokenLength, string? Prefix, int? Number, bool Listed, bool Open);
 
-    private enum LineKind
+    internal enum LineKind
     {
         Blank,
         Heading,

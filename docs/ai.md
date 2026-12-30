@@ -103,10 +103,10 @@ More actions `Summarize` (`button.summarize`, right after `Focus mode`, plain an
   A label without items is dropped. Without any text, or with more lists, the dialog closes and the status bar shows
   `Main.SummaryUnreadableText` in red, as it does with the reason of a failed request.
 - **Nothing in it acts.** The reader takes out, until none is left, what the editor or a parser would act on: at the start of
-  a line, label or item a task marker, `#`s, a code fence, another bullet marker or `>`, and anywhere `!d`, `::`, `[=>`,
-  `![` and the `#` of `#private`. A line of only `-`, `=`, `*` or `_` goes too. So the text shown, copied and inserted is the
-  same one and makes no todo, decision, attribute, heading or image, and never turns the note private. A new marker in
-  the app that works inside running text belongs in `AiSummary`'s patterns.
+  a line, label or item a task marker, `#`s, a code fence, another bullet marker or `>`, and anywhere `!d`, `?d`, `::`,
+  `[=>`, `![` and the `#` of `#private`. A line of only `-`, `=`, `*` or `_` goes too. So the text shown, copied and
+  inserted is the same one and makes no todo, decision, attribute, heading or image, and never turns the note private. A
+  new marker in the app that works inside running text belongs in `AiSummary`'s patterns.
 - **A number at the start stays**, because it can be a date (`15. November`, `15. 11. 2026`) or an ordinal. It goes only when it
   is 0, when nothing follows it, or when what follows goes too (`1. 2. LATER send` gives `send`). The editor reads it as a
   numbered list, so the reader gives the form the editor writes back: no leading zeros, `.` and one space (`01) Mai` gives
@@ -155,9 +155,9 @@ Add to note and Add as checkbox write one line into the note instead (job 1102).
   same words in the same order, compared as for the evidence. Of equal lines it is the one with as many above it as in the
   text that was sent, else the last. A changed line is not found, and nothing is written (`Main.TodoLineGoneText`).
 - **Refused**, with the reason in the row and nothing written: a text Add refuses too (empty, over 200 characters); a text with
-  a marker that does more in a note, `!d` at the start, `[=>`, `![`, `#private` or `due:<date>` (`HasNoteMarker`, which Add
-  still accepts); another note or page open; and an editor that could not add the line. Other tags, links and mentions go in
-  as typed.
+  a marker that does more in a note, `!d` or `?d` at the start, `[=>`, `![`, `#private` or `due:<date>`
+  (`HasNoteMarker`, which Add still accepts); another note or page open; and an editor that could not add the line.
+  Other tags, links and mentions go in as typed.
 - **Close** (and Esc) while Claude writes drops the reply, as for the summary. The list is not kept: asking again is a new,
   paid request.
 

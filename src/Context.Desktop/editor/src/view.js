@@ -1313,7 +1313,8 @@ function deleteEmptyLine(state, dispatch) {
 // The editor's own key bindings, in front of baseKeymap. Enter in a code block is a newline first, so a code block in
 // a list item never splits the item; Mod-Enter (baseKeymap's exitCode) still leaves the block. Enter after a task with
 // text gives a plain item; Alt-Enter (job 727) gives the next task instead, and on any other line runs what Enter runs
-// there (baseKeymap's Enter included). bulletEnter (job 1106) runs before the split, as in outline mode.
+// there (baseKeymap's Enter included). pointEnter (job 1110) and bulletEnter (job 1106) run before the split, as in
+// outline mode.
 function editorKeys() {
   return {
     "Mod-z": undo,
@@ -1327,10 +1328,10 @@ function editorKeys() {
     "Mod-Alt-c": toggleCodeBlock,
     "Mod-Alt-n": carryCommand,
     "Mod-Enter": cycleCommand,
-    "Enter": chainCommands(newlineInCode, enterFence, collapsedEnterCommand(false), bulletEnterCommand(false),
-      splitItemCommand(false)),
-    "Alt-Enter": chainCommands(newlineInCode, enterFence, collapsedEnterCommand(true), bulletEnterCommand(true),
-      splitItemCommand(true), baseKeymap["Enter"]),
+    "Enter": chainCommands(newlineInCode, enterFence, pointEnterCommand(false), collapsedEnterCommand(false),
+      bulletEnterCommand(false), splitItemCommand(false)),
+    "Alt-Enter": chainCommands(newlineInCode, enterFence, pointEnterCommand(true), collapsedEnterCommand(true),
+      bulletEnterCommand(true), splitItemCommand(true), baseKeymap["Enter"]),
     "Tab": tabCommand(indentCode, sinkListItem(schema.nodes.list_item)),
     "Shift-Tab": tabCommand(outdentCode, liftNestedItem),
     "Shift-Ctrl-0": setBlockType(schema.nodes.paragraph),
@@ -1432,6 +1433,58 @@ function bulletEnter(state, dispatch, todo) {
   return true;
 }
 
+// Job 1110: Enter (todo false) and Alt-Enter (todo true) in a pro or con of an option (optionPoints). A split of its own
+// item would put the new one a level deeper, where Core doesn't read it, so the bullet around it is split instead: the
+// new point is on the same side and written "- + x" or "- - x" too. An empty point becomes a plain empty bullet, to type
+// "+ x" or "- x" in or to leave with Enter. At the end of a point with sub-bullets that show, bulletEnter runs.
+function pointEnterCommand(todo) {
+  return (state, dispatch) => pointEnter(state, dispatch, todo);
+}
+
+function pointEnter(state, dispatch, todo) {
+  const { $from, $to, empty } = state.selection;
+  const found = itemAt($from);
+  if (found === null || found.index !== 0 || !found.list.attrs.side || $from.depth !== found.depth + 1
+    || !$from.sameParent($to) || $from.parent.type.spec.code) {
+    return false;
+  }
+  const { depth, item, list } = found;
+  const listAt = $from.before(depth - 1);
+  if (!optionPoints(state.doc).some(point => point.pos === listAt)) {
+    return false;
+  }
+  const size = $from.parent.content.size;
+  if (size === 0) {
+    if (list.childCount > 1 || !emptyItem(item)) {
+      return false;
+    }
+    if (dispatch) {
+      const tr = state.tr.replaceWith(listAt, listAt + list.nodeSize, schema.nodes.paragraph.create());
+      dispatch(tr.setSelection(TextSelection.create(tr.doc, listAt + 1)).scrollIntoView());
+    }
+    return true;
+  }
+  const outerAt = $from.before(depth - 2);
+  if (empty && $from.parentOffset === size && $from.index(depth) + 1 < item.childCount
+    && !isCollapsed(state, $from.before(depth)) && !isCollapsed(state, outerAt)) {
+    return false;
+  }
+  if (dispatch) {
+    const attrs = todo ? siblingAttrs(item) : plainItem;
+    const tr = state.tr.delete($from.pos, $to.pos);
+    if ($from.index(depth) === 0 && $from.parentOffset === 0 && $to.parentOffset < size) {
+      // Before the text: an empty point goes above and the caret stays at the text.
+      const above = schema.nodes.list_item.create(attrs, schema.nodes.paragraph.create());
+      tr.insert(outerAt, schema.nodes.list_item.create(plainItem, list.type.create(list.attrs, above)));
+    } else {
+      tr.split($from.pos, 4, [{ type: schema.nodes.list_item, attrs: plainItem }, { type: list.type, attrs: list.attrs },
+        { type: schema.nodes.list_item, attrs }, { type: schema.nodes.paragraph }]);
+    }
+    dispatch(tr.scrollIntoView());
+  }
+  return true;
+}
+
 // Dispatches a new empty list item with attrs inserted at pos, the caret in it.
 function insertItem(state, dispatch, pos, attrs) {
   const tr = state.tr.insert(pos, schema.nodes.list_item.create(attrs, schema.nodes.paragraph.create()));
@@ -1441,10 +1494,10 @@ function insertItem(state, dispatch, pos, attrs) {
 
 // Enter (todo false) and Alt-Enter (todo true) in outline mode. A fence line becomes a code block in its bullet
 // (enterFence); in a code block the editor's Enter adds a line. Then the rules shared with ordinary notes run
-// (bulletEnter). An empty nested bullet moves one level out; an empty top-level one stays (the list never ends). At the
-// end of a bullet's first block, when it has no sub-bullets or is collapsed, an empty sibling follows the bullet: after
-// a task with text a plain bullet on Enter and an unchecked task of the same kind on Alt-Enter (job 727), after an empty
-// first paragraph a task as before; elsewhere the bullet is split at the caret (splitItemCommand).
+// (pointEnter, bulletEnter). An empty nested bullet moves one level out; an empty top-level one stays (the list never
+// ends). At the end of a bullet's first block, when it has no sub-bullets or is collapsed, an empty sibling follows the
+// bullet: after a task with text a plain bullet on Enter and an unchecked task of the same kind on Alt-Enter (job 727),
+// after an empty first paragraph a task as before; elsewhere the bullet is split at the caret (splitItemCommand).
 function outlineEnterCommand(todo) {
   return (state, dispatch) => outlineEnter(state, dispatch, todo);
 }
@@ -1461,7 +1514,7 @@ function outlineEnter(state, dispatch, todo) {
   if (found === null) {
     return false;
   }
-  if (bulletEnter(state, dispatch, todo)) {
+  if (pointEnter(state, dispatch, todo) || bulletEnter(state, dispatch, todo)) {
     return true;
   }
   if (empty && emptyItem(found.item)) {
@@ -2476,22 +2529,67 @@ function paragraphMarker(node) {
   return found !== null && text.slice(found.end).trim().length > 0 ? found : null;
 }
 
-// How a marker's decision is shown and referred to here, given .NET's prefixes ({ own, alias }): { label, ref }, or
-// null for a bare or plain-number marker or before .NET told the prefixes. A marker with the own prefix in a note of a
-// clashing folder shows as the alias; the own folder's decisions show as the plain number.
+// Job 1110: the pros and cons of doc that DecisionOptions reads, as { pos, node } of their lists (attrs.side): each starts
+// a bullet one level below an option, and the options are the bullets of the lists right after a ?d paragraph. Those of
+// a decided question (!d) count too, so they look the same after the decision.
+function optionPoints(doc) {
+  const points = [];
+  const options = (list, listPos) => list.forEach((option, offset) => {
+    const first = option.firstChild;
+    if (first.isTextblock && leadingMarker(positionText(first).text) !== null) {
+      return;
+    }
+    option.forEach((below, belowOffset, index) => {
+      if (below.type !== schema.nodes.bullet_list) {
+        return;
+      }
+      below.forEach((item, itemOffset, i) => {
+        // A list that starts the option is its text ("- - x"), not a level below it.
+        if ((index > 0 || i > 0) && item.attrs.checked === null && item.firstChild.attrs.side) {
+          points.push({ pos: listPos + 1 + offset + 1 + belowOffset + 1 + itemOffset + 1, node: item.firstChild });
+        }
+      });
+    });
+  });
+  const scan = (parent, start, markers) => parent.forEach((node, offset, index) => {
+    const pos = start + offset;
+    if (node.type === schema.nodes.bullet_list || node.type === schema.nodes.ordered_list) {
+      const bullets = node.type === schema.nodes.bullet_list;
+      node.forEach((item, itemOffset) => scan(item, pos + 1 + itemOffset + 1, bullets && item.attrs.checked === null));
+    } else if ((index > 0 || markers) && paragraphMarker(node) !== null) {
+      let at = pos + node.nodeSize;
+      for (let i = index + 1; i < parent.childCount && parent.child(i).type === schema.nodes.bullet_list; i++) {
+        options(parent.child(i), at);
+        at += parent.child(i).nodeSize;
+      }
+    }
+  });
+  scan(doc, 0, true);
+  return points;
+}
+
+/** Test hook (job 1110): the pros and cons of markdown drawn with a sign, as JSON [[side, text of the first]]. DOM-free. */
+export function optionPointsJson(markdown) {
+  return JSON.stringify(optionPoints(parse(String(markdown)))
+    .map(({ node }) => [node.attrs.side, node.firstChild.firstChild.textContent]));
+}
+
+// How a marker's decision is shown and referred to here, given .NET's prefixes ({ own, aliases }): { label, ref, open },
+// or null for a bare or plain-number marker or before .NET told the prefixes. A marker with a prefix of this folder in a
+// note of a clashing folder shows as that prefix's alias; decisions with the own current prefix show as the plain number.
 function markerReference(found, prefixes) {
   if (found.prefix === null || found.number === null || prefixes === null) {
     return null;
   }
-  const key = found.prefix === prefixes.own && prefixes.alias !== null ? prefixes.alias : found.prefix;
+  const key = prefixes.aliases.get(found.prefix) || found.prefix;
   const ref = key === prefixes.own ? String(found.number) : label(key, found.number);
-  return { label: ref, ref };
+  return { label: ref, ref, open: found.open };
 }
 
 // The Copy reference button after a marker (copyButtonAttrs); a click copies the reference and changes no text.
 function copyWidget(editor, shown) {
   return () => {
-    const attrs = copyButtonAttrs(shown.label, shown.ref);
+    const attrs = copyButtonAttrs(shown.label, shown.ref, shown.open);
     const button = document.createElement("button");
     button.type = "button";
     button.className = attrs.class;
@@ -2532,7 +2630,7 @@ function referenceDecorations(doc, titles, prefixes, editor) {
     if (shown !== null) {
       const at = pos + 1 + own.end;
       decorations.push(Decoration.widget(at, editor !== null ? copyWidget(editor, shown) : () => null,
-        { side: 1, ignoreSelection: true, stopEvent: () => true, key: "decision-copy-" + shown.ref, decisionCopy: shown }));
+        { side: 1, ignoreSelection: true, stopEvent: () => true, key: "decision-copy-" + (shown.open ? "open-" : "") + shown.ref, decisionCopy: shown }));
     }
     if (titles.size === 0) {
       return false;
@@ -2566,11 +2664,14 @@ function referenceDecorations(doc, titles, prefixes, editor) {
   return decorations;
 }
 
-// References drawn from the titles .NET looked up and the Copy reference widgets (no text change), and the flash on
-// the paragraph a jump landed on.
+// References drawn from the titles .NET looked up and the Copy reference widgets (no text change), the class that gives
+// an option's pros and cons their sign (job 1110), and the flash on the paragraph a jump landed on.
 function decisionPlugin(editor) {
   const build = (doc, flash) => {
     const decorations = referenceDecorations(doc, editor.decisionTitles, editor.decisionPrefixes, editor);
+    for (const { pos, node } of optionPoints(doc)) {
+      decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: "option-point" }));
+    }
     if (flash !== null) {
       const node = doc.nodeAt(flash);
       if (node) {
@@ -5045,19 +5146,26 @@ function decisionEditTransaction(state, body, toBody = serialize) {
     return tr;
   }
   // Each changed text block gets its own small replace, so the cursor (and every other position) maps through the
-  // edits and stays in its paragraph; when the blocks don't pair up, one replace over the whole changed range.
+  // edits and stays in its paragraph; when the blocks don't pair up, one replace over the whole changed range. The
+  // changes are those between the text before and after the edits, both parsed: a "+ pro" just typed in a bullet is
+  // still plain text here but a list when parsed (job 1110), and must stay as it is.
   const before = textBlocks(state.doc);
+  const parsed = textBlocks(parse(toBody(state.doc)));
   const after = textBlocks(next);
-  if (before.length === after.length && before.every((b, i) => b.node.type === after[i].node.type)) {
+  if (before.length === after.length && parsed.length === after.length
+    && parsed.every((b, i) => b.node.type === after[i].node.type)) {
     for (let i = 0; i < before.length; i++) {
-      const changed = diffRange(before[i].node.content, after[i].node.content);
+      const changed = diffRange(parsed[i].node.content, after[i].node.content);
       if (changed !== null) {
+        if (!before[i].node.eq(parsed[i].node)) {
+          break;
+        }
         const at = before[i].pos + 1;
         tr.replace(tr.mapping.map(at + changed.start), tr.mapping.map(at + changed.endA),
           new Slice(after[i].node.content.cut(changed.start, changed.endB), 0, 0));
       }
     }
-    if (tr.doc.eq(next)) {
+    if (tr.doc.eq(next) || toBody(tr.doc) === body) {
       return tr;
     }
   }
@@ -5106,7 +5214,7 @@ function editedParts(name, head, attrs, body, editsJson) {
   }
   const full = joinTitle(head, attrs + body);
   const prefix = full.length - body.length;
-  const set = applySet(full, edits.set);
+  const set = applySet(full, edits);
   if (edits.folder === null || hasFolderLine(set)) {
     return { head, attrs, body: set.slice(prefix) };
   }
@@ -5116,18 +5224,18 @@ function editedParts(name, head, attrs, body, editsJson) {
 }
 
 /**
- * Test hook, DOM-free: an "x" typed at document position cursor (its own history step), then the edits of editsJson
- * replayed on markdown opened as a note called name (see mount), as JSON { markdown, paragraph, undo }: the whole text
- * afterwards, the text of the paragraph that holds the cursor, and the whole text after one undo (the edits are not in
- * the history, so the "x" is undone); null for malformed edits.
+ * Test hook, DOM-free: the text typed ("x" unless given) at document position cursor (its own history step), then the
+ * edits of editsJson replayed on markdown opened as a note called name (see mount), as JSON { markdown, paragraph, undo }:
+ * the whole text afterwards, the text of the paragraph that holds the cursor, and the whole text after one undo (the
+ * edits are not in the history, so the typed text is undone); null for malformed edits.
  */
-export function decisionEditsMarkdown(markdown, editsJson, cursor, name) {
+export function decisionEditsMarkdown(markdown, editsJson, cursor, name, typed = "x") {
   const { head, body: afterHead } = JSON.parse(splitTitle(String(markdown), name));
   const { attrs, body } = attributeSplit(afterHead);
   let state = EditorState.create({ doc: parse(body), plugins: [history()] });
   const at = Math.max(1, Math.min(Number(cursor) || 1, state.doc.content.size - 1));
   state = state.apply(state.tr.setSelection(Selection.near(state.doc.resolve(at))));
-  state = state.apply(state.tr.insertText("x"));
+  state = state.apply(state.tr.insertText(typed));
   state = state.apply(closeHistory(state.tr));
   const parts = editedParts(name, head, attrs, serialize(state.doc), editsJson);
   if (parts === null) {
@@ -5162,7 +5270,7 @@ export function decisionRefsJson(markdown, titlesJson, prefixesJson) {
     label: d.spec.decisionCopy.label,
     ref: d.spec.decisionCopy.ref,
     offset: d.from - doc.resolve(d.from).start(),
-    attrs: copyButtonAttrs(d.spec.decisionCopy.label, d.spec.decisionCopy.ref),
+    attrs: copyButtonAttrs(d.spec.decisionCopy.label, d.spec.decisionCopy.ref, d.spec.decisionCopy.open),
   }));
   return JSON.stringify(prefixes === null && (prefixesJson === undefined || prefixesJson === null) ? refs : { refs, widgets });
 }
@@ -5228,7 +5336,7 @@ function readTitles(titlesJson) {
   return titles;
 }
 
-// { own, alias } (lower-case prefixes; alias null or the prefix this note's own-prefix markers show as), or null.
+// { own, aliases: [[prefix, alias], ...] } (lower-case prefixes; see setDecisionPrefixes) with aliases as a Map, or null.
 function readPrefixes(prefixesJson) {
   let value;
   try {
@@ -5239,11 +5347,12 @@ function readPrefixes(prefixesJson) {
   if (!value || typeof value !== "object" || !isPrefix(value.own) || value.own !== value.own.toLowerCase()) {
     return null;
   }
-  const alias = value.alias === undefined ? null : value.alias;
-  if (alias !== null && (!isPrefix(alias) || alias !== alias.toLowerCase())) {
+  const rows = value.aliases === undefined ? [] : value.aliases;
+  if (!Array.isArray(rows) || !rows.every(row => Array.isArray(row) && row.length === 2
+    && row.every(p => isPrefix(p) && p === p.toLowerCase()))) {
     return null;
   }
-  return { own: value.own, alias };
+  return { own: value.own, aliases: new Map(rows) };
 }
 
 /**
@@ -5448,9 +5557,9 @@ export function setDecisionTitles(element, titlesJson) {
 }
 
 /**
- * Sets the folder prefixes ({ own, alias }: the own folder's prefix, and the alias this note's own-prefix markers show
- * as when it is a clashing folder's note) and draws a Copy reference button after every prefixed marker. Returns false,
- * changing nothing, without an editor or for malformed JSON.
+ * Sets the folder prefixes ({ own, aliases }: the own folder's current prefix, and for each prefix of it that this note,
+ * a clashing folder's, holds as [prefix, alias] what those markers show as) and draws a Copy reference button after
+ * every prefixed marker. Returns false, changing nothing, without an editor or for malformed JSON.
  */
 export function setDecisionPrefixes(element, prefixesJson) {
   const editor = editors.get(element);

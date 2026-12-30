@@ -219,23 +219,25 @@ attribute (job 938), so no half-built editor is left to type into. A failed `foc
 
 ## Decisions in the editor
 
-**Decisions in the editor** (jobs 343, 349; `editor/src/decisions.js`, DOM-free, mirrors `DecisionParser` char for
-char, checked by Jint parity tables: `decisionsJson` (each decision with its token and marker end), `decisionReferences`
-(JSON `["5","ab12-9"]`, distinct, at most 500), `parseReference`, `applyDecisionEditsText` (`{"set":[[index,old,new]],
-"folder":guid|null}`: each set replaces that marker's token, then `withFolderLine`), the picker (`pickerQuery(text,
-pos)`, `pickerRows(decisions, query)` at most 20 `Decision <label>  <headline>` rows, else the one unselectable
-`No matching decisions.`, `pickerKey(state, key)`, `pickerAttrs()`) and `copyButtonAttrs(label, ref)`). In `view.js`:
-after a `Done` save whose `ActionResult.Decisions` changed, `NoteEditor` calls `applyDecisionEdits(element, editsJson,
-saved)`: the edits replace only the changed range in one transaction with `addToHistory` false and no `OnChanged`,
-then `markCleanIf(saved)`; true when clean, else it stays dirty and the pause restarts. Paste changes no marker (job
-349: copies keep their token; the strip-on-paste of job 343 is gone). **Picker**: typing `#!d` opens
-`ul.decision-picker` (`role="listbox"`, `aria-label` `Decisions`, `li` `role="option"`) at the cursor with rows from
-`EditorInterop.DecisionPicks(query)` (`[JSInvokable]`) -> `DesktopState.DecisionPicks` (numbered decisions of the
-log whose headline contains the query or whose label starts with it, own ones labelled by the number; plain JSON
-strings, never a sensitive note's, at most `MaxDecisionPicks` 20); arrows move, Enter/Tab insert `#!d<ref> ` in one
-transaction (one undo step), Esc, space, a click outside or leaving the `#!d` text close it. **Copy reference**:
+**Decisions in the editor** (jobs 343, 349, and 1110 for `?d` questions; `editor/src/decisions.js`, DOM-free, mirrors
+`DecisionParser` char for char, checked by Jint parity tables: `decisionsJson` (each decision with its token and marker
+end), `decisionReferences` (JSON `["5","ab12-9"]`, distinct, at most 500), `parseReference`, `applyDecisionEditsText`
+(`{"set":[[index,old,new]], "decide":[[index,token]],"folder":guid|null}`: each set replaces that marker's token, each
+decide turns that `?d` back into `!d` (job 1110), then `withFolderLine`), the picker (`pickerQuery(text,
+pos)`, `pickerRows(decisions, query)` at most 20 `Decision <label>  <headline>` rows, an open question marked `open`,
+else the one unselectable `No matching decisions.`, `pickerKey(state, key)`, `pickerAttrs()`) and
+`copyButtonAttrs(label, ref, open)`). In `view.js`: after a `Done` save whose `ActionResult.Decisions` changed, `NoteEditor`
+calls `applyDecisionEdits(element, editsJson, saved)`: the edits replace only the changed range in one transaction with
+`addToHistory` false and no `OnChanged`, then `markCleanIf(saved)`; true when clean, else it stays dirty and the pause
+restarts. Paste changes no marker (job 349: copies keep their token; the strip-on-paste of job 343 is gone). **Picker**:
+typing `#!d` opens `ul.decision-picker` (`role="listbox"`, `aria-label` `Decisions`, `li` `role="option"`) at the cursor
+with rows from `EditorInterop.DecisionPicks(query)` (`[JSInvokable]`) -> `DesktopState.DecisionPicks` (numbered
+decisions of the log whose headline contains the query or whose label starts with it, own ones labelled by the number;
+plain JSON strings, never a sensitive note's, at most `MaxDecisionPicks` 20); arrows move, Enter/Tab insert `#!d<ref> `
+in one transaction (one undo step), Esc, space, a click outside or leaving the `#!d` text close it. **Copy reference**:
 each numbered marker gets a `button.decision-copy` widget at its marker end (`setDecisionPrefixes(element, {own,
-alias})`, from `DesktopState.DecisionPrefixes(text)`, which only reads `decision-folder.json`); a click copies
+aliases})`, from `DesktopState.DecisionPrefixes(text)`, which only reads `decision-folder.json` and the stored aliases;
+`aliases` is a list of `[prefix, alias]`, one per clashing prefix, job 1110); a click copies
 `#!d<ref>` and calls `OnCopiedDecision(ref)`, and the note shows grey `Copied #!d<ref>.`. References are a decoration
 plugin (no text change): `setDecisionTitles(element, [[ref, headline|null]…])` draws a known one as
 `span.decision-ref` (role `link`, `title` the headline, through `OneLine` in .NET, `data-decision`) and an unknown one
@@ -249,6 +251,16 @@ paragraph with that token, scrolls it into view and adds the node decoration `de
 motion); false when there is none, and the note shows grey `<name> has no decision #!d<ref>.`. The `Decision`
 parameter jumps once after mount, like `Heading`. The picker, the copy buttons and `p.decision-clash` take every
 colour from the theme variables and have `:focus-visible` rings.
+
+**Open questions** (job 1110): a save that turned a decided `?d` back into `!d` says `Saved. ab12-42 is already decided,
+so it is !d again. Write a new question to change it.` in the status bar, also when only the marker had changed and
+nothing was written. Pros and cons: a list that starts a bullet (`- + x`, `- - x`) has the attribute `side` (`pro` or
+`con`) in `schema.js`, which keeps the `+` when the note is written. A `+` list anywhere else is still written with `-`.
+The ones below an option of a `?d` or `!d` paragraph (`optionPoints` in `view.js`, the places `DecisionOptions` reads)
+get the class `option-point` and show a plus or minus sign in place of the bullets; any other `- - x` looks like a
+plain nested list. Enter in such a pro or con (`pointEnter`) starts the next one on the same side as a bullet of its own
+(`- + x` below `- + x`), never a deeper item that the Decisions page would not read; Enter in an empty one makes it a
+plain empty bullet, where `+ x` or `- x` can be typed.
 
 ## Heading links and the outline
 

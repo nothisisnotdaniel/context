@@ -640,6 +640,16 @@ function listTightness(tokens, text) {
   return tokens;
 }
 
+// Job 1110: the side of the bullet list opened at tokens[i]: a list that starts a bullet of another list is a pro when it
+// is written with "+" ("- + x"), else a con ("- - x"); null for every other list.
+function listSide(tokens, i) {
+  const item = tokens[i - 1];
+  if (!item || item.type !== "list_item_open" || !["-", "*", "+"].includes(item.markup)) {
+    return null;
+  }
+  return tokens[i].markup === "+" ? "pro" : "con";
+}
+
 function listIsTight(tokens, i) {
   if (tokens[i].meta && typeof tokens[i].meta.tight === "boolean") {
     return tokens[i].meta.tight;
@@ -856,7 +866,7 @@ const tokenSpec = {
   list_item: { block: "list_item", getAttrs: tok => tok.meta && typeof tok.meta.checked === "boolean"
     ? { checked: tok.meta.checked, kind: tok.meta.kind, now: tok.meta.now === true }
     : { checked: null, kind: null, now: false } },
-  bullet_list: { block: "bullet_list", getAttrs: (_, tokens, i) => ({ tight: listIsTight(tokens, i) }) },
+  bullet_list: { block: "bullet_list", getAttrs: (_, tokens, i) => ({ tight: listIsTight(tokens, i), side: listSide(tokens, i) }) },
   ordered_list: { block: "ordered_list", getAttrs: (tok, tokens, i) => ({ order: +tok.attrGet("start") || 1, tight: listIsTight(tokens, i) }) },
   heading: { block: "heading", getAttrs: tok => ({ level: +tok.tag.slice(1) }) },
   code_block: { block: "code_block", noCloseToken: true },
@@ -922,8 +932,10 @@ const serializer = new MarkdownSerializer({
     state.write("---");
     state.closeBlock(node);
   },
-  bullet_list(state, node) {
-    state.renderList(node, "  ", i => "- " + taskPrefix(node.child(i)));
+  // Every bullet is written "- ", except a pro's: "- + x" keeps its "+" while its list starts a bullet (job 1110).
+  bullet_list(state, node, parent, index) {
+    const pro = node.attrs.side === "pro" && index === 0 && parent.type === schema.nodes.list_item;
+    state.renderList(node, "  ", i => (pro ? "+ " : "- ") + taskPrefix(node.child(i)));
   },
   ordered_list(state, node) {
     const start = node.attrs.order;

@@ -136,10 +136,23 @@ internal static class DecisionMigration
 
         if (failed.Count == 0)
         {
-            DecisionFolder.MarkMigrated(store.Root, folder);
+            MarkMigrated(index, store, folder);
         }
 
         return new DecisionMigrationReport(true, written, failed);
+    }
+
+    // In a ledger transaction, so no other process changes decision-folder.json between the read and the write.
+    private static void MarkMigrated(TagIndex index, NoteStore store, DecisionFolder folder)
+    {
+        try
+        {
+            index.InLedger(folder, _ => DecisionFolder.MarkMigrated(store.Root, folder));
+        }
+        catch (Exception)
+        {
+            // Not marked: the next start runs again and finds nothing left to change.
+        }
     }
 
     /// <summary>

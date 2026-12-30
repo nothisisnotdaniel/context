@@ -35,6 +35,11 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
         data.Add("!done\n\n!dx\n\n!D x\n\ntext !d mid\n\n#!d x\n\n#!d12 x\n\n!d\t4 tab\n\n!d 0 zero\n\n!d ai12-5 bad\n\n!d ab12-5x glued");
         data.Add("see #!d12. (x) #!dAB12-3, `#!d4` x#!d5 #!d6- #!d7_ #!d8# #!d0 #!d1234567890 #!d999999999 #!dao12-5 #!dzz99-1");
         data.Add("```\n!d ab12-1 x\n```\n!d ab12-2 y\n\n!d ab12-2\n\n!d\nOne\n\n- !d\n");
+        // 1110 AC-6, AC-8: questions, and leading zeros after a prefix.
+        data.Add("?d one\ntwo\n\n- ?d 5 other\n  * ?d AB12-6 sixth\n\n?d\ttab\n\n?d\nend\n\n!d mixed ?d x");
+        data.Add("?done\n\n?D x\n\ntext ?d mid\n\n`?d x`\n\n    ?d code\n\n```\n?d fenced\n```\n??d x\n\n?dx\n\n?!d x");
+        data.Add("?d ab12-0042 a\n\n!d ab12-000000042 b\n\n!d ab12-0000000042 ten\n\n!d 01 x\n\n!d ab12-0 x\n\n!d ab12-000 x");
+        data.Add("see #!dab12-0042 #!d042 #!dab12-000 #!dab12-0000000042 #!dAB12-07.");
         return data;
     }
 
@@ -48,10 +53,11 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
 
         Assert.Equal(
             DecisionParser.Parse(markdown)
-                .Select(d => (d.Line, d.Prefix, d.Number, d.Text, d.MarkerIndex, d.TokenIndex, d.TokenLength, d.MarkerEnd))
+                .Select(d => (d.Line, d.Open, d.Prefix, d.Number, d.Text, d.MarkerIndex, d.TokenIndex, d.TokenLength, d.MarkerEnd))
                 .ToArray(),
             found.RootElement.EnumerateArray().Select(d => (
                 d.GetProperty("line").GetInt32(),
+                d.GetProperty("open").GetBoolean(),
                 d.GetProperty("prefix").ValueKind == JsonValueKind.Null ? null : d.GetProperty("prefix").GetString(),
                 d.GetProperty("number").ValueKind == JsonValueKind.Null ? (int?)null : d.GetProperty("number").GetInt32(),
                 d.GetProperty("text").GetString()!,
@@ -97,7 +103,8 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
     public void ApplyEdits_MatchCore(string markdown, string keep)
     {
         HashSet<int> kept = keep.Length == 0 ? [] : keep.Split(',').Select(int.Parse).ToHashSet();
-        DecisionEdits edits = DecisionNumbers.Apply(markdown, Folder, (n, _) => kept.Contains(n), _ => 40);
+        DecisionEdits edits = DecisionNumbers.Apply(
+            markdown, Folder.Guid, Folder.Owns, (_, n, _) => kept.Contains(n), (_, _) => false, _ => (Folder.Prefix, 40));
 
         Assert.True(edits.Changed);
         Assert.Equal(edits.Text, Edited(markdown, NoteEditor.DecisionEditsJson(edits)));
@@ -166,6 +173,9 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
     [InlineData("{\"set\":[[0,null]],\"folder\":null}")]
     [InlineData("{\"set\":[],\"folder\":\"nope\"}")]
     [InlineData("{\"folder\":null}")]
+    [InlineData("{\"set\":[],\"decide\":[[0]],\"folder\":null}")]
+    [InlineData("{\"set\":[],\"decide\":[[0,\"5\"]],\"folder\":null}")]
+    [InlineData("{\"set\":[],\"decide\":5,\"folder\":null}")]
     [InlineData("[1]")]
     public void ApplyEdits_Malformed_Null(string json)
     {
@@ -190,6 +200,53 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
         Assert.Contains("x", result.RootElement.GetProperty("paragraph").GetString()!, StringComparison.Ordinal);
         Assert.StartsWith("!d ab12-6 ", result.RootElement.GetProperty("paragraph").GetString()!, StringComparison.Ordinal);
         Assert.Equal(expected, result.RootElement.GetProperty("undo").GetString());
+    }
+
+    // 1110 AC-11: the replay of a question that is a decision again changes only the marker's one char, with the numbers of
+    // the same save, and gives Core's text.
+    [Fact]
+    public void ApplyEdits_Reclosed_MatchesCore()
+    {
+        const string Text = "decision-folder:: " + Guid + "\n?d ab12-0042 kept\n\n?d new\n\n?d zz99-42 theirs\n";
+        DecisionEdits edits = DecisionNumbers.Apply(
+            Text, new Guid(Guid), prefix => prefix == "ab12", (_, _, _) => true, (_, number) => number == 42, _ => ("ab12", 50));
+
+        Assert.Equal("decision-folder:: " + Guid + "\n!d ab12-0042 kept\n\n?d ab12-50 new\n\n?d zz99-42 theirs\n", edits.Text);
+        Assert.Equal(edits.Text, Edited(Text, NoteEditor.DecisionEditsJson(edits)));
+    }
+
+    // 1110 AC-11: replayed in the editor, the cursor stays in its paragraph and undo takes back only what was typed; pros
+    // and cons below stay.
+    [Theory]
+    [InlineData("# Plan\n\n?d ab12-42 ship\n\n- Yes\n  - + fast\n  - - dear\n")]
+    [InlineData("# Plan\n\n?d ab12-42 ship\n\n- + top\n")]
+    public void EditorReplay_Reclosed_KeepsCursor_NotInUndo(string markdown)
+    {
+        const string Json = "{\"set\":[],\"decide\":[[0,\"ab12-42\"]],\"folder\":null}";
+        string call = "ContextEditor.decisionEditsMarkdown(" + JsonSerializer.Serialize(markdown) + ", "
+            + JsonSerializer.Serialize(Json) + ", 12, \"Plan\")";
+        using JsonDocument result = JsonDocument.Parse(JsonDocument.Parse(bundle.Json(call)).RootElement.GetString()!);
+        string expected = markdown.Replace("?d", "!d", StringComparison.Ordinal);
+
+        Assert.Equal(expected, result.RootElement.GetProperty("markdown").GetString()!.Replace("x", string.Empty, StringComparison.Ordinal));
+        Assert.StartsWith("!d ab12-42", result.RootElement.GetProperty("paragraph").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("x", result.RootElement.GetProperty("paragraph").GetString()!, StringComparison.Ordinal);
+        Assert.Equal(expected, result.RootElement.GetProperty("undo").GetString());
+    }
+
+    // 1110 AC-11, AC-15: a pro just typed in a bullet is still plain text in the page but a list when read back; the replay
+    // leaves it as it is, with the cursor in it.
+    [Fact]
+    public void EditorReplay_TypedPro_StaysUnderTheCursor()
+    {
+        const string Json = "{\"set\":[],\"decide\":[[0,\"ab12-42\"]],\"folder\":null}";
+        string call = "ContextEditor.decisionEditsMarkdown(" + JsonSerializer.Serialize("?d ab12-42 ship\n\n- fast\n") + ", "
+            + JsonSerializer.Serialize(Json) + ", 20, \"Plan\", \"+ \")";
+        using JsonDocument result = JsonDocument.Parse(JsonDocument.Parse(bundle.Json(call)).RootElement.GetString()!);
+
+        Assert.Equal("!d ab12-42 ship\n\n- + fast\n", result.RootElement.GetProperty("markdown").GetString());
+        Assert.Equal("+ fast", result.RootElement.GetProperty("paragraph").GetString());
+        Assert.Equal("!d ab12-42 ship\n\n- fast\n", result.RootElement.GetProperty("undo").GetString());
     }
 
     // AC-7, AC-9: a known reference is a decision-ref link with its headline as title, an unknown one grey with the
@@ -220,11 +277,11 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
     // markers get none.
     [Theory]
     [InlineData(null, "1234", "1234")]
-    [InlineData("\"q7r8\"", "q7r8-1234", "q7r8-1234")]
+    [InlineData("q7r8", "q7r8-1234", "q7r8-1234")]
     public void CopyWidgets_AtMarkerEnd(string? alias, string ownLabel, string ownRef)
     {
         string markdown = "!d ab12-1234 we ship\n\n!d zz99-3 theirs\n\n!d bare\n\n!d 7 plain\n";
-        string prefixes = "{\"own\":\"ab12\",\"alias\":" + (alias ?? "null") + "}";
+        string prefixes = "{\"own\":\"ab12\",\"aliases\":[" + (alias is null ? string.Empty : "[\"ab12\",\"" + alias + "\"]") + "]}";
         string call = "ContextEditor.decisionRefsJson(" + JsonSerializer.Serialize(markdown) + ", \"[]\", "
             + JsonSerializer.Serialize(prefixes) + ")";
         using JsonDocument result = JsonDocument.Parse(JsonDocument.Parse(bundle.Json(call)).RootElement.GetString()!);
@@ -237,6 +294,21 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("Copy reference to Decision " + ownLabel, widgets[0].GetProperty("attrs").GetProperty("aria-label").GetString());
         Assert.Equal("#!d" + ownRef, widgets[0].GetProperty("attrs").GetProperty("copy").GetString());
         Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+    }
+
+    // 1110 AC-10, AC-17: an earlier prefix has an alias of its own, and an open question's button says so.
+    [Fact]
+    public void CopyWidgets_EarlierPrefixAlias_Question()
+    {
+        string markdown = "?d cd34-5 theirs\n\n!d ab12-5 ours\n";
+        string call = "ContextEditor.decisionRefsJson(" + JsonSerializer.Serialize(markdown) + ", \"[]\", "
+            + JsonSerializer.Serialize("{\"own\":\"ab12\",\"aliases\":[[\"cd34\",\"q7r8\"]]}") + ")";
+        using JsonDocument result = JsonDocument.Parse(JsonDocument.Parse(bundle.Json(call)).RootElement.GetString()!);
+
+        Assert.Equal(
+            ["Copy reference to Question q7r8-5", "Copy reference to Decision 5"],
+            result.RootElement.GetProperty("widgets").EnumerateArray()
+                .Select(w => w.GetProperty("attrs").GetProperty("aria-label").GetString()!).ToArray());
     }
 
     // AC-8: pickerQuery gives the text typed after a #!d that ends at pos, or null in code, a fence or with none.
@@ -298,6 +370,18 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
 
         Assert.Equal(20, rows.RootElement.GetArrayLength());
         Assert.Equal("Decision 1  h1", rows.RootElement[0].GetProperty("text").GetString());
+    }
+
+    // 1110 AC-8, AC-17: an open question's row says so, and a query with leading zeros finds its number.
+    [Fact]
+    public void PickerRows_OpenQuestion_LeadingZeros()
+    {
+        const string List = "[{\"label\":\"zz99-5\",\"ref\":\"zz99-5\",\"headline\":\"Ship?\",\"open\":true}]";
+        using JsonDocument rows = JsonDocument.Parse(Rows(List, "zz99-005"));
+
+        JsonElement row = Assert.Single(rows.RootElement.EnumerateArray().ToArray());
+        Assert.Equal("Question zz99-5 (open)  Ship?", row.GetProperty("text").GetString());
+        Assert.True(row.GetProperty("selectable").GetBoolean());
     }
 
     // AC-8: each key in the open picker.

@@ -1,11 +1,12 @@
 @using System.Globalization
 @inherits StateComponent
-@* The !d decisions of every note, or of the notes with a tag (DesktopState.Decisions, jobs 343 and 349), newest
-   first, each with its date, label (Decision 1234, Decision ab12-1234), note, people, headline, Copy reference and the
-   other notes that hold a copy (Also in); the full paragraph unfolds below. Clicking the label or the headline opens the
-   note at the decision, the note button at the top. It reads only (Copy reference writes the clipboard), and reloads
-   whenever the state changes. Job 804: Main shows it as a page of its own in place of the note area (Page.Decisions);
-   Close (the icon-only x of every page, as .page .close sizes it) shows the note it was opened over again. *@
+@* The ?d open questions (job 1110), each with its options and their pros and cons, and below them the !d decisions of
+   every note, or of the notes with a tag (DesktopState.Decisions, jobs 343 and 349), both newest first, each with its
+   date, label (Decision 1234, Question ab12-1234), note, people, headline, Copy reference and the other notes that hold
+   a copy (Also in); the full paragraph unfolds below. Clicking the label or the headline opens the note at the decision,
+   the note button at the top. It reads only (Copy reference writes the clipboard), and reloads whenever the state
+   changes. Job 804: Main shows it as a page of its own in place of the note area (Page.Decisions); Close (the icon-only
+   x of every page, as .page .close sizes it) shows the note it was opened over again. *@
 
 <section class="page decisions-panel" aria-label="Decisions">
     <div class="panel-bar">
@@ -28,66 +29,72 @@
     {
         <p class="red" role="status">Type /decisions [tag].</p>
     }
-    else if (view.Decisions.Count == 0)
-    {
-        <p class="grey" role="status">@Empty</p>
-    }
     else
     {
-        <ul class="decision-rows">
-            @foreach (Decision decision in view.Decisions.Take(MaxRows))
+        <section class="open-questions" aria-labelledby="open-questions-heading">
+            <h3 id="open-questions-heading">Open questions</h3>
+            @if (view.Questions.Count == 0)
             {
-                string name = decision.Note;
-                string full = DesktopText.OneLine(name);
-                string title = DesktopText.NoteName(decision.Title);
-                string people = DesktopText.OneLine(string.Join(", ", decision.People));
-                string headline = DesktopText.OneLine(decision.Headline);
-                (string Note, int Line) key = (decision.Note, decision.Line);
-                bool open = expanded.Contains(key);
-                string? label = decision.Label;
-                <li>
-                    <span class="date grey">@decision.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</span>
-                    @if (label is string shown)
-                    {
-                        string marker = $"Decision {shown}";
-                        <span class="decision-number"><button type="button" title="Open @marker" @onclick="() => Jump(name, label)">@marker</button></span>
-                    }
-                    else
-                    {
-                        <span class="decision-number grey">unnumbered</span>
-                    }
-                    <button type="button" class="note-button cut" title="@full" @onclick="() => OnOpen.InvokeAsync(name)">@title</button>
-                    @if (people.Length > 0)
-                    {
-                        <span class="people grey cut" title="@people">@people</span>
-                    }
-                    <span class="text cut" title="@headline"><button type="button" class="cut" @onclick="() => Jump(name, label)">@headline</button></span>
-                    @if (label is string copy)
-                    {
-                        <button type="button" class="decision-copy" aria-label="Copy reference to Decision @copy" title="Copy reference to Decision @copy" @onclick="() => Copy(copy)">Copy</button>
-                    }
-                    <button type="button" class="decision-expand" aria-expanded="@(open ? "true" : "false")" @onclick="() => Toggle(key)">@(open ? "Hide full text" : "Show full text")</button>
-                    @if (decision.Places.Count > 0)
-                    {
-                        string also = DesktopText.OneLine(string.Join(", ", decision.Places.Select(p => p.Note).Distinct(StringComparer.Ordinal)));
-                        <span class="decision-places grey cut" title="@also">Also in: @also</span>
-                    }
-                    @if (open)
-                    {
-                        <p class="decision-full">@FullText(decision.Text)</p>
-                    }
-                </li>
+                <p class="grey no-questions">@NoQuestions</p>
             }
-        </ul>
-        @if (view.Decisions.Count > MaxRows)
-        {
-            <p class="grey more">@More(view.Decisions.Count)</p>
-        }
+            else
+            {
+                <ul class="question-rows">
+                    @foreach (Decision question in view.Questions.Take(MaxRows))
+                    {
+                        <li>
+                            @Row(question)
+                            @if (question.Options.Options.Count > 0)
+                            {
+                                <ul class="question-options" aria-label="Options">
+                                    @foreach (DecisionOption option in question.Options.Options)
+                                    {
+                                        <li>
+                                            <span class="option-text">@DesktopText.OneLine(option.Text)</span>
+                                            @Points("Pros", "pros", option.Pros)
+                                            @Points("Cons", "cons", option.Cons)
+                                        </li>
+                                    }
+                                </ul>
+                            }
+                            @if (question.Options.More)
+                            {
+                                <p class="grey options-more">More in the note.</p>
+                            }
+                        </li>
+                    }
+                </ul>
+                @if (view.Questions.Count > MaxRows)
+                {
+                    <p class="grey more">@More(view.Questions.Count)</p>
+                }
+            }
+        </section>
+        <section class="decided" aria-labelledby="decided-heading">
+            <h3 id="decided-heading">Decisions</h3>
+            @if (view.Decisions.Count == 0)
+            {
+                <p class="grey" role="status">@Empty</p>
+            }
+            else
+            {
+                <ul class="decision-rows">
+                    @foreach (Decision decision in view.Decisions.Take(MaxRows))
+                    {
+                        <li>@Row(decision)</li>
+                    }
+                </ul>
+                @if (view.Decisions.Count > MaxRows)
+                {
+                    <p class="grey more">@More(view.Decisions.Count)</p>
+                }
+            }
+        </section>
     }
 </section>
 
 @code {
-    /// <summary>At most this many decisions are shown; a grey <c>… N more</c> line follows when there are more.</summary>
+    /// <summary>At most this many rows are shown per section; a grey <c>… N more</c> line follows when there are more.</summary>
     internal const int MaxRows = 100;
 
     private DecisionsView? view;
@@ -117,6 +124,67 @@
 
     [Parameter]
     public EventCallback OnClose { get; set; }
+
+    // The line of a decision or an open question: date, label, note, people, headline, Copy reference and copies.
+    private RenderFragment Row(Decision decision) => __builder =>
+    {
+        string name = decision.Note;
+        string full = DesktopText.OneLine(name);
+        string title = DesktopText.NoteName(decision.Title);
+        string people = DesktopText.OneLine(string.Join(", ", decision.People));
+        string headline = DesktopText.OneLine(decision.Headline);
+        (string Note, int Line) key = (decision.Note, decision.Line);
+        bool open = expanded.Contains(key);
+        string? label = decision.Label;
+        string word = decision.Open ? "Question" : "Decision";
+        <span class="date grey">@decision.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</span>
+        @if (label is string shown)
+        {
+            string marker = $"{word} {shown}";
+            <span class="decision-number"><button type="button" title="Open @marker" @onclick="() => Jump(name, label)">@marker</button></span>
+        }
+        else
+        {
+            <span class="decision-number grey">unnumbered</span>
+        }
+        <button type="button" class="note-button cut" title="@full" @onclick="() => OnOpen.InvokeAsync(name)">@title</button>
+        @if (people.Length > 0)
+        {
+            <span class="people grey cut" title="@people">@people</span>
+        }
+        <span class="text cut" title="@headline"><button type="button" class="cut" @onclick="() => Jump(name, label)">@headline</button></span>
+        @if (label is string copy)
+        {
+            <button type="button" class="decision-copy" aria-label="Copy reference to @word @copy" title="Copy reference to @word @copy" @onclick="() => Copy(copy)">Copy</button>
+        }
+        <button type="button" class="decision-expand" aria-expanded="@(open ? "true" : "false")" @onclick="() => Toggle(key)">@(open ? "Hide full text" : "Show full text")</button>
+        @if (decision.Places.Count > 0)
+        {
+            string also = DesktopText.OneLine(string.Join(", ", decision.Places.Select(p => p.Note).Distinct(StringComparer.Ordinal)));
+            <span class="decision-places grey cut" title="@also">Also in: @also</span>
+        }
+        @if (open)
+        {
+            <p class="decision-full">@FullText(decision.Text)</p>
+        }
+    };
+
+    // An option's pros or cons under their name in words; nothing without any.
+    private static RenderFragment Points(string name, string css, IReadOnlyList<string> points) => __builder =>
+    {
+        if (points.Count > 0)
+        {
+            <div class="option-points @css">
+                <span class="points-name">@name</span>
+                <ul>
+                    @foreach (string point in points)
+                    {
+                        <li>@DesktopText.OneLine(point)</li>
+                    }
+                </ul>
+            </div>
+        }
+    };
 
     // A numbered decision opens its note at it (the marker's token from the index); an unnumbered one, one the index no
     // longer knows (or without a delegate) opens the note at the top.
@@ -178,6 +246,10 @@
     private string Empty => Normalized.Length == 0
         ? "No decisions yet."
         : $"No decisions in notes tagged {DesktopText.OneLine(TagParser.Format(Normalized))}.";
+
+    private string NoQuestions => Normalized.Length == 0
+        ? "No open questions."
+        : $"No open questions in notes tagged {DesktopText.OneLine(TagParser.Format(Normalized))}.";
 
     private static string More(int count) =>
         $"{CurrentView.Outside} {(count - MaxRows).ToString(CultureInfo.InvariantCulture)} more";

@@ -24,7 +24,7 @@ public sealed class AiSummaryTests
     // What counts anywhere in a line, with what stays of it.
     private static readonly (string Marker, string Left)[] Inside =
     [
-        ("!d", ""), ("::", ""), ("[=>", ""), ("![", ""), ("#private", "private"), ("#PRIVATE", "PRIVATE"),
+        ("!d", ""), ("?d", ""), ("::", ""), ("[=>", ""), ("![", ""), ("#private", "private"), ("#PRIVATE", "PRIVATE"),
         ("#[private]", "[private]"), ("#[ Private ]", "[ Private ]"),
     ];
 
@@ -64,6 +64,8 @@ public sealed class AiSummaryTests
         cases.Add("[[=>=> send it", "send it");
         cases.Add(":::: send it", "send it");
         cases.Add("LA!dTER send it", "send it");
+        cases.Add("??dd send it", "send it");
+        cases.Add("LA?dTER send it", "send it");
         cases.Add("#::private send it", "private send it");
         cases.Add("##private send it", "private send it");
 
@@ -242,7 +244,7 @@ public sealed class AiSummaryTests
     [Fact]
     public void MarkerAlone_IsDropped()
     {
-        foreach (string marker in Words.Concat(Numbers).Concat(Prefixes).Concat(["0.", "15. 11.", "!d", "::", "[=>", "![", "---", "===", "***", "___"]))
+        foreach (string marker in Words.Concat(Numbers).Concat(Prefixes).Concat(["0.", "15. 11.", "!d", "?d", "::", "[=>", "![", "---", "===", "***", "___"]))
         {
             AiSummary read = Read($"First.\n{marker}\n\n### Decisions\n- {marker}\n- last");
 

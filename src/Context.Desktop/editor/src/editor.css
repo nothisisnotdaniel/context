@@ -154,6 +154,38 @@
   top: calc(1.5em - 0.2em);
 }
 
+/* 1110: an option's pro ("- + x") and con ("- - x") are a list that starts a bullet: one sign, + or \2212, in place of
+   that bullet's dot and its own. view.js marks the lists Core reads (option-point); only the first item is the point. */
+.note-editor-body ul.option-point {
+  margin: 0;
+  padding-left: 0;
+}
+
+/* An item below a point in its own list is one level deeper and no point: it stands further in, with its dot. */
+.note-editor-body ul.option-point > li:not(:first-child) {
+  margin-left: 24px;
+}
+
+.note-editor-body ul.option-point > li:first-child::before {
+  background: none;
+  border-radius: 0;
+  content: "+";
+  font-weight: 700;
+  height: auto;
+  left: -17px;
+  top: 0;
+  width: auto;
+}
+
+.note-editor-body ul.option-point.con > li:first-child::before {
+  content: "\2212";
+}
+
+.note-editor-body ul > li:has(> div > ul.option-point:first-child)::before,
+.note-editor-body ul > li:has(> div > ul.option-point:first-child)::after {
+  content: none;
+}
+
 .note-editor-body li > div > h2:first-child,
 .note-editor-body li > div > h3:first-child {
   margin-top: 0;

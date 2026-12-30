@@ -1395,6 +1395,7 @@ input[type="password"]:disabled {
 .find-notes .note-button,
 .search-hits .note-button,
 .decision-rows .note-button,
+.question-rows .note-button,
 .glossary-rows .note-button,
 .similar-rows .note-button {
     background: none;
@@ -1423,6 +1424,7 @@ input[type="password"]:disabled {
 .find-notes .note-button:hover:not(:disabled),
 .search-hits .note-button:hover:not(:disabled),
 .decision-rows .note-button:hover:not(:disabled),
+.question-rows .note-button:hover:not(:disabled),
 .glossary-rows .note-button:hover:not(:disabled),
 .similar-rows .note-button:hover:not(:disabled) {
     text-decoration: underline;
@@ -1435,8 +1437,10 @@ input[type="password"]:disabled {
 }
 
 /* The decisions panel (job 343): one line per decision (grey date, the number or grey "unnumbered", the note's title,
-   grey people, the headline, the expand button), cut with the full text in title; the full paragraph unfolds below. */
-.decision-rows li {
+   grey people, the headline, the expand button), cut with the full text in title; the full paragraph unfolds below. An
+   open question's row (job 1110) is the same. */
+.decision-rows li,
+.question-rows > li {
     align-items: baseline;
     display: flex;
     flex-wrap: wrap;
@@ -1444,13 +1448,16 @@ input[type="password"]:disabled {
     padding: 3px 0;
 }
 
-.decision-rows .decision-number {
+.decision-rows .decision-number,
+.question-rows .decision-number {
     flex: none;
     font-variant-numeric: tabular-nums;
 }
 
 .decision-rows .decision-number button,
-.decision-rows .text button {
+.question-rows .decision-number button,
+.decision-rows .text button,
+.question-rows .text button {
     background: none;
     border: none;
     border-radius: 3px;
@@ -1461,17 +1468,21 @@ input[type="password"]:disabled {
 }
 
 .decision-rows .decision-number button:hover,
-.decision-rows .text button:hover {
+.question-rows .decision-number button:hover,
+.decision-rows .text button:hover,
+.question-rows .text button:hover {
     text-decoration: underline;
 }
 
-.decision-rows .decision-expand {
+.decision-rows .decision-expand,
+.question-rows .decision-expand {
     flex: none;
     font-size: 0.85em;
     padding: 0 8px;
 }
 
-.decision-rows .decision-full {
+.decision-rows .decision-full,
+.question-rows .decision-full {
     background: var(--panel);
     border-left: 3px solid var(--line);
     color: var(--text);
@@ -1482,27 +1493,77 @@ input[type="password"]:disabled {
     overflow-wrap: anywhere;
 }
 
-.decision-rows .date {
+.decision-rows .date,
+.question-rows .date {
     flex: none;
 }
 
-.decision-rows .note-button {
+.decision-rows .note-button,
+.question-rows .note-button {
     flex: none;
     max-width: 30%;
 }
 
-.decision-rows .people {
+.decision-rows .people,
+.question-rows .people {
     flex: none;
     max-width: 25%;
 }
 
-.decision-rows .text {
+.decision-rows .text,
+.question-rows .text {
     flex: 1;
     min-width: 0;
 }
 
-.decision-rows .text button {
+.decision-rows .text button,
+.question-rows .text button {
     display: block;
+}
+
+/* Job 1110: the two sections of the decisions page, and under a question its options with their pros and cons, named in
+   words. */
+.decisions-panel h3 {
+    font-size: 1em;
+    margin: 12px 0 4px;
+}
+
+.question-rows .question-options {
+    flex-basis: 100%;
+    margin: 0;
+    overflow-wrap: anywhere;
+    padding-left: 24px;
+}
+
+.question-rows .question-options > li + li {
+    margin-top: 6px;
+}
+
+.question-rows .option-points {
+    align-items: baseline;
+    display: flex;
+    gap: 8px;
+}
+
+.question-rows .option-points ul {
+    flex: 1;
+    list-style: disc;
+    margin: 0;
+    min-width: 0;
+    padding-left: 18px;
+}
+
+.question-rows .points-name {
+    color: var(--grey);
+    flex: none;
+    font-weight: 600;
+    width: 3em;
+}
+
+.question-rows .options-more {
+    flex-basis: 100%;
+    margin: 0;
+    padding-left: 24px;
 }
 
 /* Job 349: the #!d picker under the cursor (role listbox; the selected row in accent, the no-match row grey), the log's

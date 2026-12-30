@@ -153,10 +153,11 @@ internal static partial class AiTodoSuggestions
 
     /// <summary>
     /// Whether <paramref name="text"/> (<see cref="NoteText"/>) holds a marker that does more in a note than its words
-    /// say: a decision at its start, a move to another page, an image, the tag <c>#private</c> or a due date of its own.
+    /// say: a decision or open question at its start, a move to another page, an image, the tag <c>#private</c> or a due date of its own.
     /// </summary>
     public static bool HasNoteMarker(string text) =>
         text.StartsWith(DecisionParser.Marker, StringComparison.Ordinal)
+        || text.StartsWith(DecisionParser.OpenMarker, StringComparison.Ordinal)
         || text.Contains(TodoMoveMarker.Open, StringComparison.Ordinal)
         || text.Contains("![", StringComparison.Ordinal)
         || TagParser.LineHasTag(text, PrivateText.Tag)

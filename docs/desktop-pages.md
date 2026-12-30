@@ -337,9 +337,14 @@ job 804: a page of its own, `Page.Decisions` with the tag in `Main`'s `decisions
 in place of the note area, which is `hidden` while it shows; both sidebars stay as they are) has the
 heading `Decisions` (with a tag `Decisions: #tag`) and the icon-only `Close` x of every page (`aria-label` and `title`
 `Close`), and lists `DesktopState.Decisions(tag)`
-(`DecisionsView.Build` under `indexGate`, never throws): per decision a grey `span.date`, `span.decision-number`
-(a button `Decision 1234`, or `Decision ab12-1234` for another prefix or a clash alias, that opens the note at the
-decision through `OnOpenDecision`, or grey `unnumbered`), a
+(`DecisionsView.Build` under `indexGate`, never throws) in two sections, the tag filtering both:
+`section.open-questions` (job 1110, `h3` `Open questions`, `ul.question-rows`) above `section.decided` (`h3`
+`Decisions`, `ul.decision-rows`). A question's row is a decision's with `Question <label>`, then `ul.question-options`
+with each option's text and its `Pros` and `Cons` (`.points-name`, a word, not only a colour), and grey `p.options-more`
+`More in the note.` when the limits of `DecisionOptions` left something out. Without questions one grey `p.no-questions`
+(no `role`) says `No open questions.` or `No open questions in notes tagged #<tag>.` Per decision a grey `span.date`,
+`span.decision-number` (a button `Decision 1234`, or `Decision ab12-1234` for another prefix or a clash alias, that
+opens the note at the decision through `OnOpenDecision`, or grey `unnumbered`), a
 `note-button` with the note's title (`MeetingNote.ShownTitle`, through `NoteName`; full name in `title`; opens at the
 top through `OnOpen`), grey `span.people` (only with people), `span.text` with the headline in a button (jumps like the
 number; an unnumbered row opens the note at the top) and `button.decision-expand` (`aria-expanded`, `Show full
@@ -347,10 +352,10 @@ text` / `Hide full text`) that shows `p.decision-full` (each line through `OneLi
 349: `button.decision-copy` (`Copy`, `aria-label` `Copy reference to Decision <label>`) copies `#!d<label>` through
 `copyToClipboard` and shows grey `Copied #!d<label>.` (red `Can't copy …` when refused), and a decision with copies
 has grey `span.decision-places` `Also in: <notes>`; at
-most `MaxRows` (100), then grey `… <n> more`. Grey `Loading…`, grey `No decisions yet.` / `No decisions in notes
-tagged #<tag>.`, red `Can't read the decisions.`, red `Type /decisions [tag].` for an invalid tag (nothing read);
-same read-only (no `Actions.`), reload and stale-result rules. Opening a note, `Today` or another page closes it; a
-new start always begins with it closed (nothing of it is saved). Job 804: on open, `Main` keeps the origin, the open
+most `MaxRows` (100) per section, then grey `… <n> more`. Grey `Loading…`, grey `No decisions yet.` / `No decisions in
+notes tagged #<tag>.`, red `Can't read the decisions.`, red `Type /decisions [tag].` for an invalid tag (nothing read);
+same read-only (no `Actions.`), reload and stale-result rules. Opening a note, `Today` or another page closes it; a new
+start always begins with it closed (nothing of it is saved). Job 804: on open, `Main` keeps the origin, the open
 note's trail entry (or none) and the column's scroll top (`EditorInterop.RegionScrollTopAsync` on
 `main.current-region`, the bundle's `regionScrollTop`; only when no other page was shown), and scrolls the column to 0
 (`setRegionScrollTop`, which ignores a non-finite or negative value); asked again while shown it only changes the tag.

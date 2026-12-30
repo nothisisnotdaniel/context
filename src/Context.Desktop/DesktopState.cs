@@ -101,10 +101,9 @@ internal sealed class DesktopState
     // 1 while the last numbering found no decision numbers left (job 343).
     private int decisionNumbersRanOut;
 
-    // Job 349: the folder's decision id, loaded once; 1 while it can't be read.
-    private readonly object decisionFolderGate = new();
-    private DecisionFolder? decisionFolder;
+    // 1 while decision-folder.json (job 349) or decision-numbers.json (job 1110) can't be used.
     private int decisionFolderUnreadable;
+    private int decisionNumbersUnreadable;
     private TaskCompletionSource? reloadsSettled;
 
     public DesktopState(
@@ -2450,49 +2449,48 @@ internal sealed class DesktopState
     internal Func<Guid>? DecisionGuid { get; init; }
 
     /// <summary>
-    /// The data folder's decision id (job 349, <see cref="DecisionFolder.Load"/>): read, or created on the first
-    /// call. A loaded id is kept for the session; a failure is retried on the next call. <c>null</c> (and
-    /// <see cref="DecisionFolderUnreadable"/>) when the file can't be read or made.
+    /// Whether the last try to read or write <c>decision-numbers.json</c> failed (job 1110): nothing is numbered, and Main
+    /// shows the red <see cref="DecisionNumberFile.UnreadableText"/> line.
     /// </summary>
-    internal DecisionFolder? LoadDecisionFolder()
+    public bool DecisionNumbersUnreadable => Volatile.Read(ref decisionNumbersUnreadable) != 0;
+
+    /// <summary>
+    /// The data folder's decision id (job 349, <see cref="DecisionNumbering.EnsureFolder"/>): read, or made on the first
+    /// call. Read again every time, as another process may have taken a new prefix. <c>null</c> (and
+    /// <see cref="DecisionFolderUnreadable"/>) when the file can't be read or made. Under the index lock.
+    /// </summary>
+    internal DecisionFolder? LoadDecisionFolder() =>
+        WithDecisionFiles(
+            refused => DecisionNumbering.EnsureFolder(index, notes, DecisionRandom, DecisionGuid, refused), numbers: false);
+
+    // Runs numbering work under the index lock and keeps the two red lines by the file it was refused by, if any. The one
+    // for decision-numbers.json goes only when the work uses that file (numbers) and got past decision-folder.json.
+    private T WithDecisionFiles<T>(Func<Action<string>, T> work, bool numbers = true)
     {
-        lock (decisionFolderGate)
+        lock (indexGate)
         {
-            if (decisionFolder is { } loaded)
+            string? unusable = null;
+            T result = work(file => unusable = file);
+            Volatile.Write(ref decisionFolderUnreadable, unusable == DecisionFolder.FileName ? 1 : 0);
+            if (unusable == DecisionNumberFile.FileName)
             {
-                return loaded;
+                Volatile.Write(ref decisionNumbersUnreadable, 1);
+            }
+            else if (numbers && unusable is null)
+            {
+                Volatile.Write(ref decisionNumbersUnreadable, 0);
             }
 
-            DecisionFolder? folder = null;
-            try
-            {
-                folder = DecisionFolder.Load(notes.Root, DecisionRandom, DecisionGuid);
-            }
-            catch (Exception)
-            {
-                folder = null;
-            }
-
-            Volatile.Write(ref decisionFolderUnreadable, folder is null ? 1 : 0);
-            decisionFolder = folder;
-            return folder;
+            return result;
         }
     }
 
     /// <summary>
-    /// The data folder's decision id for a read: the loaded one, else <see cref="DecisionFolder.Read"/> without creating
-    /// the file (opening a note writes nothing). <c>null</c> when there is none or it can't be read.
+    /// The data folder's decision id for a read: <see cref="DecisionFolder.Read"/> without creating the file (opening a
+    /// note writes nothing). <c>null</c> when there is none or it can't be read.
     /// </summary>
     private DecisionFolder? PeekDecisionFolder()
     {
-        lock (decisionFolderGate)
-        {
-            if (decisionFolder is { } loaded)
-            {
-                return loaded;
-            }
-        }
-
         try
         {
             return DecisionFolder.Read(notes.Root);
@@ -2503,36 +2501,27 @@ internal sealed class DesktopState
         }
     }
 
-    /// <summary>Forgets the loaded folder id, so the next numbering reads the file again (after the migration marked it).</summary>
-    internal void ReloadDecisionFolder()
-    {
-        lock (decisionFolderGate)
-        {
-            decisionFolder = null;
-        }
-    }
-
     /// <summary>
-    /// Job 349: numbers the <c>!d</c> markers of the plain note <paramref name="note"/>'s new <paramref name="text"/>
-    /// with the folder's prefix through <see cref="DecisionNumbering.Number"/>, under the index lock. With no numbers left
-    /// the markers stay as typed (<see cref="DecisionEdits.Unnumbered"/>, <see cref="DecisionNumbersRanOut"/>).
-    /// <c>null</c> when there is nothing to tell, the folder id can't be read, or anything fails: the note is then saved
-    /// as typed.
+    /// Job 349: numbers the <c>!d</c> and <c>?d</c> markers of the plain note <paramref name="note"/>'s new
+    /// <paramref name="text"/> with the folder's prefix through <see cref="DecisionNumbering.Number"/>, under the index
+    /// lock. With no numbers left the markers stay as typed (<see cref="DecisionEdits.Unnumbered"/>,
+    /// <see cref="DecisionNumbersRanOut"/>). <c>null</c> when there is nothing to tell, the folder id can't be read, or
+    /// anything fails: the note is then saved as typed.
     /// </summary>
     internal DecisionEdits? NumberDecisions(string note, string text)
     {
-        if (!text.Contains(DecisionParser.Marker, StringComparison.Ordinal) || LoadDecisionFolder() is not { } folder)
+        // A text without a decision (as page?d=1) uses neither file, so it leaves the red lines as they are.
+        if (!DecisionParser.MayHaveMarker(text) || DecisionParser.Parse(text).Count == 0)
         {
             return null;
         }
 
         try
         {
-            DecisionEdits? edits;
-            lock (indexGate)
-            {
-                edits = DecisionNumbering.Number(index, notes, folder, note, text);
-            }
+            DecisionEdits? edits = WithDecisionFiles(refused =>
+                DecisionNumbering.EnsureFolder(index, notes, DecisionRandom, DecisionGuid, refused) is { } folder
+                    ? DecisionNumbering.Number(index, notes, folder, note, text, DecisionRandom, refused)
+                    : null);
 
             NoteRanOut(edits);
             return edits;
@@ -2544,8 +2533,46 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// Job 1110: right after a save wrote <paramref name="text"/>, records its newly decided numbers
+    /// (<see cref="DecisionNumbering.RecordSaved"/>), except while a decision file can't be used: nothing was numbered
+    /// then. Never throws.
+    /// </summary>
+    internal void RecordSavedDecisions(string text)
+    {
+        if (!DecisionParser.MayHaveMarker(text) || DecisionFolderUnreadable || DecisionNumbersUnreadable)
+        {
+            return;
+        }
+
+        try
+        {
+            WithDecisionFiles(refused =>
+            {
+                DecisionNumbering.RecordSaved(index, notes, text, refused);
+                return 0;
+            });
+        }
+        catch (Exception)
+        {
+            // Left to the next numbering.
+        }
+    }
+
+    /// <summary>
+    /// Job 1110: before the app writes <paramref name="text"/> with other notes' markers into the plain note
+    /// <paramref name="name"/> without a save (<see cref="DecisionNumbering.JoinPasted"/>). Never throws.
+    /// </summary>
+    internal void JoinPastedDecisions(string name, string text)
+    {
+        lock (indexGate)
+        {
+            DecisionNumbering.JoinPasted(index, notes, name, text);
+        }
+    }
+
+    /// <summary>
     /// Job 349: after a write that was not a save, numbers the plain note <paramref name="name"/> in a second write
-    /// (<see cref="DecisionNumbering.NumberWritten(TagIndex, NoteStore, NoteHistory, Func{DecisionFolder}, string, out DecisionEdits?)"/>;
+    /// (<see cref="DecisionNumbering.NumberWritten(TagIndex, NoteStore, NoteHistory, Func{DecisionFolder}, string, out DecisionEdits?, Func{int, int}, Action{string})"/>;
     /// the folder id is loaded only for a note with a marker; job 351: its previous bytes kept in <see cref="HistoryStore"/>)
     /// under the index lock, keeping <see cref="DecisionNumbersRanOut"/> like a save. Never throws.
     /// </summary>
@@ -2553,10 +2580,38 @@ internal sealed class DesktopState
     {
         try
         {
-            DecisionEdits? edits;
+            NoteHistory history = HistoryStore;
+            DecisionEdits? edits = null;
             lock (indexGate)
             {
-                DecisionNumbering.NumberWritten(index, notes, HistoryStore, LoadDecisionFolder, name, out edits);
+                // The red lines change only for a note with a marker: another one asks for no decision file.
+                bool asked = false;
+                string? unusable = null;
+                DecisionNumbering.NumberWritten(
+                    index,
+                    notes,
+                    history,
+                    () =>
+                    {
+                        asked = true;
+                        return DecisionNumbering.EnsureFolder(index, notes, DecisionRandom, DecisionGuid, file => unusable = file);
+                    },
+                    name,
+                    out edits,
+                    DecisionRandom,
+                    file => unusable = file);
+                if (asked)
+                {
+                    WithDecisionFiles(refused =>
+                    {
+                        if (unusable is not null)
+                        {
+                            refused(unusable);
+                        }
+
+                        return 0;
+                    });
+                }
             }
 
             NoteRanOut(edits);
@@ -2568,26 +2623,32 @@ internal sealed class DesktopState
     }
 
     /// <summary>
-    /// Job 349: the one-time move of job 343's markers (<see cref="DecisionMigration.Run"/>) under the index lock, with
-    /// the history; <c>null</c> when the folder id can't be read. <paramref name="beforeSave"/> is the test hook.
+    /// The decision step at start, before the first numbering: <see cref="DecisionNumbering.Start"/> (job 1110: a new
+    /// prefix when the counter is not known, and <c>decision-numbers.json</c>), then the one-time move of job 343's markers
+    /// (job 349, <see cref="DecisionMigration.Run"/>) under the index lock, with the history. <c>null</c> when a decision
+    /// file can't be used. <paramref name="beforeSave"/> is the test hook.
     /// </summary>
     internal DecisionMigrationReport? MigrateDecisions(Action<string>? beforeSave = null)
     {
-        if (LoadDecisionFolder() is not { } folder)
-        {
-            return null;
-        }
-
         try
         {
-            DecisionMigrationReport result;
-            lock (indexGate)
+            NoteHistory history = HistoryStore;
+            return WithDecisionFiles(refused =>
             {
-                result = DecisionMigration.Run(index, notes, HistoryStore, folder, beforeSave);
-            }
+                if (DecisionNumbering.Start(index, notes, DecisionRandom, DecisionGuid, refused) is not { } folder)
+                {
+                    return null;
+                }
 
-            ReloadDecisionFolder();
-            return result;
+                DecisionMigrationReport result = DecisionMigration.Run(index, notes, history, folder, beforeSave);
+                if (result.Notes > 0)
+                {
+                    // The numbers the moved markers hold go into decision-numbers.json too.
+                    DecisionNumbering.Start(index, notes, DecisionRandom, DecisionGuid, refused);
+                }
+
+                return result;
+            });
         }
         catch (Exception)
         {
@@ -2646,16 +2707,21 @@ internal sealed class DesktopState
                     index.Sync(notes);
                 }
 
-                string? own = index.OwnPrefix;
+                // A plain number is the current prefix's, else the newest earlier one's (job 1110).
+                string[] own = [.. index.OwnFolder?.Prefixes ?? []];
                 List<DecisionRef> wanted = [.. references.Distinct().Take(MaxDecisionReferences)];
                 IReadOnlyDictionary<(string Prefix, int Number), string> headlines = index.DecisionHeadlines(
-                    wanted.Where(r => (r.Prefix ?? own) is not null).Select(r => (r.Prefix ?? own!, r.Number)));
+                    wanted.SelectMany(r => (r.Prefix is null ? own : [r.Prefix]).Select(p => (p, r.Number))));
                 Dictionary<DecisionRef, string> titles = [];
                 foreach (DecisionRef reference in wanted)
                 {
-                    if ((reference.Prefix ?? own) is string prefix && headlines.TryGetValue((prefix, reference.Number), out string? headline))
+                    foreach (string prefix in reference.Prefix is null ? own : [reference.Prefix])
                     {
-                        titles[reference] = headline;
+                        if (headlines.TryGetValue((prefix, reference.Number), out string? headline))
+                        {
+                            titles[reference] = headline;
+                            break;
+                        }
                     }
                 }
 
@@ -2679,8 +2745,7 @@ internal sealed class DesktopState
         {
             lock (indexGate)
             {
-                if ((reference.Prefix ?? index.OwnPrefix) is not string prefix
-                    || index.DecisionByKey(prefix, reference.Number) is not { } decision)
+                if (index.DecisionByReference(reference, index.OwnFolder) is not { Prefix: string prefix } decision)
                 {
                     return ((string, string)?)null;
                 }
@@ -2697,17 +2762,18 @@ internal sealed class DesktopState
 
     /// <summary>
     /// Job 349: the prefixes the editor draws a note's Copy reference buttons with: the folder's own prefix and, for a
-    /// note whose <c>decision-folder::</c> GUID is a clashing foreign folder's, the alias its own-prefix markers show as.
+    /// note whose <c>decision-folder::</c> GUID is a clashing foreign folder's, the aliases its markers with a prefix of
+    /// this folder show as, by that prefix (job 1110: also an earlier one).
     /// Off the calling thread; <c>null</c> when the folder id is missing or can't be read. Reads only: never creates it.
     /// </summary>
-    public Task<(string Own, string? Alias)?> DecisionPrefixes(string text) => Task.Run(() =>
+    public Task<(string Own, IReadOnlyDictionary<string, string> Aliases)?> DecisionPrefixes(string text) => Task.Run(() =>
     {
         if (PeekDecisionFolder() is not { } folder)
         {
-            return ((string, string?)?)null;
+            return ((string, IReadOnlyDictionary<string, string>)?)null;
         }
 
-        string? alias = null;
+        Dictionary<string, string> aliases = [];
         if (DecisionFolder.NoteGuid(text ?? string.Empty) is Guid guid && guid != folder.Guid)
         {
             try
@@ -2715,16 +2781,22 @@ internal sealed class DesktopState
                 lock (indexGate)
                 {
                     string key = guid.ToString("D");
-                    alias = index.DecisionFolderAliases().FirstOrDefault(a => string.Equals(a.Guid, key, StringComparison.OrdinalIgnoreCase))?.Alias;
+                    foreach (DecisionFolderAlias alias in index.DecisionFolderAliases())
+                    {
+                        if (string.Equals(alias.Guid, key, StringComparison.OrdinalIgnoreCase) && folder.Clashes(guid, alias.Prefix))
+                        {
+                            aliases[alias.Prefix] = alias.Alias;
+                        }
+                    }
                 }
             }
             catch (Exception)
             {
-                alias = null;
+                aliases = [];
             }
         }
 
-        return (folder.Prefix, alias);
+        return (folder.Prefix, aliases);
     });
 
     /// <summary>The most distinct references a note's lookup asks for (job 343).</summary>
@@ -2735,11 +2807,12 @@ internal sealed class DesktopState
 
     /// <summary>
     /// Job 349: the picker's rows for <paramref name="query"/> (trimmed; blank: every decision): the log's decisions
-    /// (<see cref="DecisionsView.Build"/>, so only plain notes, never a sensitive one) whose headline contains it
-    /// (ignoring case) or whose label starts with it, newest first, at most <see cref="MaxDecisionPicks"/>, as
-    /// (label, reference, headline); raw headlines. Read only, off the calling thread; empty on any failure.
+    /// and open questions (job 1110; <see cref="DecisionsView.Build"/>, so only plain notes, never a sensitive one)
+    /// whose headline contains it (ignoring case), whose label starts with it or that it names, newest first, at most
+    /// <see cref="MaxDecisionPicks"/>, as (label, reference, headline, open); raw headlines. Read only, off the calling
+    /// thread; empty on any failure.
     /// </summary>
-    public Task<IReadOnlyList<(string Label, string Reference, string Headline)>> DecisionPicks(string query) => Task.Run(() =>
+    public Task<IReadOnlyList<(string Label, string Reference, string Headline, bool Open)>> DecisionPicks(string query) => Task.Run(() =>
     {
         try
         {
@@ -2755,12 +2828,15 @@ internal sealed class DesktopState
                 view = DecisionsView.Build(index, notes, string.Empty, calendar.Zone);
             }
 
-            return (IReadOnlyList<(string, string, string)>)[.. view.Decisions
+            string? named = DecisionParser.TryParseReference(wanted, out DecisionRef reference) ? reference.Text : null;
+            return (IReadOnlyList<(string, string, string, bool)>)[.. view.Decisions.Concat(view.Questions)
+                .OrderByDescending(d => d.Date)
                 .Where(d => d.Label is not null && (wanted.Length == 0
                     || d.Headline.Contains(wanted, StringComparison.OrdinalIgnoreCase)
-                    || d.Label.StartsWith(wanted, StringComparison.OrdinalIgnoreCase)))
+                    || d.Label.StartsWith(wanted, StringComparison.OrdinalIgnoreCase)
+                    || d.Label == named))
                 .Take(MaxDecisionPicks)
-                .Select(d => (d.Label!, d.Label!, d.Headline))];
+                .Select(d => (d.Label!, d.Label!, d.Headline, d.Open))];
         }
         catch (Exception)
         {

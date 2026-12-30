@@ -262,8 +262,9 @@ internal sealed partial record AiSummary
         return alone ? rest : string.Concat(kept) + rest;
     }
 
-    // A decision, an attribute, a moved line, an image, and the # of the tag "private" in both forms (TagParser).
-    [GeneratedRegex(@"!d|::|\[=>|!\[|#(?=(?i:private)(?![\p{L}\p{Nd}_-])|\[\s*(?i:private)\s*\])", RegexOptions.CultureInvariant)]
+    // A decision, an open question, an attribute, a moved line, an image, and the # of the tag "private" in both forms
+    // (TagParser).
+    [GeneratedRegex(@"[!?]d|::|\[=>|!\[|#(?=(?i:private)(?![\p{L}\p{Nd}_-])|\[\s*(?i:private)\s*\])", RegexOptions.CultureInvariant)]
     private static partial Regex Anywhere();
 
     // Task markers (TaskRe in the editor's markdown.js), headings, bullets, quotes and code fences, as many as there are.

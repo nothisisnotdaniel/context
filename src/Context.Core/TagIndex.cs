@@ -171,6 +171,12 @@ internal sealed record IndexedDecision(string Note, int Line, string? Prefix, in
     /// </summary>
     public IReadOnlyList<(string Note, int Line)> Places { get; init; } = [];
 
+    /// <summary>Whether it is an open question (job 1110): a <c>?d</c> paragraph whose number was never saved as decided.</summary>
+    public bool Open { get; init; }
+
+    /// <summary>An open question's options (raw); <see cref="DecisionOptions.None"/> for a decision.</summary>
+    public DecisionOptions Options { get; init; } = DecisionOptions.None;
+
     /// <summary>The first line of <see cref="Text"/>.</summary>
     public string Headline => Text.IndexOf('\n', StringComparison.Ordinal) is int end and >= 0 ? Text[..end] : Text;
 
@@ -241,6 +247,8 @@ internal sealed class TagIndex
             text TEXT NOT NULL,
             number INTEGER,
             prefix TEXT,
+            open INTEGER NOT NULL DEFAULT 0,
+            options TEXT,
             PRIMARY KEY(note, line));
         CREATE TABLE IF NOT EXISTS decision_owners(
             prefix TEXT NOT NULL,
@@ -248,11 +256,18 @@ internal sealed class TagIndex
             note TEXT NOT NULL,
             PRIMARY KEY(prefix, number));
         CREATE TABLE IF NOT EXISTS decision_folders(
-            guid TEXT NOT NULL PRIMARY KEY,
+            guid TEXT NOT NULL,
             prefix TEXT NOT NULL,
             alias TEXT NOT NULL,
-            warned INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS decision_counter(high INTEGER NOT NULL);
+            warned INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(guid, prefix));
+        CREATE TABLE IF NOT EXISTS decision_counter(high INTEGER NOT NULL, prefix TEXT);
+        CREATE TABLE IF NOT EXISTS decision_numbers(
+            prefix TEXT NOT NULL,
+            number INTEGER NOT NULL,
+            decided INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(prefix, number));
+        CREATE TABLE IF NOT EXISTS decision_state(key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS note_todos(
             note TEXT NOT NULL,
             line INTEGER NOT NULL,
@@ -343,8 +358,11 @@ internal sealed class TagIndex
     /// runs into a code span is none (job 943, <c>note_tags</c>, <c>note_people</c>, <c>note_links</c> and the rest).
     /// 27: <c>\[</c>, <c>\]</c> and <c>\\</c> are escapes inside a <c>[[link]]</c> (job 957, <see cref="NoteLinkText"/>):
     /// <c>[[Plan \[draft\]]]</c> links <c>Plan [draft]</c>, and <c>[[a\]]</c> is no link (<c>note_links</c>).
+    /// 28: <c>?d</c> open questions with their options (job 1110, <c>note_decisions.open</c> and <c>options</c>), leading
+    /// zeros in <c>ab12-0042</c>, <c>decision_numbers</c> (every number seen with an own prefix and whether it was decided;
+    /// never pruned), the prefix <c>decision_counter</c> belongs to, and <c>decision_folders</c> by folder and prefix.
     /// </summary>
-    public const int ParserVersion = 27;
+    public const int ParserVersion = 28;
 
     /// <summary>
     /// How long opening <c>context.db</c> and starting <see cref="Sync"/>'s write transaction wait while another
@@ -380,8 +398,11 @@ internal sealed class TagIndex
     /// </summary>
     internal Func<int, int> AliasRandom { get; set; } = DecisionFolder.RandomBelow;
 
-    /// <summary>The own folder's decision prefix (<c>decision-folder.json</c> in the root), or <c>null</c> when it can't be read.</summary>
-    public string? OwnPrefix => DecisionFolder.Read(root)?.Prefix;
+    /// <summary>The own folder's decision id (<c>decision-folder.json</c> in the root), or <c>null</c> when it can't be read.</summary>
+    public DecisionFolder? OwnFolder => DecisionFolder.Read(root);
+
+    /// <summary>The prefix new decisions get (<see cref="OwnFolder"/>), or <c>null</c> when it can't be read.</summary>
+    public string? OwnPrefix => OwnFolder?.Prefix;
 
     /// <summary>How many times this instance opened the database (one per sync or query); for tests.</summary>
     internal int Reads => Volatile.Read(ref reads);
@@ -411,7 +432,6 @@ internal sealed class TagIndex
     {
         PrivateFile.CreateFolder(root);
         IReadOnlyList<NoteInfo> notes = store.List();
-        DecisionFolder? folder = DecisionFolder.Read(root);
         Run(connection =>
         {
             // BEGIN IMMEDIATE: take the write lock up front (waiting up to the busy timeout), so a sync never fails
@@ -423,6 +443,8 @@ internal sealed class TagIndex
                 version = Convert.ToInt64(pragma.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
             }
 
+            // Read inside the transaction: another process changes decision-folder.json only in one of its own.
+            DecisionFolder? folder = DecisionFolder.Read(root);
             EnsureSecureDelete(connection, transaction);
             bool upgrade = version < ParserVersion;
             if (upgrade)
@@ -432,11 +454,26 @@ internal sealed class TagIndex
                 Execute(connection, transaction, "UPDATE notes SET modified = NULL");
                 Execute(connection, transaction, "DELETE FROM note_text");
                 Execute(connection, transaction, "DELETE FROM note_text_rows");
+                if (version > 0)
+                {
+                    // An older database always knew its counter, also before the first number; a new one doesn't.
+                    Execute(
+                        connection,
+                        transaction,
+                        "INSERT INTO decision_counter(high) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM decision_counter)");
+                }
             }
             else
             {
                 RepairText(connection, transaction);
             }
+
+            if (folder is not null)
+            {
+                NoteDecisionFolder(connection, transaction, folder);
+            }
+
+            JoinDecisionNumberFile(connection, transaction);
 
             Dictionary<string, long?> stored = new(StringComparer.Ordinal);
             using (SqliteCommand select = Command(connection, transaction, "SELECT name, modified FROM notes"))
@@ -569,24 +606,30 @@ internal sealed class TagIndex
                 }
 
                 Execute(connection, transaction, "DELETE FROM note_decisions WHERE note = $note", ("$note", note.Name));
-                string? alias = decisions.Count > 0 && folder is not null && body is not null
-                    && decisions.Any(d => d.Prefix == folder.Prefix)
-                    && DecisionFolder.NoteGuid(body) is Guid noteGuid && noteGuid != folder.Guid
-                        ? DecisionAlias(connection, transaction, noteGuid, folder.Prefix)
-                        : null;
+                Guid? noteGuid = decisions.Count > 0 && body is not null ? DecisionFolder.NoteGuid(body) : null;
+                List<int> openLines = [.. decisions.Where(d => d.Open).Select(d => d.Line)];
+                IReadOnlyList<DecisionOptions> options =
+                    openLines.Count > 0 && body is not null ? DecisionOptions.Read(body, openLines) : [];
+                int question = 0;
                 foreach (ParsedDecision decision in decisions)
                 {
-                    // A plain number is replaced by the next save: like a bare marker, it has no number yet.
-                    string? prefix = decision.Prefix is null ? null : (decision.Prefix == folder?.Prefix ? alias : null) ?? decision.Prefix;
+                    // A plain number is replaced by the next save: like a bare marker, it has no number yet. An own prefix
+                    // that clashes (DecisionFolder.Clashes) shows as the alias of that folder and prefix.
+                    string? prefix = decision.Prefix is string written && folder is not null && folder.Clashes(noteGuid, written)
+                        ? DecisionAlias(connection, transaction, noteGuid!.Value, written, folder)
+                        : decision.Prefix;
                     Execute(
                         connection,
                         transaction,
-                        "INSERT INTO note_decisions(note, line, text, number, prefix) VALUES($note, $line, $text, $number, $prefix)",
+                        "INSERT INTO note_decisions(note, line, text, number, prefix, open, options) "
+                            + "VALUES($note, $line, $text, $number, $prefix, $open, $options)",
                         ("$note", note.Name),
                         ("$line", decision.Line),
                         ("$text", decision.Text),
                         ("$number", prefix is null ? null : decision.Number),
-                        ("$prefix", prefix));
+                        ("$prefix", prefix),
+                        ("$open", decision.Open ? 1 : 0),
+                        ("$options", decision.Open ? options[question++].ToJson() : null));
                 }
 
                 Execute(connection, transaction, "DELETE FROM note_todos WHERE note = $note", ("$note", note.Name));
@@ -755,6 +798,11 @@ internal sealed class TagIndex
             Execute(connection, transaction, "DELETE FROM note_skipped WHERE note NOT IN (SELECT name FROM notes)");
             PruneOrphanText(connection, transaction);
             AssignDecisionOwners(connection, transaction);
+            if (folder is not null)
+            {
+                NoteDecisionNumbers(connection, transaction, folder);
+            }
+
             if (upgrade)
             {
                 // A constant, not user input: PRAGMA takes no parameters.
@@ -922,6 +970,16 @@ internal sealed class TagIndex
     });
 
     /// <summary>
+    /// The decision or open question <paramref name="reference"/> points at (<see cref="DecisionByKey"/>). One without a
+    /// prefix is the number under <paramref name="folder"/>'s current prefix, else under its newest earlier one that a
+    /// readable owner holds it with (job 1110); without a folder it points at nothing.
+    /// </summary>
+    public IndexedDecision? DecisionByReference(DecisionRef reference, DecisionFolder? folder) =>
+        (reference.Prefix is string prefix ? [prefix] : folder?.Prefixes ?? [])
+            .Select(p => DecisionByKey(p, reference.Number))
+            .FirstOrDefault(d => d is not null);
+
+    /// <summary>
     /// The headline (first text line, raw) of each key of <paramref name="keys"/> that a readable owner holds, read in
     /// one connection; unknown keys are not in the result. Each part reaches SQL only as a parameter.
     /// </summary>
@@ -950,10 +1008,11 @@ internal sealed class TagIndex
     }
 
     /// <summary>The <c>decision_owners</c> rows of <paramref name="prefix"/>: number -> owning note's full name.</summary>
-    public IReadOnlyDictionary<int, string> DecisionOwners(string prefix) => Run(connection =>
+    internal static IReadOnlyDictionary<int, string> DecisionOwners(
+        SqliteConnection connection, SqliteTransaction? transaction, string prefix)
     {
         Dictionary<int, string> owners = [];
-        using SqliteCommand command = Command(connection, null, "SELECT number, note FROM decision_owners WHERE prefix = $prefix");
+        using SqliteCommand command = Command(connection, transaction, "SELECT number, note FROM decision_owners WHERE prefix = $prefix");
         command.Parameters.AddWithValue("$prefix", prefix);
         using SqliteDataReader reader = command.ExecuteReader();
         while (reader.Read())
@@ -965,20 +1024,21 @@ internal sealed class TagIndex
             }
         }
 
-        return (IReadOnlyDictionary<int, string>)owners;
-    });
+        return owners;
+    }
 
     /// <summary>
     /// Every owned number of <paramref name="prefix"/> whose owner holds it in a row: number -> the text of the owner's
     /// first row with it (the one the log shows). An owner with no row (unreadable or oversized) has no entry. Raw note
     /// text.
     /// </summary>
-    public IReadOnlyDictionary<int, string> OwnedDecisionTexts(string prefix) => Run(connection =>
+    internal static IReadOnlyDictionary<int, string> OwnedDecisionTexts(
+        SqliteConnection connection, SqliteTransaction? transaction, string prefix)
     {
         Dictionary<int, string> texts = [];
         using SqliteCommand command = Command(
             connection,
-            null,
+            transaction,
             "SELECT o.number, (SELECT d.text FROM note_decisions d WHERE d.note = o.note AND d.prefix = o.prefix "
                 + "AND d.number = o.number ORDER BY d.line LIMIT 1) FROM decision_owners o WHERE o.prefix = $prefix");
         command.Parameters.AddWithValue("$prefix", prefix);
@@ -992,11 +1052,11 @@ internal sealed class TagIndex
             }
         }
 
-        return (IReadOnlyDictionary<int, string>)texts;
-    });
+        return texts;
+    }
 
     /// <summary>
-    /// Every <c>decision_folders</c> row (job 349): a foreign folder's GUID (as stored), the prefix it shares with this
+    /// Every <c>decision_folders</c> row (job 349): a foreign folder's GUID (as stored), a prefix it shares with this
     /// folder, the alias its decisions show as here, and whether the clash was shown. Rows with a malformed prefix or
     /// alias are left out.
     /// </summary>
@@ -1040,79 +1100,296 @@ internal sealed class TagIndex
     }
 
     /// <summary>
-    /// Reserves <paramref name="count"/> consecutive new decision numbers of <paramref name="prefix"/> (the own folder's)
-    /// in one <c>BEGIN IMMEDIATE</c> transaction and returns the first: the lowest run above <c>decision_counter</c> (the
-    /// last number handed out) in which no number is in <c>note_decisions</c> or <c>decision_owners</c> with that prefix,
-    /// or in <paramref name="taken"/>. The counter then holds the run's last number, so a number is never handed out
-    /// twice while the database lasts (a failed write only leaves a gap), and a number typed by hand never moves the
-    /// counter: a huge one is only stepped over. <c>null</c> when no such run is left at or below
-    /// <see cref="DecisionParser.MaxNumber"/> (the counter is then unchanged).
+    /// Reserves <paramref name="count"/> consecutive new decision numbers in one <see cref="InLedger"/> transaction and
+    /// returns the first (<see cref="DecisionLedger.Reserve"/>), or <c>null</c> when none are left. A folder without
+    /// <c>decision-folder.json</c> counts as one with <paramref name="prefix"/>. The caller knows that the counter is this
+    /// folder's (the start step ran, see <see cref="DecisionNumbering.Start"/>), so no new prefix is taken here.
     /// </summary>
     public int? ReserveDecisionNumbers(string prefix, int count, IReadOnlyCollection<int>? taken = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
+        return InLedger(new DecisionFolder(prefix, Guid.NewGuid(), true), ledger =>
+        {
+            ledger.AssumeKnown();
+            return ledger.Reserve(count, taken ?? []);
+        });
+    }
+
+    /// <summary>
+    /// Runs <paramref name="work"/> on the folder's decision numbers (job 1110, <see cref="DecisionLedger"/>) in one
+    /// <c>BEGIN IMMEDIATE</c> transaction, so one process at a time numbers and changes the two decision files. Any
+    /// exception rolls the index back. Sync first: the ledger sees the notes as last synced.
+    /// <paramref name="fallback"/> is the folder id while <c>decision-folder.json</c> is missing.
+    /// </summary>
+    internal T InLedger<T>(DecisionFolder? fallback, Func<DecisionLedger, T> work)
+    {
         PrivateFile.CreateFolder(root);
         return Run(connection =>
         {
             using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-            long high;
-            using (SqliteCommand select = Command(
-                connection,
-                transaction,
-                "SELECT COALESCE((SELECT MAX(high) FROM decision_counter), 0)"))
-            {
-                high = Convert.ToInt64(select.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
-            }
-
-            SortedSet<long> used = [];
-            using (SqliteCommand select = Command(
-                connection,
-                transaction,
-                "SELECT number FROM note_decisions WHERE prefix = $prefix AND number > $high "
-                    + "UNION SELECT number FROM decision_owners WHERE prefix = $prefix AND number > $high"))
-            {
-                select.Parameters.AddWithValue("$high", high);
-                select.Parameters.AddWithValue("$prefix", prefix);
-                using SqliteDataReader reader = select.ExecuteReader();
-                while (reader.Read())
-                {
-                    used.Add(reader.GetInt64(0));
-                }
-            }
-
-            foreach (int number in taken ?? [])
-            {
-                if (number > high)
-                {
-                    used.Add(number);
-                }
-            }
-
-            long first = Math.Max(high, 0) + 1;
-            foreach (long number in used)
-            {
-                if (number >= first + count)
-                {
-                    break;
-                }
-
-                if (number >= first)
-                {
-                    first = number + 1;
-                }
-            }
-
-            long last = first + count - 1;
-            if (last > DecisionParser.MaxNumber)
-            {
-                return (int?)null;
-            }
-
-            Execute(connection, transaction, "DELETE FROM decision_counter");
-            Execute(connection, transaction, "INSERT INTO decision_counter(high) VALUES($high)", ("$high", last));
+            T result = work(new DecisionLedger(connection, transaction, root, fallback));
             transaction.Commit();
-            return (int?)first;
+            return result;
         });
+    }
+
+    /// <summary>
+    /// Creates <c>decision-folder.json</c> (<see cref="DecisionFolder.Load"/>) with a prefix that no alias, marker or
+    /// reference in the synced plain notes has, and notes its counter as known (job 1110), in one write transaction. A
+    /// file made meanwhile by another process is read. <c>null</c> when there is one that can't be read.
+    /// </summary>
+    internal DecisionFolder? CreateDecisionFolder(Func<int, int>? randomBelow, Func<Guid>? newGuid)
+    {
+        PrivateFile.CreateFolder(root);
+        return Run(connection =>
+        {
+            using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+            string path = DecisionFolder.PathIn(root);
+            if (File.Exists(path) || Directory.Exists(path))
+            {
+                return DecisionFolder.Read(root);
+            }
+
+            DecisionNumberFile? file = DecisionNumberFile.Read(root);
+            HashSet<string> avoid = KnownDecisionPrefixes(connection, transaction);
+            foreach (string body in NoteBodies(connection, transaction))
+            {
+                DecisionLedger.AddPrefixes(body, avoid);
+            }
+
+            if (file is not null)
+            {
+                avoid.Add(file.Prefix);
+                avoid.UnionWith(file.Decided.Keys);
+            }
+
+            DecisionFolder? folder = DecisionFolder.Load(root, randomBelow, newGuid, avoid);
+            if (folder is not null)
+            {
+                long high = Math.Max(DecisionCounter(connection, transaction)?.High ?? 0, file?.High ?? 0);
+                StoreDecisionCounter(connection, transaction, high, folder.Prefix);
+                transaction.Commit();
+            }
+
+            return folder;
+        });
+    }
+
+    // The counter's last number and the prefix it belongs to (null: not known yet, a database from before version 28).
+    internal static (long High, string? Prefix)? DecisionCounter(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using SqliteCommand select = Command(
+            connection, transaction, "SELECT high, prefix FROM decision_counter ORDER BY high DESC LIMIT 1");
+        using SqliteDataReader reader = select.ExecuteReader();
+        return reader.Read() ? (reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetString(1)) : null;
+    }
+
+    internal static void StoreDecisionCounter(SqliteConnection connection, SqliteTransaction transaction, long high, string prefix)
+    {
+        if (DecisionCounter(connection, transaction) == (high, prefix))
+        {
+            return;
+        }
+
+        Execute(connection, transaction, "DELETE FROM decision_counter");
+        Execute(
+            connection,
+            transaction,
+            "INSERT INTO decision_counter(high, prefix) VALUES($high, $prefix)",
+            ("$high", high),
+            ("$prefix", prefix));
+    }
+
+    // Every valid row of decision_numbers.
+    internal static IReadOnlyList<(string Prefix, int Number, bool Decided)> SeenDecisionNumbers(
+        SqliteConnection connection, SqliteTransaction transaction)
+    {
+        List<(string Prefix, int Number, bool Decided)> rows = [];
+        using SqliteCommand select = Command(connection, transaction, "SELECT prefix, number, decided FROM decision_numbers");
+        using SqliteDataReader reader = select.ExecuteReader();
+        while (reader.Read())
+        {
+            long number = reader.GetInt64(1);
+            if (number is >= 1 and <= DecisionParser.MaxNumber)
+            {
+                rows.Add((reader.GetString(0), (int)number, reader.GetInt64(2) != 0));
+            }
+        }
+
+        return rows;
+    }
+
+    internal static void AddSeenDecisionNumber(SqliteConnection connection, SqliteTransaction transaction, string prefix, int number) =>
+        Execute(
+            connection,
+            transaction,
+            "INSERT OR IGNORE INTO decision_numbers(prefix, number) VALUES($prefix, $number)",
+            ("$prefix", prefix),
+            ("$number", number));
+
+    // Whether a note row stands under the alias of folder guid and prefix (a removed clash leaves only the alias).
+    internal static bool HasClash(SqliteConnection connection, SqliteTransaction transaction, Guid guid, string prefix)
+    {
+        using SqliteCommand select = Command(
+            connection,
+            transaction,
+            "SELECT EXISTS (SELECT 1 FROM decision_folders f JOIN note_decisions d ON d.prefix = f.alias "
+                + "WHERE f.guid = $guid AND f.prefix = $prefix)");
+        select.Parameters.AddWithValue("$guid", guid.ToString("D"));
+        select.Parameters.AddWithValue("$prefix", prefix);
+        return Convert.ToInt64(select.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) != 0;
+    }
+
+    // Every prefix the index has: of decision rows, aliases, the folders they stand for, numbers seen and the counter.
+    internal static HashSet<string> KnownDecisionPrefixes(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        HashSet<string> prefixes = new(StringComparer.Ordinal);
+        using SqliteCommand select = Command(
+            connection,
+            transaction,
+            "SELECT prefix FROM decision_folders UNION SELECT alias FROM decision_folders "
+                + "UNION SELECT prefix FROM note_decisions WHERE prefix IS NOT NULL "
+                + "UNION SELECT prefix FROM decision_numbers UNION SELECT prefix FROM decision_counter WHERE prefix IS NOT NULL");
+        using SqliteDataReader reader = select.ExecuteReader();
+        while (reader.Read())
+        {
+            prefixes.Add(reader.GetString(0));
+        }
+
+        return prefixes;
+    }
+
+    // The synced text of every plain note, one after the other.
+    internal static IEnumerable<string> NoteBodies(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using SqliteCommand select = Command(connection, transaction, "SELECT body FROM note_text");
+        using SqliteDataReader reader = select.ExecuteReader();
+        while (reader.Read())
+        {
+            yield return reader.GetString(0);
+        }
+    }
+
+    // The synced text of the plain note, or null when it has none (new, unreadable or over the cap).
+    internal static string? NoteBody(SqliteConnection connection, SqliteTransaction transaction, string note)
+    {
+        using SqliteCommand select = Command(
+            connection,
+            transaction,
+            "SELECT t.body FROM note_text_rows r JOIN note_text t ON t.rowid = r.row WHERE r.note = $note");
+        select.Parameters.AddWithValue("$note", note);
+        return select.ExecuteScalar() as string;
+    }
+
+    // A counter from before version 28 belongs to the folder's prefix. When the folder id differs from the one of the last
+    // sync, every note with a numbered decision is read again: which markers are the folder's own depends on it.
+    private static void NoteDecisionFolder(SqliteConnection connection, SqliteTransaction transaction, DecisionFolder folder)
+    {
+        Execute(connection, transaction, "UPDATE decision_counter SET prefix = $prefix WHERE prefix IS NULL", ("$prefix", folder.Prefix));
+        string seen = string.Join(
+            '|',
+            folder.Guid.ToString("D"),
+            string.Join(',', folder.Prefixes),
+            string.Join(',', folder.Joined.Select(j => j.Guid.ToString("D") + j.Prefix)));
+        if (DecisionState(connection, transaction, "folder") != seen)
+        {
+            Execute(
+                connection,
+                transaction,
+                "UPDATE notes SET modified = NULL WHERE name IN (SELECT note FROM note_decisions WHERE prefix IS NOT NULL)");
+            SetDecisionState(connection, transaction, "folder", seen);
+        }
+    }
+
+    // Takes the numbers decision-numbers.json holds into decision_numbers whenever the file changed (its time and length),
+    // so a new context.db knows them too. A file that can't be read is left for numbering to refuse.
+    private void JoinDecisionNumberFile(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        FileInfo info = new(DecisionNumberFile.PathIn(root));
+        if (!info.Exists)
+        {
+            return;
+        }
+
+        string stamp = string.Create(
+            System.Globalization.CultureInfo.InvariantCulture, $"{info.LastWriteTimeUtc.Ticks}|{info.Length}");
+        if (DecisionState(connection, transaction, "numbers") == stamp)
+        {
+            return;
+        }
+
+        DecisionNumberFile? file;
+        try
+        {
+            file = DecisionNumberFile.Read(root);
+        }
+        catch (DecisionFileException)
+        {
+            return;
+        }
+
+        foreach (int number in file?.Used ?? [])
+        {
+            AddSeenDecisionNumber(connection, transaction, file!.Prefix, number);
+        }
+
+        foreach ((string prefix, IReadOnlyCollection<int> numbers) in file?.Decided ?? new Dictionary<string, IReadOnlyCollection<int>>())
+        {
+            foreach (int number in numbers)
+            {
+                Execute(
+                    connection,
+                    transaction,
+                    "INSERT INTO decision_numbers(prefix, number, decided) VALUES($prefix, $number, 1) "
+                        + "ON CONFLICT(prefix, number) DO UPDATE SET decided = 1 WHERE decided = 0",
+                    ("$prefix", prefix),
+                    ("$number", number));
+            }
+        }
+
+        SetDecisionState(connection, transaction, "numbers", stamp);
+    }
+
+    private static string? DecisionState(SqliteConnection connection, SqliteTransaction transaction, string key)
+    {
+        using SqliteCommand select = Command(connection, transaction, "SELECT value FROM decision_state WHERE key = $key");
+        select.Parameters.AddWithValue("$key", key);
+        return select.ExecuteScalar() as string;
+    }
+
+    private static void SetDecisionState(SqliteConnection connection, SqliteTransaction transaction, string key, string value) =>
+        Execute(
+            connection,
+            transaction,
+            "INSERT OR REPLACE INTO decision_state(key, value) VALUES($key, $value)",
+            ("$key", key),
+            ("$value", value));
+
+    // Adds every number a note holds with an own prefix to decision_numbers, where it stays when the note goes, and marks
+    // it decided once its owner's paragraph, or a copy with the same text, is a !d one. A !d with another text elsewhere
+    // decides nothing: the next save gives it a number of its own. Both statements change nothing when nothing is new.
+    private static void NoteDecisionNumbers(SqliteConnection connection, SqliteTransaction transaction, DecisionFolder folder)
+    {
+        foreach (string prefix in folder.Prefixes)
+        {
+            Execute(
+                connection,
+                transaction,
+                "INSERT INTO decision_numbers(prefix, number) SELECT DISTINCT d.prefix, d.number FROM note_decisions d "
+                    + "WHERE d.prefix = $prefix AND d.number IS NOT NULL AND NOT EXISTS (SELECT 1 FROM decision_numbers s "
+                    + "WHERE s.prefix = d.prefix AND s.number = d.number)",
+                ("$prefix", prefix));
+            Execute(
+                connection,
+                transaction,
+                "UPDATE decision_numbers SET decided = 1 WHERE prefix = $prefix AND decided = 0 AND EXISTS ("
+                    + "SELECT 1 FROM note_decisions d WHERE d.prefix = decision_numbers.prefix "
+                    + "AND d.number = decision_numbers.number AND d.open = 0 AND d.text = ("
+                    + "SELECT e.text FROM decision_owners o JOIN note_decisions e ON e.note = o.note AND e.prefix = o.prefix "
+                    + "AND e.number = o.number WHERE o.prefix = decision_numbers.prefix AND o.number = decision_numbers.number "
+                    + "ORDER BY e.line LIMIT 1))",
+                ("$prefix", prefix));
+        }
     }
 
     /// <summary>
@@ -2074,8 +2351,12 @@ internal sealed class TagIndex
     private static bool LinksHaveColumn(SqliteConnection connection, string column) =>
         HasColumn(connection, "note_links", column);
 
+    // The seventh column tells whether the row is an open question: a number once saved as decided stays decided, also
+    // when another program wrote ?d on it (job 1110).
     private const string DecisionSelect =
-        "SELECT d.note, d.line, d.number, d.text, n.modified, d.prefix FROM note_decisions d JOIN notes n ON n.name = d.note";
+        "SELECT d.note, d.line, d.number, d.text, n.modified, d.prefix, "
+            + "d.open = 1 AND NOT EXISTS (SELECT 1 FROM decision_numbers s WHERE s.prefix = d.prefix AND s.number = d.number "
+            + "AND s.decided = 1), d.options FROM note_decisions d JOIN notes n ON n.name = d.note";
 
     // A row is in the log when it is unnumbered, or its note owns the key and it is that note's first row with it.
     private const string OwnedDecision =
@@ -2102,7 +2383,13 @@ internal sealed class TagIndex
             }
 
             rows.Add(new IndexedDecision(
-                reader.GetString(0), (int)line, prefix, (int?)number, reader.GetString(3), new DateTime(ticks, DateTimeKind.Utc)));
+                reader.GetString(0), (int)line, prefix, (int?)number, reader.GetString(3), new DateTime(ticks, DateTimeKind.Utc))
+            {
+                Open = reader.GetInt64(6) != 0,
+                Options = reader.GetInt64(6) != 0 && !reader.IsDBNull(7)
+                    ? DecisionOptions.FromJson(reader.GetString(7))
+                    : DecisionOptions.None,
+            });
         }
 
         return rows;
@@ -2169,21 +2456,23 @@ internal sealed class TagIndex
         return found;
     }
 
-    // Job 349: the alias of the foreign folder guid whose notes use the own prefix: the stored one, or a new random one
-    // (4 alphabet chars, unlike the own prefix and every stored prefix and alias), stored once.
-    private string DecisionAlias(SqliteConnection connection, SqliteTransaction transaction, Guid guid, string ownPrefix)
+    // Job 349: the alias of the foreign folder guid whose notes use the own prefix shared: the stored one, or a new random
+    // one (4 alphabet chars, unlike the own prefixes and every stored prefix and alias), stored once.
+    private string DecisionAlias(
+        SqliteConnection connection, SqliteTransaction transaction, Guid guid, string shared, DecisionFolder folder)
     {
         string key = guid.ToString("D");
-        using (SqliteCommand select = Command(connection, transaction, "SELECT alias FROM decision_folders WHERE guid = $guid"))
+        using (SqliteCommand select = Command(connection, transaction, "SELECT alias FROM decision_folders WHERE guid = $guid AND prefix = $prefix"))
         {
             select.Parameters.AddWithValue("$guid", key);
+            select.Parameters.AddWithValue("$prefix", shared);
             if (select.ExecuteScalar() is string stored && DecisionFolder.IsPrefix(stored))
             {
                 return stored;
             }
         }
 
-        HashSet<string> taken = new(StringComparer.Ordinal) { ownPrefix };
+        HashSet<string> taken = new(folder.Prefixes, StringComparer.Ordinal);
         using (SqliteCommand select = Command(
             connection,
             transaction,
@@ -2214,7 +2503,7 @@ internal sealed class TagIndex
             transaction,
             "INSERT OR REPLACE INTO decision_folders(guid, prefix, alias, warned) VALUES($guid, $prefix, $alias, 0)",
             ("$guid", key),
-            ("$prefix", ownPrefix),
+            ("$prefix", shared),
             ("$alias", alias));
         return alias;
     }
@@ -2266,27 +2555,32 @@ internal sealed class TagIndex
 
     // A database from before ParserVersion 17 has note_decisions without the number column, and one from before 18
     // without the prefix column: add them (NULL until the next Sync re-parses every note). A decision_owners table of
-    // job 343 (keyed by number alone) is dropped and made again; the next Sync gives every key its owner. Another
-    // process may do the same at the same time; then its change is the one kept.
+    // job 343 (keyed by number alone) is dropped and made again; the next Sync gives every key its owner. Before 28,
+    // note_decisions has no open and options columns, decision_counter no prefix and decision_folders the folder GUID as
+    // its whole key: that table is made again with its rows, so the aliases stay. Another process may do the same at the
+    // same time; then its change is the one kept.
     private static void EnsureDecisionColumns(SqliteConnection connection)
     {
-        foreach (string column in new[] { "number", "prefix" })
+        foreach ((string table, string column, string type) in new[]
         {
-            if (HasColumn(connection, "note_decisions", column))
+            ("note_decisions", "number", "INTEGER"),
+            ("note_decisions", "prefix", "TEXT"),
+            ("note_decisions", "open", "INTEGER NOT NULL DEFAULT 0"),
+            ("note_decisions", "options", "TEXT"),
+            ("decision_counter", "prefix", "TEXT"),
+        })
+        {
+            if (HasColumn(connection, table, column))
             {
                 continue;
             }
 
             try
             {
-                Execute(
-                    connection,
-                    null,
-                    column == "number"
-                        ? "ALTER TABLE note_decisions ADD COLUMN number INTEGER"
-                        : "ALTER TABLE note_decisions ADD COLUMN prefix TEXT");
+                // Constants, never user input: a table or column name can't be a parameter.
+                Execute(connection, null, $"ALTER TABLE {table} ADD COLUMN {column} {type}");
             }
-            catch (SqliteException) when (HasColumn(connection, "note_decisions", column))
+            catch (SqliteException) when (HasColumn(connection, table, column))
             {
                 // Added by another process meanwhile.
             }
@@ -2310,11 +2604,36 @@ internal sealed class TagIndex
                 // Made again by another process meanwhile.
             }
         }
+
+        if (!FoldersKeyedByPrefix(connection, null))
+        {
+            using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+            if (!FoldersKeyedByPrefix(connection, transaction))
+            {
+                Execute(connection, transaction, "ALTER TABLE decision_folders RENAME TO decision_folders_old");
+                Execute(connection, transaction, Schema);
+                Execute(
+                    connection,
+                    transaction,
+                    "INSERT INTO decision_folders(guid, prefix, alias, warned) "
+                        + "SELECT guid, prefix, alias, warned FROM decision_folders_old ORDER BY rowid");
+                Execute(connection, transaction, "DROP TABLE decision_folders_old");
+            }
+
+            transaction.Commit();
+        }
+    }
+
+    private static bool FoldersKeyedByPrefix(SqliteConnection connection, SqliteTransaction? transaction)
+    {
+        using SqliteCommand command = Command(
+            connection, transaction, "SELECT COUNT(*) FROM pragma_table_info('decision_folders') WHERE pk > 0");
+        return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 2;
     }
 
     private static bool HasColumn(SqliteConnection connection, string table, string column, SqliteTransaction? transaction = null)
     {
-        if (table is not ("note_links" or "note_decisions" or "decision_owners"))
+        if (table is not ("note_links" or "note_decisions" or "decision_owners" or "decision_counter"))
         {
             throw new ArgumentException("Not an index table: " + table, nameof(table));
         }

@@ -209,10 +209,10 @@ internal sealed class EditorInterop
     public event Func<int, Task>? WorkItemHovered;
 
     /// <summary>
-    /// Answers the picker's query (job 349): the matching decisions as (label, reference, headline). Set by the
+    /// Answers the picker's query (job 349): the matching decisions as (label, reference, headline, open). Set by the
     /// component; without it the picker shows no rows.
     /// </summary>
-    public Func<string, Task<IReadOnlyList<(string Label, string Reference, string Headline)>>>? DecisionPicksSource { get; set; }
+    public Func<string, Task<IReadOnlyList<(string Label, string Reference, string Headline, bool Open)>>>? DecisionPicksSource { get; set; }
 
     /// <summary>
     /// Answers the move picker's query (job 599): the target names (<c>@next</c>, <c>&lt;part&gt;@next</c>, note
@@ -350,8 +350,8 @@ internal sealed class EditorInterop
         js.InvokeAsync<bool>("ContextEditor.scrollToLine", element, line);
 
     /// <summary>
-    /// Replays a save's decision edits (<paramref name="editsJson"/>, <c>{"set":[[k, old or null, new]…],"folder":guid
-    /// or null}</c>, built by .NET from validated tokens)
+    /// Replays a save's decision edits (<paramref name="editsJson"/>, <c>{"set":[[k, old or null, new]…],
+    /// "decide":[[k, token]…],"folder":guid or null}</c>, built by .NET from validated tokens)
     /// on the live document, out of the undo history, then marks the editor clean when its text equals
     /// <paramref name="saved"/> (the text the save wrote). <c>true</c> when it is clean; <c>false</c> when it was edited
     /// during the save and stays dirty.
@@ -405,14 +405,15 @@ internal sealed class EditorInterop
         js.InvokeAsync<bool>("ContextEditor.scrollToDecision", element, token);
 
     /// <summary>
-    /// Sets the prefixes the Copy reference buttons are drawn with (job 349): <paramref name="own"/> and, for a clashing
-    /// foreign folder's note, the <paramref name="alias"/> its own-prefix markers show as. Both checked prefixes.
+    /// Sets the prefixes the Copy reference buttons are drawn with (job 349): <paramref name="own"/> (the current one)
+    /// and, for a clashing foreign folder's note, the <paramref name="aliases"/> its markers with a prefix of this folder
+    /// show as, by that prefix. All checked prefixes.
     /// </summary>
-    public ValueTask<bool> SetDecisionPrefixesAsync(ElementReference element, string own, string? alias) =>
+    public ValueTask<bool> SetDecisionPrefixesAsync(ElementReference element, string own, IReadOnlyDictionary<string, string> aliases) =>
         js.InvokeAsync<bool>(
             "ContextEditor.setDecisionPrefixes",
             element,
-            System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string?> { ["own"] = own, ["alias"] = alias }));
+            System.Text.Json.JsonSerializer.Serialize(new { own, aliases = aliases.Select(a => new[] { a.Key, a.Value }) }));
 
     /// <summary>
     /// Copies <paramref name="text"/> (a reference built by .NET) through the editor's <c>copyText</c> (the clipboard,
@@ -656,7 +657,7 @@ internal sealed class EditorInterop
 
     /// <summary>
     /// Called by the picker with the text typed after <c>#!d</c> (at most 30 chars, else no rows): the matching
-    /// decisions as a JSON array of <c>{label, ref, headline}</c>, each reference rebuilt by .NET from its parsed parts
+    /// decisions as a JSON array of <c>{label, ref, headline, open}</c>, each reference rebuilt by .NET from its parsed parts
     /// and each headline one line, cut to 200 chars. <c>[]</c> without a source or on any failure.
     /// </summary>
     [JSInvokable]
@@ -667,7 +668,7 @@ internal sealed class EditorInterop
             return "[]";
         }
 
-        IReadOnlyList<(string Label, string Reference, string Headline)> picks;
+        IReadOnlyList<(string Label, string Reference, string Headline, bool Open)> picks;
         try
         {
             picks = await source(query);
@@ -681,13 +682,13 @@ internal sealed class EditorInterop
     }
 
     /// <summary>The picker's rows as JSON (see <see cref="DecisionPicks"/>); a row whose reference doesn't parse is left out.</summary>
-    internal static string PicksJson(IReadOnlyList<(string Label, string Reference, string Headline)> picks)
+    internal static string PicksJson(IReadOnlyList<(string Label, string Reference, string Headline, bool Open)> picks)
     {
         using MemoryStream stream = new MemoryStream();
         using (System.Text.Json.Utf8JsonWriter writer = new System.Text.Json.Utf8JsonWriter(stream))
         {
             writer.WriteStartArray();
-            foreach ((string label, string reference, string headline) in picks.Take(DesktopState.MaxDecisionPicks))
+            foreach ((string label, string reference, string headline, bool open) in picks.Take(DesktopState.MaxDecisionPicks))
             {
                 if (!DecisionParser.TryParseReference(reference, out DecisionRef parsed)
                     || !DecisionParser.TryParseReference(label, out DecisionRef shown))
@@ -705,6 +706,7 @@ internal sealed class EditorInterop
                 writer.WriteString("label", shown.Text);
                 writer.WriteString("ref", parsed.Text);
                 writer.WriteString("headline", line);
+                writer.WriteBoolean("open", open);
                 writer.WriteEndObject();
             }
 

@@ -91,6 +91,52 @@ public sealed class DecisionParserTests
         Assert.Equal(expected, decision.Text);
     }
 
+    // 1110 AC-6: ?d is read exactly where !d is, as an open question; what !d needs around it, ?d needs too.
+    [Fact]
+    public void Parse_OpenQuestions_WhereDecisionsAre()
+    {
+        string text = "?d first\n\n!d ab12-12 second\n# Head\n?d ab12-13 third\nmore\n- ?d fourth\n\n?d\nnext line\n\n?d\ttab";
+
+        Assert.Equal(
+            [
+                (1, true, null, "first"), (3, false, 12, "second"), (5, true, 13, "third\nmore"), (7, true, null, "fourth"),
+                (9, true, null, "next line"), (12, true, null, "tab"),
+            ],
+            DecisionParser.Parse(text).Select(d => (d.Line, d.Open, d.Number, d.Text)).ToArray());
+    }
+
+    [Theory]
+    [InlineData("?done")]
+    [InlineData("?D text")]
+    [InlineData("?dx text")]
+    [InlineData("?d")]
+    [InlineData("text ?d mid")]
+    [InlineData("text\n?d mid")]
+    [InlineData("`?d code`")]
+    [InlineData("```\n?d inside\n```")]
+    [InlineData("1. ?d x")]
+    [InlineData("#?d x")]
+    public void Parse_NotAQuestion(string text)
+    {
+        Assert.Empty(DecisionParser.Parse(text));
+    }
+
+    // 1110 AC-8: zeros after a prefix are read and keep their length in the token; nine digits at most, zeros included.
+    [Fact]
+    public void Parse_LeadingZeros_AfterAPrefix()
+    {
+        ParsedDecision decision = Assert.Single(DecisionParser.Parse("!d ab12-0042 x"));
+        Assert.Equal(("ab12", (int?)42, "x"), (decision.Prefix, decision.Number, decision.Text));
+        Assert.Equal((3, 9, 12), (decision.TokenIndex, decision.TokenLength, decision.MarkerEnd));
+        Assert.Equal([(1, "ab12", (int?)42, "x")], Parse("!d ab12-000000042 x"));
+        Assert.Equal([(1, null, null, "ab12-0000000042 x")], Parse("!d ab12-0000000042 x"));
+        Assert.Equal([(1, null, null, "ab12-000 x")], Parse("!d ab12-000 x"));
+
+        Assert.Equal([new DecisionRef("ab12", 42)], DecisionParser.References("see #!dab12-0042 and #!d042"));
+        Assert.True(DecisionParser.TryParseReference("ab12-0042", out DecisionRef reference));
+        Assert.Equal(new DecisionRef("ab12", 42), reference);
+    }
+
     // AC-1: a plain number is a token (always renumbered by a save); nine digits are the most.
     [Fact]
     public void Parse_PlainNumber_AndNineDigits()

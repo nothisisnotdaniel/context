@@ -73,11 +73,12 @@ internal static class GraphBackup
     public const int MaxAttempts = 3;
 
     // The names left out at the top of the data folder: the calendar link (a secret), the index and the graph registry,
-    // which are made again, and the locks.
+    // which are made again, the decision numbers (an old counter would look valid after a restore; without it the restored
+    // folder takes a new prefix), and the locks.
     private static readonly string[] RootFiles =
     [
-        CalendarLink.FileName, CalendarFeed.CacheFileName, TagIndex.FileName, GraphRegistry.FileName, TodoStore.LockFileName,
-        AiCosts.LockFileName,
+        CalendarLink.FileName, CalendarFeed.CacheFileName, TagIndex.FileName, DecisionNumberFile.FileName, GraphRegistry.FileName,
+        TodoStore.LockFileName, AiCosts.LockFileName,
     ];
 
     // The folders left out at the top of the data folder: locks and requests, logs, and screenshots in flight.

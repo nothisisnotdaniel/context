@@ -1290,7 +1290,7 @@ internal sealed class Cli
 
     private int ShowDecision(Session session, DecisionRef reference)
     {
-        DecisionFolder.Load(session.Root, DecisionRandom, DecisionGuid);
+        DecisionNumbering.EnsureFolder(session.Index, session.Notes, DecisionRandom, DecisionGuid);
         DecisionsView view = DecisionsView.Find(session.Index, session.Notes, reference, zone);
         switch (view.Kind)
         {
@@ -1320,7 +1320,7 @@ internal sealed class Cli
         }
     }
 
-    // Job 349: after a command wrote the plain note `name`, its !d markers are numbered in a second write
+    // Job 349: after a command wrote the plain note `name`, its !d and ?d markers are numbered in a second write
     // (DecisionNumbering.NumberWritten), once decision-folder.json reads fine (created when missing), its previous bytes
     // kept as a history version first (job 351). Any failure (also of the history) leaves
     // the text as written and the exit code unchanged.
@@ -1328,11 +1328,12 @@ internal sealed class Cli
     {
         try
         {
-            if (DecisionFolder.Load(session.Root, DecisionRandom, DecisionGuid) is { } decisionFolder)
+            if (DecisionNumbering.EnsureFolder(session.Index, session.Notes, DecisionRandom, DecisionGuid) is { } decisionFolder)
             {
                 NoteHistory history = new NoteHistory(
                     session.Notes, () => now().ToUniversalTime(), new SettingsStore(session.Root).AgreedToThinByAge, zone);
-                DecisionNumbering.NumberWritten(session.Index, session.Notes, history, decisionFolder, name);
+                DecisionNumbering.NumberWritten(
+                    session.Index, session.Notes, history, () => decisionFolder, name, out _, DecisionRandom);
             }
         }
         catch (Exception)
@@ -1343,7 +1344,7 @@ internal sealed class Cli
 
     private int Decisions(Session session, string tag, bool full)
     {
-        DecisionFolder.Load(session.Root, DecisionRandom, DecisionGuid);
+        DecisionNumbering.EnsureFolder(session.Index, session.Notes, DecisionRandom, DecisionGuid);
         DecisionsView view = DecisionsView.Build(session.Index, session.Notes, tag, zone);
         switch (view.Kind)
         {
@@ -1352,7 +1353,7 @@ internal sealed class Cli
             case DecisionsViewKind.IndexUnreadable:
                 return Error(IndexUnreadable);
             default:
-                // NoDecisions lists nothing, like search.
+                // NoDecisions lists nothing, like search. Open questions (view.Questions) are not listed.
                 foreach (Decision decision in view.Decisions)
                 {
                     string people = string.Join(", ", decision.People.Select(OneLine));

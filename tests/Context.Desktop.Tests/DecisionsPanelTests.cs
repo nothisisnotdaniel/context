@@ -199,6 +199,142 @@ public sealed class DecisionsPanelTests : IDisposable
         Assert.True(places.ClassList.Contains("grey"));
     }
 
+    // 1110 AC-3, AC-16: open questions stand above the decisions, each with its row, then its options with pros and cons
+    // named in words; its label, headline and Copy work as a decision's.
+    [Fact]
+    public async Task Questions_OnTop_WithOptions()
+    {
+        data.WriteNote(
+            "2026-11-10 Plan",
+            $"{DesktopFixture.DecisionFolderLine}\n?d ab12-42 Which database, @[Anna]?\n\n- Postgres\n  - + we know it\n  - - needs a server\n- SQLite\n\n"
+            + "!d ab12-41 we ship\n");
+        await data.RefreshAsync();
+        data.Bunit.JSInterop.Setup<string>("ContextEditor.copyToClipboard", _ => true).SetResult("Copied");
+        List<(string Name, string Decision)> jumps = [];
+
+        IRenderedComponent<DecisionsPanel> cut = data.Bunit.Render<DecisionsPanel>(p => p
+            .Add(c => c.Tag, string.Empty)
+            .Add(c => c.OnOpenDecision, ((string Name, string Decision) jump) => jumps.Add(jump)));
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".question-rows > li")), Wait);
+        Assert.Equal(["Open questions", "Decisions"], cut.FindAll("h3").Select(h => h.TextContent));
+        AngleSharp.Dom.IElement row = cut.Find(".question-rows > li");
+        Assert.Equal("2026-11-10", row.QuerySelector(".date")!.TextContent);
+        Assert.Equal("Question 42", row.QuerySelector(".decision-number button")!.TextContent);
+        Assert.Equal("Plan", row.QuerySelector("button.note-button")!.TextContent.Replace("2026-11-10 ", "", StringComparison.Ordinal));
+        Assert.Equal("Anna", row.QuerySelector(".people")!.TextContent);
+        Assert.Equal("Which database, @[Anna]?", row.QuerySelector(".text")!.TextContent);
+        Assert.Equal(["Postgres", "SQLite"], cut.FindAll(".question-options .option-text").Select(o => o.TextContent));
+        AngleSharp.Dom.IElement first = cut.Find(".question-options > li");
+        Assert.Equal(["Pros", "Cons"], first.QuerySelectorAll(".points-name").Select(n => n.TextContent));
+        Assert.Equal(["we know it"], first.QuerySelectorAll(".pros li").Select(n => n.TextContent));
+        Assert.Equal(["needs a server"], first.QuerySelectorAll(".cons li").Select(n => n.TextContent));
+        Assert.Empty(cut.FindAll(".question-options > li")[1].QuerySelectorAll(".option-points"));
+        Assert.Empty(cut.FindAll(".options-more"));
+        Assert.Equal("Decision 41", cut.Find(".decision-rows > li .decision-number").TextContent);
+        Assert.Single(cut.FindAll(".decision-rows > li"));
+
+        await StaleClick.ClickAsync(cut, ".question-rows .decision-number button");
+        await StaleClick.ClickAsync(cut, ".question-rows .text button");
+
+        Assert.Equal([("2026-11-10 Plan", "ab12-42"), ("2026-11-10 Plan", "ab12-42")], jumps);
+        _ = Bar;
+        await StaleClick.ClickAsync(cut, ".question-rows .decision-copy");
+        Bar.WaitForAssertion(() => Assert.Contains("Copied #!d42.", Bar.Markup, StringComparison.Ordinal), Wait);
+    }
+
+    // 1110 AC-14: more than fits shows the grey line instead of the rest.
+    [Fact]
+    public async Task Questions_TooManyOptions_MoreInTheNote()
+    {
+        data.WriteNote("Plan", "?d which\n\n" + string.Concat(Enumerable.Range(1, DecisionOptions.MaxOptions + 1).Select(i => $"- o{i}\n")));
+        await data.RefreshAsync();
+
+        IRenderedComponent<DecisionsPanel> cut = Render(string.Empty);
+
+        cut.WaitForAssertion(() => Assert.Equal("More in the note.", cut.Find("p.options-more").TextContent), Wait);
+        Assert.Equal(DecisionOptions.MaxOptions, cut.FindAll(".option-text").Count);
+    }
+
+    // 1110 AC-16: the tag filters both sections; an empty section has one grey line, the questions' without a role.
+    [Fact]
+    public async Task Questions_Tag_AndEmptyLines()
+    {
+        data.WriteNote("2026-11-10 Plan", "#work\n\n?d go\n");
+        data.WriteNote("2026-11-11 Home", "#home\n\n!d paint\n\n");
+        await data.RefreshAsync();
+
+        IRenderedComponent<DecisionsPanel> work = Render("work");
+        work.WaitForAssertion(() => Assert.Equal("go", work.Find(".question-rows .text").TextContent), Wait);
+        Assert.Equal("No decisions in notes tagged #work.", work.Find("p.grey[role=status]").TextContent);
+        Assert.Empty(work.FindAll("p.no-questions"));
+
+        IRenderedComponent<DecisionsPanel> home = Render("home");
+        home.WaitForAssertion(() => Assert.Equal("paint", home.Find(".decision-rows .text").TextContent), Wait);
+        AngleSharp.Dom.IElement none = home.Find("p.grey.no-questions");
+        Assert.Equal("No open questions in notes tagged #home.", none.TextContent);
+        Assert.False(none.HasAttribute("role"));
+        Assert.Empty(home.FindAll(".question-rows, p[role=status]"));
+
+        IRenderedComponent<DecisionsPanel> nothing = Render("none");
+        nothing.WaitForAssertion(() => Assert.Single(nothing.FindAll("p.no-questions")), Wait);
+        Assert.Single(nothing.FindAll("p[role=status]"));
+    }
+
+    // 1110 AC-16: each section shows at most 100 rows with its own "more" line.
+    [Fact]
+    public async Task Questions_ManyRows_OwnMoreLine()
+    {
+        data.WriteNote("Many", string.Concat(Enumerable.Repeat("?d q\n\n", DecisionsPanel.MaxRows + 2)) + "!d one\n");
+        await data.RefreshAsync();
+
+        IRenderedComponent<DecisionsPanel> cut = Render(string.Empty);
+
+        cut.WaitForAssertion(() => Assert.Equal(DecisionsPanel.MaxRows, cut.FindAll(".question-rows > li").Count), Wait);
+        Assert.Equal("… 2 more", cut.Find(".open-questions p.more").TextContent);
+        Assert.Empty(cut.FindAll(".decided p.more"));
+        Assert.Single(cut.FindAll(".decision-rows > li"));
+    }
+
+    // 1110 AC-16: a copy of a question in another note is in Also in, no row; note text is text, never markup.
+    [Fact]
+    public async Task Questions_Copies_AndHostileText()
+    {
+        const string Text = "?d ab12-5 say <img src=x>\u0007\n\n- <b>o</b>\n  - + <i>p</i>\n  - - <script>c</script>\n";
+        data.WriteNote("Plan", $"{DesktopFixture.DecisionFolderLine}\n{Text}");
+        File.SetLastWriteTimeUtc(Path.Combine(data.Root, "Plan.md"), new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc));
+        data.WriteNote("Copy", $"{DesktopFixture.DecisionFolderLine}\n{Text}");
+        await data.RefreshAsync();
+
+        IRenderedComponent<DecisionsPanel> cut = Render(string.Empty);
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".question-rows > li")), Wait);
+        Assert.Equal("Also in: Copy", cut.Find(".question-rows .decision-places").TextContent);
+        Assert.Equal("say <img src=x>\uFFFD", cut.Find(".question-rows .text").TextContent);
+        Assert.Equal("<b>o</b>", cut.Find(".option-text").TextContent);
+        Assert.Equal(["<i>p</i>", "<script>c</script>"], cut.FindAll(".option-points li").Select(p => p.TextContent));
+        Assert.Empty(cut.FindAll("b, i, img, script"));
+    }
+
+    // 1110 AC-12: a decided number that another program turned into ?d stays under Decisions until a save repairs it.
+    [Fact]
+    public async Task Questions_DecidedReopenedOutside_StaysDecision()
+    {
+        string path = Path.Combine(data.Root, "Plan.md");
+        data.WriteNote("Plan", $"{DesktopFixture.DecisionFolderLine}\n!d ab12-5 we ship\n");
+        await data.RefreshAsync();
+        IRenderedComponent<DecisionsPanel> cut = Render(string.Empty);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".decision-rows > li")), Wait);
+
+        data.WriteNote("Plan", $"{DesktopFixture.DecisionFolderLine}\n?d ab12-5 we ship later\n");
+        File.SetLastWriteTimeUtc(path, new DateTime(2030, 1, 1, 12, 0, 0, DateTimeKind.Utc));
+        await data.State!.Refresh();
+
+        cut.WaitForAssertion(() => Assert.Equal("we ship later", cut.Find(".decision-rows .text").TextContent), Wait);
+        Assert.Equal("Decision 5", cut.Find(".decision-rows .decision-number").TextContent);
+        Assert.Single(cut.FindAll("p.no-questions"));
+    }
+
     // AC-8: a tag filters and is in the heading.
     [Theory]
     [InlineData("work")]

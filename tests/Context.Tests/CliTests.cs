@@ -2069,6 +2069,9 @@ public sealed class CliTests : IDisposable
         File.WriteAllText(
             Path.Combine(root, DecisionFolder.FileName),
             "{\"prefix\":\"" + prefix + "\",\"guid\":\"" + DecisionFolderGuid.ToString("D") + "\",\"migrated\":true}");
+        File.WriteAllText(
+            Path.Combine(root, DecisionNumberFile.FileName),
+            "{\"prefix\":\"" + prefix + "\",\"high\":0,\"used\":[],\"decided\":{}}");
     }
 
     // 349 AC-12 (343 AC-11): one line per decision: date, reference (#!d<n> for the own prefix, #!d<prefix>-<n> for
@@ -2096,7 +2099,8 @@ public sealed class CliTests : IDisposable
             result.Out);
     }
 
-    // 349 AC-2, AC-12: a folder without decision-folder.json gets one on the first decisions run, from the fakes.
+    // 349 AC-2, AC-12: a folder without decision-folder.json gets one on the first decisions run, from the fakes. The
+    // first prefix they draw, ab12, is taken by the note's marker, so the next one is used (1110 AC-19).
     [Fact]
     public void Decisions_CreatesDecisionFolderFile()
     {
@@ -2105,7 +2109,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, Run("decisions").Code);
 
         DecisionFolder? folder = DecisionFolder.Read(root);
-        Assert.Equal(new DecisionFolder("ab12", DecisionFolderGuid, false), folder);
+        Assert.Equal(new DecisionFolder("0000", DecisionFolderGuid, false), folder);
     }
 
     // 343 AC-11: --full (any case) prints the whole text through OneLine instead of the headline.
@@ -2285,6 +2289,70 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, Run("capture", "more").Code);
 
         Assert.Equal($"# inbox\n{FolderLine}\n!d ab12-1 we ship\n\n- 2026-10-29 09:00 more\n", Read("inbox.md"));
+    }
+
+    // 1110 AC-5: open questions are left out, with --full and a tag too; numbered ones as well as bare ones.
+    [Theory]
+    [InlineData]
+    [InlineData("--full")]
+    [InlineData("work")]
+    public void Decisions_OpenQuestions_NotListed(params string[] args)
+    {
+        WriteDecisionFolder();
+        WriteNote("Plan", "#work\n\n!d ab12-3 one\n\n?d ab12-4 two\n\n?d three\n");
+        File.SetLastWriteTimeUtc(Path.Combine(root, "Plan.md"), new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc));
+
+        Result result = Run(["decisions", .. args]);
+
+        Assert.Equal((0, "2026-11-01\t#!d3\tPlan\t\tone\n"), (result.Code, result.Out));
+    }
+
+    // 1110 AC-18: the reference of an open question is no decision; with leading zeros it is still a reference (AC-8).
+    [Theory]
+    [InlineData("4")]
+    [InlineData("ab12-0004")]
+    public void Decisions_ReferenceOfOpenQuestion_IsError(string reference)
+    {
+        WriteDecisionFolder();
+        WriteNote("Plan", "!d ab12-3 one\n\n?d ab12-4 two\n");
+
+        AssertError(Run("decisions", reference), 1, "No decision #!d4.");
+        Assert.StartsWith("#!d3\n", Run("decisions", "ab12-003").Out, StringComparison.Ordinal);
+    }
+
+    // 1110 AC-18: capture and a new note number ?d as they number !d, from the same series.
+    [Fact]
+    public void CaptureAndNew_NumberQuestions()
+    {
+        WriteDecisionFolder();
+        WriteNote("inbox", "# inbox\n?d ship when\n\n");
+        Directory.CreateDirectory(Path.Combine(root, "templates"));
+        File.WriteAllText(Path.Combine(root, "templates", "Ask.md"), "?d which one\n");
+
+        Assert.Equal(0, Run("capture", "more").Code);
+        Assert.Equal(0, Run("new", "Choice", "--template", "Ask").Code);
+
+        Assert.Equal($"# inbox\n{FolderLine}\n?d ab12-1 ship when\n\n- 2026-10-29 09:00 more\n", Read("inbox.md"));
+        Assert.Contains("?d ab12-2 which one", Read("Choice.md"), StringComparison.Ordinal);
+    }
+
+    // 1110 AC-19, AC-20: without the numbers file and context.db the command line takes a new prefix before it numbers;
+    // the older decision is still found by its plain and its full reference.
+    [Fact]
+    public void Capture_CounterUnknown_TakesNewPrefix()
+    {
+        WriteDecisionFolder();
+        File.Delete(Path.Combine(root, DecisionNumberFile.FileName));
+        WriteNote("Plan", "!d zz99-1 theirs\n\n!d ab12-3 one\n");
+        WriteNote("inbox", "# inbox\n!d we ship\n\n");
+
+        Assert.Equal(0, Run("capture", "more").Code);
+
+        DecisionFolder folder = DecisionFolder.Read(root)!;
+        Assert.Equal(("0000", DecisionFolderGuid, "ab12"), (folder.Prefix, folder.Guid, Assert.Single(folder.Earlier)));
+        Assert.Contains("!d 0000-", Read("inbox.md"), StringComparison.Ordinal);
+        Assert.StartsWith("#!dab12-3\nNote: Plan\n", Run("decisions", "3").Out, StringComparison.Ordinal);
+        Assert.StartsWith("#!dab12-3\nNote: Plan\n", Run("decisions", "ab12-3").Out, StringComparison.Ordinal);
     }
 
     // 351 AC-6: the numbering write keeps the inbox as captured (the 3 still there) as one version in .history first.

@@ -1,6 +1,6 @@
 # 749 A decision is not turned back into a question in Context
 
-Status: accepted
+Status: done (backlog item #685, job 1110)
 From: Context #685, 2026-12-28
 
 ## Context

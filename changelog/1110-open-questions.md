@@ -1,0 +1,1 @@
+Start a paragraph with ?d to note an open question, with options and their pros and cons in the list below it. Open questions stand at the top of the Decisions page and keep their number when you change ?d to !d.

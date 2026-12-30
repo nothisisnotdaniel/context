@@ -6,7 +6,9 @@ namespace Context;
 /// <summary>
 /// The data folder's decision id (job 349), kept in <c>&lt;root&gt;/decision-folder.json</c>: the random prefix this
 /// folder's decision numbers are written with (<c>!d ab12-1234</c>), the folder's GUID (written into each numbered note
-/// as <c>decision-folder:: &lt;guid&gt;</c>) and whether the one-time migration of job 343 markers is done.
+/// as <c>decision-folder:: &lt;guid&gt;</c>) and whether the one-time migration of job 343 markers is done. Job 1110 adds
+/// the folder's former prefixes (<see cref="Earlier"/>) and the other folders whose notes hold numbers of this one
+/// (<see cref="Joined"/>).
 /// </summary>
 internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
 {
@@ -14,7 +16,7 @@ internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
     public const string FileName = "decision-folder.json";
 
     /// <summary>The largest file that is read; a bigger one is invalid and never overwritten.</summary>
-    public const int MaxFileBytes = 4096;
+    public const int MaxFileBytes = 64 * 1024;
 
     /// <summary>The 32 chars a prefix is made of: <c>0-9a-z</c> without <c>i</c>, <c>l</c>, <c>o</c> and <c>u</c>.</summary>
     public const string Alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
@@ -28,10 +30,37 @@ internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
     /// <summary>The red line while the file can't be read: nothing is numbered.</summary>
     public const string UnreadableText = "Can't read decision-folder.json. Decisions are not numbered.";
 
+    /// <summary>
+    /// The prefixes this folder had before <see cref="Prefix"/> (job 1110), oldest first: their numbers are still its own,
+    /// but no new number is given under them.
+    /// </summary>
+    public IReadOnlyList<string> Earlier { get; init; } = [];
+
+    /// <summary>
+    /// Other folders' notes that hold numbers of this folder (job 1110): the GUID of the note's
+    /// <c>decision-folder::</c> line and the own prefix used there. Without such an entry a marker with an own prefix in
+    /// that folder's note is a clash (<see cref="Clashes"/>).
+    /// </summary>
+    public IReadOnlyList<(Guid Guid, string Prefix)> Joined { get; init; } = [];
+
     private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, throwOnInvalidBytes: true);
 
     /// <summary>Returns only the type name.</summary>
     public override string ToString() => nameof(DecisionFolder);
+
+    /// <summary>The own prefixes, the current one first, then the earlier ones from the newest to the oldest.</summary>
+    public IEnumerable<string> Prefixes => Earlier.Reverse().Prepend(Prefix);
+
+    /// <summary>Whether <paramref name="prefix"/> (lower case) is this folder's: the current one or an earlier one.</summary>
+    public bool Owns(string? prefix) => prefix is not null && (prefix == Prefix || Earlier.Contains(prefix));
+
+    /// <summary>
+    /// Whether the own <paramref name="prefix"/> in a note whose first <c>decision-folder::</c> line gives
+    /// <paramref name="noteGuid"/> (<see cref="NoteGuid"/>) is that other folder's: the line names another folder, and the
+    /// pair is not in <see cref="Joined"/>. A line that names nothing valid clashes with nothing.
+    /// </summary>
+    public bool Clashes(Guid? noteGuid, string prefix) =>
+        noteGuid is Guid guid && guid != Guid.Empty && guid != Guid && Owns(prefix) && !Joined.Contains((guid, prefix));
 
     /// <summary>The full path of the file in <paramref name="root"/>.</summary>
     public static string PathIn(string root) => Path.Combine(Path.GetFullPath(root), FileName);
@@ -61,16 +90,36 @@ internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
         return builder.ToString();
     }
 
+    /// <summary>
+    /// <see cref="NewPrefix(Func{int, int})"/> until it gives one that is not in <paramref name="avoid"/>; throws
+    /// <see cref="DecisionFileException"/> when none turns up.
+    /// </summary>
+    public static string NewPrefix(Func<int, int> randomBelow, IReadOnlySet<string>? avoid)
+    {
+        for (int tries = 0; tries < 10_000; tries++)
+        {
+            string prefix = NewPrefix(randomBelow);
+            if (avoid is null || !avoid.Contains(prefix))
+            {
+                return prefix;
+            }
+        }
+
+        throw new DecisionFileException(FileName);
+    }
+
     /// <summary>The default random source: a cryptographic random int below the bound.</summary>
     public static int RandomBelow(int bound) => System.Security.Cryptography.RandomNumberGenerator.GetInt32(bound);
 
     /// <summary>
     /// The folder's id in <paramref name="root"/>: read when the file exists, else created (<see cref="FileMode.CreateNew"/>,
     /// <c>0600</c> off Windows) with a prefix from <paramref name="randomBelow"/> and the GUID from
-    /// <paramref name="newGuid"/>; when another process created it first, its values are read and used. <c>null</c> when
+    /// <paramref name="newGuid"/>, unlike every prefix in <paramref name="avoid"/>; when another process created it first,
+    /// its values are read and used. <c>null</c> when
     /// the file exists but can't be read, is over <see cref="MaxFileBytes"/> or is invalid: it is never overwritten then.
     /// </summary>
-    public static DecisionFolder? Load(string root, Func<int, int>? randomBelow = null, Func<Guid>? newGuid = null)
+    public static DecisionFolder? Load(
+        string root, Func<int, int>? randomBelow = null, Func<Guid>? newGuid = null, IReadOnlySet<string>? avoid = null)
     {
         string path = PathIn(root);
         if (!File.Exists(path) && !Directory.Exists(path))
@@ -81,7 +130,7 @@ internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
                 return null;
             }
 
-            DecisionFolder created = new(NewPrefix(randomBelow ?? RandomBelow), guid, false);
+            DecisionFolder created = new(NewPrefix(randomBelow ?? RandomBelow, avoid), guid, false);
             try
             {
                 PrivateFile.CreateFolder(Path.GetDirectoryName(path)!);
@@ -123,7 +172,8 @@ internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
     /// <summary>
     /// The id in <paramref name="bytes"/>, or <c>null</c> when they are no strict UTF-8 JSON object with exactly the
     /// properties <c>prefix</c> (4 lower-case <see cref="Alphabet"/> chars), <c>guid</c> (a non-empty GUID in the
-    /// <c>D</c> form) and <c>migrated</c> (a boolean), each once.
+    /// <c>D</c> form) and <c>migrated</c> (a boolean), each once, plus, when there are any, <c>earlier</c> (an array of
+    /// other such prefixes) and <c>joined</c> (an array of objects with exactly a <c>guid</c> and a <c>prefix</c>).
     /// </summary>
     public static DecisionFolder? Parse(byte[] bytes)
     {
@@ -144,6 +194,8 @@ internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
             string? prefix = null;
             Guid? guid = null;
             bool? migrated = null;
+            List<string> earlier = [];
+            List<(Guid Guid, string Prefix)> joined = [];
             foreach (JsonProperty property in document.RootElement.EnumerateObject())
             {
                 switch (property.Name)
@@ -151,9 +203,34 @@ internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
                     case "prefix" when property.Value.ValueKind == JsonValueKind.String:
                         prefix = property.Value.GetString();
                         break;
-                    case "guid" when property.Value.ValueKind == JsonValueKind.String
-                        && Guid.TryParseExact(property.Value.GetString(), "D", out Guid parsed) && parsed != Guid.Empty:
+                    case "guid" when StoredGuid(property.Value) is Guid parsed:
                         guid = parsed;
+                        break;
+                    case "earlier" when property.Value.ValueKind == JsonValueKind.Array:
+                        foreach (JsonElement element in property.Value.EnumerateArray())
+                        {
+                            if (StoredPrefix(element) is not string former || earlier.Contains(former))
+                            {
+                                return null;
+                            }
+
+                            earlier.Add(former);
+                        }
+
+                        break;
+                    case "joined" when property.Value.ValueKind == JsonValueKind.Array:
+                        foreach (JsonElement element in property.Value.EnumerateArray())
+                        {
+                            if (element.ValueKind != JsonValueKind.Object || element.EnumerateObject().Count() != 2
+                                || !element.TryGetProperty("guid", out JsonElement other) || StoredGuid(other) is not Guid otherGuid
+                                || !element.TryGetProperty("prefix", out JsonElement used) || StoredPrefix(used) is not string usedPrefix)
+                            {
+                                return null;
+                            }
+
+                            joined.Add((otherGuid, usedPrefix));
+                        }
+
                         break;
                     case "migrated" when property.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
                         migrated = property.Value.GetBoolean();
@@ -164,12 +241,17 @@ internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
             }
 
             if (prefix is null || !IsPrefix(prefix) || !string.Equals(prefix, prefix.ToLowerInvariant(), StringComparison.Ordinal)
-                || guid is null || migrated is null)
+                || guid is null || migrated is null || earlier.Contains(prefix))
             {
                 return null;
             }
 
-            return new DecisionFolder(prefix, guid.Value, migrated.Value);
+            DecisionFolder folder = new(prefix, guid.Value, migrated.Value);
+            return folder with
+            {
+                Earlier = earlier.Count > 0 ? earlier : folder.Earlier,
+                Joined = joined.Count > 0 ? joined : folder.Joined,
+            };
         }
         catch (Exception ex) when (ex is JsonException or DecoderFallbackException or ArgumentException)
         {
@@ -177,15 +259,54 @@ internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
         }
     }
 
+    private static Guid? StoredGuid(JsonElement value) =>
+        value.ValueKind == JsonValueKind.String && Guid.TryParseExact(value.GetString(), "D", out Guid guid) && guid != Guid.Empty
+            ? guid
+            : null;
+
+    private static string? StoredPrefix(JsonElement value) =>
+        value.ValueKind == JsonValueKind.String && value.GetString() is string prefix && IsPrefix(prefix)
+            && string.Equals(prefix, prefix.ToLowerInvariant(), StringComparison.Ordinal)
+                ? prefix
+                : null;
+
+    /// <summary>
+    /// Throws <see cref="DecisionFileException"/> when this id would be over <see cref="MaxFileBytes"/> in the file, so
+    /// nothing else is written for a change that can't be kept.
+    /// </summary>
+    public void CheckSize()
+    {
+        if (Bytes(this).Length > MaxFileBytes)
+        {
+            throw new DecisionFileException(FileName);
+        }
+    }
+
+    /// <summary>
+    /// Writes this id over <paramref name="root"/>'s file (job 1110: a new prefix or a joined folder), through a temp file
+    /// moved over it. Throws <see cref="DecisionFileException"/> when it can't be written or would be over
+    /// <see cref="MaxFileBytes"/>; the old file is then still there. The caller holds the index's write transaction, so no
+    /// other process changes the file meanwhile.
+    /// </summary>
+    public void Write(string root)
+    {
+        CheckSize();
+        try
+        {
+            Replace(PathIn(root), Bytes(this));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new DecisionFileException(FileName);
+        }
+    }
+
     /// <summary>
     /// Sets <c>migrated</c> to true in <paramref name="root"/>'s file when it still holds <paramref name="folder"/>'s
-    /// prefix and GUID (the only change ever made to an existing file), through a temp file moved over it. Returns
-    /// whether the file now says migrated; never throws.
+    /// prefix and GUID, through a temp file moved over it. Returns whether the file now says migrated; never throws.
     /// </summary>
     public static bool MarkMigrated(string root, DecisionFolder folder)
     {
-        string path = PathIn(root);
-        string temp = Path.Combine(Path.GetDirectoryName(path)!, $".{FileName}.{Guid.NewGuid():N}.tmp");
         try
         {
             DecisionFolder? current = Read(root);
@@ -199,13 +320,23 @@ internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
                 return true;
             }
 
-            PrivateFile.Write(temp, Bytes(current with { Migrated = true }));
-            File.Move(temp, path, overwrite: true);
+            Replace(PathIn(root), Bytes(current with { Migrated = true }));
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return false;
+        }
+    }
+
+    /// <summary>Writes <paramref name="bytes"/> to a private temp file next to <paramref name="path"/> and moves it there.</summary>
+    internal static void Replace(string path, byte[] bytes)
+    {
+        string temp = Path.Combine(Path.GetDirectoryName(path)!, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            PrivateFile.Write(temp, bytes);
+            File.Move(temp, path, overwrite: true);
         }
         finally
         {
@@ -328,5 +459,12 @@ internal sealed record DecisionFolder(string Prefix, Guid Guid, bool Migrated)
     private static byte[] Bytes(DecisionFolder folder) =>
         Encoding.UTF8.GetBytes(
             "{\"prefix\":\"" + folder.Prefix + "\",\"guid\":\"" + folder.Guid.ToString("D") + "\",\"migrated\":"
-                + (folder.Migrated ? "true" : "false") + "}");
+                + (folder.Migrated ? "true" : "false")
+                + (folder.Earlier.Count == 0 ? string.Empty : ",\"earlier\":[\"" + string.Join("\",\"", folder.Earlier) + "\"]")
+                + (folder.Joined.Count == 0
+                    ? string.Empty
+                    : ",\"joined\":["
+                        + string.Join(",", folder.Joined.Select(j => "{\"guid\":\"" + j.Guid.ToString("D") + "\",\"prefix\":\"" + j.Prefix + "\"}"))
+                        + "]")
+                + "}");
 }

@@ -110,9 +110,12 @@ export const schema = new Schema({
     bullet_list: {
       content: "list_item+",
       group: "block",
-      attrs: { tight: { default: true } },
-      parseDOM: [{ tag: "ul" }],
-      toDOM() { return ["ul", 0]; },
+      // side (job 1110): "pro" for the list of "- + x", "con" for that of "- - x" (a list that starts a bullet), else null.
+      attrs: { tight: { default: true }, side: { default: null } },
+      parseDOM: [{ tag: "ul", getAttrs: dom => ({
+        side: dom.classList.contains("pro") ? "pro" : dom.classList.contains("con") ? "con" : null,
+      }) }],
+      toDOM(node) { return ["ul", node.attrs.side === null ? {} : { class: node.attrs.side }, 0]; },
     },
     list_item: {
       // Job 584: any block may come first, so "- ## Heading" and a fenced block under a bullet parse (outline notes).
