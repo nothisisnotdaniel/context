@@ -161,6 +161,31 @@ Add to note and Add as checkbox write one line into the note instead (job 1102).
 - **Close** (and Esc) while Claude writes drops the reply, as for the summary. The list is not kept: asking again is a new,
   paid request.
 
+## Rewrite
+
+While AI is on, a selected passage in a note shows a small popup, `Rewrite: Clearer, Shorter, More formal` (job 1116, see
+[desktop-editor.md](desktop-editor.md)). A pick asks about the request (`Main.AskRewrite`, `AiRequestDialog`); after `Send`,
+`RewriteDialog` shows the original beside the rewrite, and only `Accept` puts it into the note.
+
+- **What is sent** (`AiRewrite.RequestText`): fixed English instructions for the kind, then the selection as Markdown, unsaved
+  edits included, with 8,192 reply tokens. No other text of the note, nor its name, is in the request; the preview names the
+  note as the source.
+- **Refused**, with the reason in the status bar and no preview: everything the layer refuses. For a sensitive note neither
+  its text nor the selection is read from the editor. The layer knows the saved note and the text to send, so
+  `Main.RewriteProblem` adds what it can't see: a `#private` typed elsewhere in the note and not saved yet. It also refuses a
+  selection over `AiRewrite.MaxPassageLength` (10,000 characters of Markdown), whose rewrite might not fit the reply.
+- **The reply** (`AiRewrite.Read`) is cleaned (`SafeText`). A marker the app acts on goes when the selection holds none of its
+  kind: a task marker, `!d`, `?d`, an attribute's `::`, `[=>`, the `!` of an image; the `#` of `#private` always goes. What
+  is shown is what goes into the note. A reply with nothing left closes the dialog with `Main.RewriteUnreadableText`, a
+  failed request with its reason.
+- **Accept** replaces the selection in the editor, and it is saved like typed text. When another note is open by then, or the
+  editor refuses (another text is selected, or text outside the selection would change), nothing changes and the dialog
+  stays open and says why.
+- **Cancel** (and Esc) changes nothing at any stage. While Claude writes it drops the reply, whose cost still counts. The
+  focus goes back to the text.
+- **The switch.** `NoteEditor.LoadRewriteAsync` tells the editor whether AI is on (`DesktopState.AiOn`: `settings.json` only,
+  unreadable is off) after every mount, and `Main` runs it for both panes when Settings was left.
+
 ## Settings
 
 The `AI` section holds, in this order:

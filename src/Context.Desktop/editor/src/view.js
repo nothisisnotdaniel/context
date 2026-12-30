@@ -1327,6 +1327,8 @@ function editorKeys() {
     "Mod-`": toggleInlineCode,
     "Mod-Alt-c": toggleCodeBlock,
     "Mod-Alt-n": carryCommand,
+    // Job 1116: to the rewrite popup.
+    "Mod-Alt-r": focusRewrite,
     "Mod-Enter": cycleCommand,
     "Enter": chainCommands(newlineInCode, enterFence, pointEnterCommand(false), collapsedEnterCommand(false),
       bulletEnterCommand(false), splitItemCommand(false)),
@@ -4404,7 +4406,7 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
     view: null, head, attrs, cleanAttrs: attrs, clean: doc, dirty: false, dotnet, images: new Map(), dropPos: null, links: [], shift: false, lastKey: 0,
     lastRepeat: false,
     decisionTitles: new Map(), decisionPrefixes: null, name: typeof name === "string" ? name : "", glossary: null, workItems: null, outline: outlined,
-    collapsedJson: "[]",
+    collapsedJson: "[]", rewrite: false,
   };
   for (const image of images || []) {
     if (image && typeof image.src === "string" && !editor.images.has(image.src)) {
@@ -4434,6 +4436,8 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       collapsePlugin(collapsed),
       // Job 692: tables drawn as tables while the cursor is elsewhere.
       tablePreview(),
+      // Job 1116: the AI rewrite popup at a selection.
+      rewritePopup(editor),
     ],
   });
   editor.collapsedJson = JSON.stringify(collapsedPaths(state));
@@ -4686,6 +4690,499 @@ export function appendedSummaryJson(markdown, name, outline, json, times) {
   const undone = text();
   redo(state, apply);
   return JSON.stringify({ outline: opened.outline, typed, markdown: added, undone, again: text() });
+}
+
+// ---- Job 1116: the AI rewrite of a selected passage ----
+
+// The popup's buttons: the kind .NET is told (AiRewrite.KindOf) and the label.
+const RewriteKinds = [["clearer", "Clearer"], ["shorter", "Shorter"], ["formal", "More formal"]];
+
+// The popup of each view that has the plugin, as { refresh, focus }.
+const rewriteBars = new WeakMap();
+
+// The selected range without the whitespace at its two ends, as { from, to }; from is never at the end of a textblock and
+// to never at the start of one. Null unless the selection is text or everything, and holds some text that is not blank:
+// a caret, a selected image or chip, and a range of only those have nothing to rewrite.
+function rewriteRange(state) {
+  const { selection, doc } = state;
+  if (selection.empty || !(selection instanceof TextSelection || selection instanceof AllSelection)) {
+    return null;
+  }
+  let from = -1;
+  let to = -1;
+  let text = false;
+  doc.nodesBetween(selection.from, selection.to, (node, pos) => {
+    if (node.isText) {
+      const start = Math.max(selection.from - pos, 0);
+      const part = node.text.slice(start, selection.to - pos);
+      const lead = part.length - part.trimStart().length;
+      if (lead < part.length) {
+        text = true;
+        from = from === -1 ? pos + start + lead : from;
+        to = pos + start + part.trimEnd().length;
+      }
+    } else if (node.isInline && node.type !== schema.nodes.hard_break) {
+      from = from === -1 ? pos : from;
+      to = pos + node.nodeSize;
+    }
+    return true;
+  });
+  return text ? { from, to } : null;
+}
+
+// What is sent and replaced: { from, to, markdown, literal }, or null (rewriteRange). A range inside one textblock is
+// its inline Markdown, or its literal text in a code block or link definition. A range across blocks is those blocks,
+// cut at its ends, without the blocks around them.
+function rewritePassage(state) {
+  const range = rewriteRange(state);
+  if (range === null) {
+    return null;
+  }
+  const { from, to } = range;
+  const $from = state.doc.resolve(from);
+  const parent = $from.parent;
+  const depth = $from.sharedDepth(to);
+  if (depth === $from.depth && (parent.type.spec.code || parent.type === schema.nodes.link_definition)) {
+    return { from, to, markdown: state.doc.textBetween(from, to), literal: true };
+  }
+  const start = $from.start(depth);
+  const shared = $from.node(depth);
+  const cut = shared.cut(from - start, to - start);
+  const content = shared.isTextblock ? schema.nodes.paragraph.create(null, cut.content)
+    : isList(shared) ? cut : cut.content;
+  return { from, to, markdown: serialize(schema.topNodeType.create({ trailingNewline: false }, content)), literal: false };
+}
+
+function isList(node) {
+  return node.type === schema.nodes.bullet_list || node.type === schema.nodes.ordered_list;
+}
+
+// Rewritten Markdown as blocks. The note's link definitions are read with it, so a reference link stays one. With inline
+// the first line goes on in a paragraph, so nothing at its start is read as a block marker.
+function rewriteBlocks(doc, markdown, inline) {
+  const lead = inline ? "x " : "";
+  const definitions = [];
+  doc.descendants(node => {
+    if (node.type === schema.nodes.link_definition) {
+      definitions.push(node.textContent);
+    }
+    return !node.isTextblock;
+  });
+  let read = parse(lead + markdown);
+  if (definitions.length > 0 && markdown.includes("[")) {
+    const all = parse(lead + markdown + "\n\n" + definitions.join("\n") + "\n");
+    const count = all.childCount - definitions.length;
+    let end = 0;
+    let trailing = count > 0;
+    all.forEach((node, offset, index) => {
+      if (index < count) {
+        end = offset + node.nodeSize;
+      } else {
+        trailing = trailing && node.type === schema.nodes.link_definition;
+      }
+    });
+    read = trailing ? all.cut(0, end) : read;
+  }
+  return inline ? read.cut(1 + lead.length).content : read.content;
+}
+
+// How many nodes can be opened at the start (side "firstChild") or end ("lastChild") of content, down to a textblock.
+function openDepth(content, side) {
+  let depth = 0;
+  for (let node = content[side]; node && !node.isLeaf; node = node[side]) {
+    depth++;
+    if (node.isTextblock) {
+      break;
+    }
+  }
+  return depth;
+}
+
+// Every textblock of doc as its type and text, to tell whether two documents read the same.
+function blockTexts(doc) {
+  const texts = [];
+  doc.descendants(node => {
+    if (node.isTextblock) {
+      texts.push(node.type.name + " " + node.textContent);
+    }
+    return !node.isTextblock;
+  });
+  return texts.join("\n\n");
+}
+
+// Whether the saved note would be read as the blocks doc has.
+function readsBack(doc) {
+  return blockTexts(parse(serialize(doc))) === blockTexts(doc);
+}
+
+// The transaction that replaces the selected passage with rewrite, or null when it may not: the passage is no longer
+// sent, or something outside it would change (also once the note is saved and read again), or an outline note would no
+// longer open as one. A passage in one paragraph or heading whose rewrite is one paragraph is replaced inside it;
+// otherwise whole blocks are replaced as blocks, and a block cut by the selection keeps its other half.
+function rewriteTr(state, sent, rewrite, outline) {
+  const passage = rewritePassage(state);
+  if (passage === null || typeof sent !== "string" || passage.markdown !== sent
+    || typeof rewrite !== "string" || rewrite.trim() === "") {
+    return null;
+  }
+  const doc = state.doc;
+  let { from, to } = passage;
+  const tr = closeHistory(state.tr);
+  if (passage.literal) {
+    tr.replaceWith(from, to, schema.text(rewrite));
+  } else {
+    const $from = doc.resolve(from);
+    const $to = doc.resolve(to);
+    const same = $from.sameParent($to);
+    const part = from > $from.start() || (same && $from.parent.type === schema.nodes.heading);
+    let content = rewriteBlocks(doc, rewrite, part && (same || $from.parent.type === schema.nodes.paragraph));
+    if (same && content.childCount === 1 && content.firstChild.type === schema.nodes.paragraph) {
+      tr.replaceWith(from, to, content.firstChild.content);
+    } else {
+      const shared = same ? $from.depth - 1 : $from.sharedDepth(to);
+      // A block the passage starts or ends with is replaced whole when the passage covers it to its edge.
+      let first = $from.depth;
+      while (first > shared && from === $from.start(first)) {
+        from = $from.before(first--);
+      }
+      let last = $to.depth;
+      while (last > shared && to === $to.end(last)) {
+        to = $to.after(last--);
+      }
+      // Between list items go list items, also when the rewrite left the bullets out.
+      if (isList($from.node(shared))) {
+        content = content.childCount === 1 && isList(content.firstChild) ? content.firstChild.content
+          : Fragment.from(schema.nodes.list_item.create(null, content));
+      }
+      tr.replace(from, to, new Slice(content,
+        Math.min(first - shared, openDepth(content, "firstChild")), Math.min(last - shared, openDepth(content, "lastChild"))));
+    }
+  }
+  const next = tr.doc;
+  const end = next.content.size - (doc.content.size - to);
+  if (end < from || !next.cut(0, from).eq(doc.cut(0, from)) || !next.cut(end).eq(doc.cut(to))
+    || (outline && !isOutlineBody(serializeOutline(next), ""))
+    || (readsBack(doc) && !readsBack(next))) {
+    return null;
+  }
+  return tr.setSelection(Selection.near(next.resolve(end), -1)).scrollIntoView();
+}
+
+// Mod-Alt-r: the focus to the popup's first button; nothing without a popup.
+function focusRewrite(state, dispatch, view) {
+  const bar = view ? rewriteBars.get(view) : undefined;
+  return bar !== undefined && bar.focus();
+}
+
+// What a key does in the popup with its index-th of count buttons focused: "move" (to index), "pick", "back" or null.
+function rewriteKey(key, index, count) {
+  switch (key) {
+    case "ArrowLeft":
+      return { action: "move", index: (index + count - 1) % count };
+    case "ArrowRight":
+      return { action: "move", index: (index + 1) % count };
+    case "Enter":
+    case " ":
+      return { action: "pick", index };
+    case "Escape":
+    case "Esc":
+      return { action: "back", index };
+    default:
+      return null;
+  }
+}
+
+// The popup's element. It is not part of the note's text: it stands beside it, with the class that scopes editor.css.
+function rewriteDom(pick, back) {
+  const bar = document.createElement("div");
+  bar.className = "note-editor-body rewrite-popup";
+  bar.setAttribute("role", "toolbar");
+  bar.setAttribute("aria-label", "Rewrite with AI");
+  const label = document.createElement("span");
+  label.className = "rewrite-label";
+  label.textContent = "Rewrite:";
+  bar.appendChild(label);
+  const buttons = RewriteKinds.map(([kind, text], i) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "rewrite-pick";
+    button.textContent = text;
+    // One stop for Tab; the arrow keys move between the buttons.
+    button.tabIndex = i === 0 ? 0 : -1;
+    button.addEventListener("click", () => pick(kind));
+    bar.appendChild(button);
+    return button;
+  });
+  // A click keeps the selection and the focus in the editor.
+  bar.addEventListener("mousedown", event => event.preventDefault());
+  bar.addEventListener("keydown", event => {
+    const index = buttons.indexOf(event.target);
+    if (index === -1 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+      return;
+    }
+    const result = rewriteKey(event.key, index, buttons.length);
+    if (result === null) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (result.action === "move") {
+      buttons[result.index].focus();
+    } else if (result.action === "back") {
+      back();
+    } else if (!event.repeat) {
+      pick(RewriteKinds[index][0]);
+    }
+  });
+  return { bar, buttons };
+}
+
+// Puts the popup below the end of the selection, inside the visible part of the note's column (a long selection can end
+// far below it).
+function placeRewrite(view, bar, to) {
+  const at = view.coordsAtPos(to);
+  const region = regionOf(bar);
+  let bottom = at.bottom;
+  if (region !== null) {
+    const box = region.getBoundingClientRect();
+    bottom = Math.max(Math.min(bottom, box.bottom - bar.offsetHeight - 12), box.top + EditorBarMargin);
+  }
+  placePicker(bar, { left: at.left, bottom });
+}
+
+// The popup's plugin: shown while AI is on (setRewrite), a passage is selected (rewriteRange) and the focus is in the
+// editor or the popup; while the mouse still selects it waits for the button to be let go. It dispatches nothing.
+function rewritePopup(editor) {
+  let popup = null;
+  let selecting = false;
+  const close = () => {
+    if (popup !== null) {
+      const { bar } = popup;
+      popup = null;
+      bar.remove();
+    }
+  };
+  const inPopup = target => popup !== null && !!target && popup.bar.contains(target);
+  const refresh = (view, focused) => {
+    const range = editor.rewrite && !selecting && focused ? rewriteRange(view.state) : null;
+    if (range === null) {
+      close();
+      return;
+    }
+    if (popup === null) {
+      popup = rewriteDom(kind => editor.dotnet.invokeMethodAsync("OnRewrite", kind).catch(() => {}), () => view.focus());
+      popup.bar.addEventListener("focusout", event => {
+        if (!inPopup(event.relatedTarget) && !view.dom.contains(event.relatedTarget)) {
+          close();
+        }
+      });
+      (view.dom.parentNode || document.body).appendChild(popup.bar);
+    }
+    placeRewrite(view, popup.bar, range.to);
+  };
+  const hasFocus = view => view.hasFocus() || inPopup(document.activeElement);
+  return new Plugin({
+    view(view) {
+      const released = () => {
+        if (selecting) {
+          selecting = false;
+          refresh(view, hasFocus(view));
+        }
+      };
+      // A drag of selected text ends with dragend and no mouseup.
+      document.addEventListener("mouseup", released);
+      document.addEventListener("dragend", released);
+      rewriteBars.set(view, {
+        refresh: () => refresh(view, hasFocus(view)),
+        focus() {
+          if (popup === null) {
+            return false;
+          }
+          popup.buttons[0].focus();
+          return true;
+        },
+      });
+      return {
+        update(view, prev) {
+          if (!prev || !view.state.doc.eq(prev.doc) || !view.state.selection.eq(prev.selection)) {
+            refresh(view, hasFocus(view));
+          }
+        },
+        destroy() {
+          document.removeEventListener("mouseup", released);
+          document.removeEventListener("dragend", released);
+          rewriteBars.delete(view);
+          close();
+        },
+      };
+    },
+    props: {
+      handleDOMEvents: {
+        mousedown() {
+          selecting = true;
+          return false;
+        },
+        keydown() {
+          selecting = false;
+          return false;
+        },
+        focus(view) {
+          refresh(view, true);
+          return false;
+        },
+        blur(view, event) {
+          if (!inPopup(event.relatedTarget)) {
+            close();
+          }
+          return false;
+        },
+      },
+    },
+  });
+}
+
+/**
+ * Job 1116: turns the rewrite popup on or off (on: a boolean; off after every mount). Changes no text, no dirty state and
+ * no undo step. Returns false, changing nothing, without an editor or for a value that is not a boolean.
+ */
+export function setRewrite(element, on) {
+  const editor = editors.get(element);
+  if (!editor || typeof on !== "boolean") {
+    return false;
+  }
+  editor.rewrite = on;
+  rewriteBars.get(editor.view).refresh();
+  return true;
+}
+
+/** Job 1116: the selected passage as Markdown, unsaved edits included; "" when there is none (see rewritePassage). */
+export function rewriteSelection(element) {
+  const editor = editors.get(element);
+  const passage = editor ? rewritePassage(editor.view.state) : null;
+  return passage === null ? "" : passage.markdown;
+}
+
+/**
+ * Job 1116: replaces the selected passage with rewrite, read as Markdown (literal text in a code block), as one undo step
+ * of its own. Only while the passage still is sent, and only when nothing outside it changes (rewriteTr). Returns whether
+ * it did; nothing changes otherwise.
+ */
+export function replaceSelection(element, sent, rewrite) {
+  const editor = editors.get(element);
+  const tr = editor ? rewriteTr(editor.view.state, sent, rewrite, editor.outline) : null;
+  if (tr === null) {
+    return false;
+  }
+  editor.view.dispatch(tr);
+  // What is typed next is an undo step of its own too.
+  editor.view.dispatch(closeHistory(editor.view.state.tr));
+  return true;
+}
+
+/**
+ * Test hook, DOM-free (job 1116): the passage of markdown's ⟦ ⟧ selection (everything with all, the first chip or image
+ * with node), then the passage replaced with rewrite, given that sent was sent (the passage itself when null). As JSON
+ * { passage (null when no popup would show), replaced, markdown, typed (a "y" typed after it), undone (the "y" and the
+ * replacement), again (a redo), outline (whether the result still opens as an outline) }.
+ */
+export function rewrittenJson(markdown, rewrite, sent, outline, mode) {
+  let state = markedState(markdown, !!outline).state;
+  if (mode === "all") {
+    state = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
+  } else if (mode === "node") {
+    const chip = chipFrom(state.doc, 0);
+    state = state.apply(state.tr.setSelection(NodeSelection.create(state.doc, chip === -1 ? imageFrom(state.doc, 0) : chip)));
+  }
+  const text = () => bodyMarkdown({ outline: !!outline }, state.doc);
+  const apply = tr => { state = state.applyTransaction(tr).state; };
+  const passage = rewritePassage(state);
+  const result = { passage: passage === null ? null : passage.markdown, replaced: false };
+  const tr = rewriteTr(state, typeof sent === "string" ? sent : result.passage, rewrite, !!outline);
+  if (tr !== null) {
+    apply(tr);
+    apply(closeHistory(state.tr));
+    result.replaced = true;
+  }
+  result.markdown = text();
+  result.outline = isOutlineBody(result.markdown, "");
+  if (tr !== null) {
+    apply(state.tr.insertText("y"));
+    result.typed = text();
+    undo(state, apply);
+    undo(state, apply);
+    result.undone = text();
+    redo(state, apply);
+    result.again = text();
+  }
+  return JSON.stringify(result);
+}
+
+/**
+ * Test hook (job 1116) over a fake document: the page's own rewrite plugin on markdown's ⟦ ⟧ selection, in a stand-in
+ * view, driven by steps: "on", "off", "caret", "select", "down", "up", "focus", "blur", "away" (the focus leaves the
+ * popup) and "key:<key>" (Mod-Alt-r in the editor, any other on the focused button). Returns JSON [{ step, shown, focus
+ * (the focused button's text, "editor" or ""), calls, handled, markdown, undo }], one entry per step.
+ */
+export function rewritePopupTest(markdown, steps) {
+  let state = markedState(markdown).state;
+  const selection = state.selection;
+  const dotnet = recordingDotnet();
+  const editor = { dotnet, rewrite: false };
+  const dom = document.createElement("div");
+  const host = document.createElement("div");
+  host.appendChild(dom);
+  const plugin = rewritePopup(editor);
+  const view = {
+    dom,
+    get state() { return state; },
+    hasFocus: () => document.activeElement === dom,
+    focus() { dom.focus(); plugin.props.handleDOMEvents.focus(view); },
+    coordsAtPos: () => ({ left: 0, bottom: 0 }),
+  };
+  dom.focus();
+  const drawn = plugin.spec.view(view);
+  const select = next => {
+    const before = state;
+    state = state.apply(state.tr.setSelection(next));
+    drawn.update(view, before);
+  };
+  const popup = () => host.children.find(child => child !== dom);
+  const actions = {
+    on() { editor.rewrite = true; rewriteBars.get(view).refresh(); },
+    off() { editor.rewrite = false; rewriteBars.get(view).refresh(); },
+    caret() { select(TextSelection.create(state.doc, selection.from)); },
+    select() { select(selection); },
+    down() { plugin.props.handleDOMEvents.mousedown(view); },
+    up() { document.fire("mouseup", {}); },
+    focus() { view.focus(); },
+    blur() { document.activeElement = null; plugin.props.handleDOMEvents.blur(view, { relatedTarget: null }); },
+    away() { document.activeElement = null; popup().fire("focusout", { relatedTarget: null }); },
+  };
+  const results = steps.map(step => {
+    let handled = false;
+    if (step.startsWith("key:")) {
+      const key = step.slice(4);
+      if (key === "Mod-Alt-r") {
+        handled = editorKeys()[key](state, null, view);
+      } else {
+        const event = { key, target: document.activeElement, stopped: false, preventDefault() { handled = true; },
+          stopPropagation() { this.stopped = true; } };
+        popup().fire("keydown", event);
+        handled = handled && event.stopped;
+      }
+    } else {
+      actions[step]();
+    }
+    const bar = popup();
+    const active = document.activeElement;
+    return { step, shown: bar !== undefined, focus: active === dom ? "editor" : active ? active.textContent : "",
+      role: bar ? bar.attributes.role : null, label: bar ? bar.attributes["aria-label"] : null,
+      buttons: bar ? bar.children.slice(1).map(button => button.tagName + ":" + button.type + ":" + button.textContent) : [],
+      calls: dotnet.calls.length, last: dotnet.calls.length > 0 ? dotnet.calls[dotnet.calls.length - 1] : null, handled,
+      markdown: serialize(state.doc), undo: undoDepth(state) };
+  });
+  drawn.destroy();
+  return JSON.stringify({ steps: results, listening: document.listening() });
 }
 
 // ---- Job 1102: a suggested todo, added as a line of its own ----

@@ -73,9 +73,9 @@ public sealed record InlineImage
 /// <see cref="LinkClicked"/>, <see cref="PersonClicked"/>, <see cref="DirtyChanged"/>, <see cref="FilesDropped"/>,
 /// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="ImageDeleteAsked"/>,
 /// <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/>,
-/// <see cref="Changed"/>, (job 836) <see cref="ViewportWidthChanged"/>, (job 1012) <see cref="WorkItemHovered"/> and (job 583, from
-/// <c>wwwroot/titlebar/titlebar.js</c>) <see cref="TitleBarChanged"/>, and the component decides what to open, show or
-/// store.
+/// <see cref="Changed"/>, (job 836) <see cref="ViewportWidthChanged"/>, (job 1012) <see cref="WorkItemHovered"/>,
+/// (job 1116) <see cref="RewritePicked"/> and (job 583, from <c>wwwroot/titlebar/titlebar.js</c>)
+/// <see cref="TitleBarChanged"/>, and the component decides what to open, show or store.
 /// </summary>
 internal sealed class EditorInterop
 {
@@ -207,6 +207,12 @@ internal sealed class EditorInterop
     /// editor (job 1012), only for 1 to 999999999; the component looks up its Azure DevOps status for the tip.
     /// </summary>
     public event Func<int, Task>? WorkItemHovered;
+
+    /// <summary>
+    /// Raised with the kind picked in the rewrite popup (job 1116), only for the names <see cref="AiRewrite.KindOf"/>
+    /// knows; the component asks about the request.
+    /// </summary>
+    public event Func<string, Task>? RewritePicked;
 
     /// <summary>
     /// Answers the picker's query (job 349): the matching decisions as (label, reference, headline, open). Set by the
@@ -380,6 +386,24 @@ internal sealed class EditorInterop
             "ContextEditor.setGlossary",
             element,
             System.Text.Json.JsonSerializer.Serialize(terms.Select(t => new[] { t.Term, t.Title }).ToList()));
+
+    /// <summary>
+    /// Turns the editor's rewrite popup on or off (job 1116); a new editor starts with it off. Draws only: no text, dirty
+    /// state or undo step changes.
+    /// </summary>
+    public ValueTask<bool> SetRewriteAsync(ElementReference element, bool on) =>
+        js.InvokeAsync<bool>("ContextEditor.setRewrite", element, on);
+
+    /// <summary>The selected passage as Markdown, unsaved edits included (job 1116); empty when there is none.</summary>
+    public ValueTask<string> RewriteSelectionAsync(ElementReference element) =>
+        js.InvokeAsync<string>("ContextEditor.rewriteSelection", element);
+
+    /// <summary>
+    /// Job 1116: replaces the selected passage with the Markdown <paramref name="rewrite"/> as one undo step. False,
+    /// changing nothing, when the passage is no longer <paramref name="passage"/> or text outside it would change.
+    /// </summary>
+    public ValueTask<bool> ReplaceSelectionAsync(ElementReference element, string passage, string rewrite) =>
+        js.InvokeAsync<bool>("ContextEditor.replaceSelection", element, passage, rewrite);
 
     /// <summary>
     /// Turns the editor's work item hover on or off (job 1012): on draws every <c>#&lt;n&gt;</c> and <c>AB#&lt;n&gt;</c>
@@ -592,6 +616,14 @@ internal sealed class EditorInterop
     [JSInvokable]
     public Task OnWorkItemHover(int item) =>
         item >= 1 && item <= 999999999 ? WorkItemHovered?.Invoke(item) ?? Task.CompletedTask : Task.CompletedTask;
+
+    /// <summary>
+    /// Called by the editor when a button of the rewrite popup was picked (job 1116). Only raises
+    /// <see cref="RewritePicked"/>, and only for a known kind.
+    /// </summary>
+    [JSInvokable]
+    public Task OnRewrite(string kind) =>
+        AiRewrite.KindOf(kind) is not null ? RewritePicked?.Invoke(kind) ?? Task.CompletedTask : Task.CompletedTask;
 
     /// <summary>Called by the editor on every change of its text.</summary>
     [JSInvokable]

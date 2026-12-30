@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
 
 namespace Context.Tests;
@@ -15,7 +16,9 @@ namespace Context.Tests;
 /// editor's text when that is set, else false. appendSummary (job 1096) answers true and is recorded
 /// (<see cref="Summaries"/>); it changes no text here. addTodoLine (job 1102) is the same
 /// (<see cref="TodoLines"/>). setWorkItemHover and setWorkItemTip (job 1012) return true and are recorded
-/// (<see cref="WorkItemHovers"/>, <see cref="WorkItemTips"/>).
+/// (<see cref="WorkItemHovers"/>, <see cref="WorkItemTips"/>). setRewrite (job 1116) returns true and is recorded
+/// (<see cref="Rewrites"/>); rewriteSelection answers <see cref="Passage"/>; replaceSelection returns true and is
+/// recorded (<see cref="Replacements"/>); it changes no text here.
 /// </summary>
 internal sealed class EditorJs
 {
@@ -63,6 +66,9 @@ internal sealed class EditorJs
         js.Setup<string>("ContextEditor.copyToClipboard", _ => true).SetResult("Copied");
         js.Setup<bool>("ContextEditor.setGlossary", _ => true).SetResult(true);
         js.Setup<bool>("ContextEditor.setWorkItemHover", _ => true).SetResult(true);
+        js.Setup<bool>("ContextEditor.setRewrite", _ => true).SetResult(true);
+        js.Setup<bool>("ContextEditor.replaceSelection", _ => true).SetResult(true);
+        Passage(string.Empty);
         js.Setup<bool>("ContextEditor.setWorkItemTip", _ => true).SetResult(true);
         Selected = string.Empty;
         EscapeCleanup = NothingToClean;
@@ -150,6 +156,18 @@ internal sealed class EditorJs
     /// <summary>The values passed to <c>ContextEditor.setWorkItemHover</c> so far, in order (job 1012).</summary>
     public IReadOnlyList<bool> WorkItemHovers() =>
         Calls("ContextEditor.setWorkItemHover").Select(c => (bool)c.Arguments[1]!).ToList();
+
+    /// <summary>The (editor element id, on) of each <c>ContextEditor.setRewrite</c> so far, in order (job 1116).</summary>
+    public IReadOnlyList<(string Editor, bool On)> Rewrites() =>
+        Calls("ContextEditor.setRewrite").Select(c => (((ElementReference)c.Arguments[0]!).Id, (bool)c.Arguments[1]!)).ToList();
+
+    /// <summary>What <c>ContextEditor.rewriteSelection</c> answers from now on (job 1116).</summary>
+    public void Passage(string markdown) =>
+        js.Setup<string>("ContextEditor.rewriteSelection", _ => true).SetResult(markdown);
+
+    /// <summary>The (passage, rewrite) passed to <c>ContextEditor.replaceSelection</c> so far (job 1116).</summary>
+    public IReadOnlyList<(string Passage, string Rewrite)> Replacements() =>
+        Calls("ContextEditor.replaceSelection").Select(c => ((string)c.Arguments[1]!, (string)c.Arguments[2]!)).ToList();
 
     /// <summary>The (item, text, failed) tips passed to <c>ContextEditor.setWorkItemTip</c> so far, in order (job 1012).</summary>
     public IReadOnlyList<(int Item, string Text, bool Failed)> WorkItemTips() =>

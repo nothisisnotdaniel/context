@@ -1213,6 +1213,75 @@ input[type="checkbox"]:disabled {
     outline-offset: 2px;
 }
 
+/* Job 1116: a passage beside its AI rewrite, each in a box that scrolls like the text of an AI request; below each other
+   in a narrow window. */
+.dialog.rewrite-dialog {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 16px);
+    max-width: min(900px, 90vw);
+    width: min(900px, 90vw);
+}
+
+.dialog.rewrite-dialog > .question,
+.dialog.rewrite-dialog > .dialog-buttons {
+    flex: none;
+}
+
+.dialog > .ai-rewrite {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    margin: 0 0 12px;
+    min-height: 0;
+}
+
+.dialog .ai-rewrite p {
+    flex: none;
+    margin: 0 0 6px;
+}
+
+.dialog .ai-rewrite-sides {
+    display: grid;
+    flex: 0 1 auto;
+    gap: 12px;
+    grid-auto-rows: minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+    min-height: 0;
+}
+
+.dialog .ai-rewrite-side {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+}
+
+.dialog .ai-rewrite-label {
+    font-weight: 600;
+}
+
+.dialog .ai-rewrite-text {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    flex: 1 1 auto;
+    max-height: 50vh;
+    min-height: 0;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding: 8px 10px;
+    white-space: pre-wrap;
+}
+
+.dialog .ai-rewrite-text:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+.dialog .ai-rewrite .ai-rewrite-problem {
+    margin: 12px 0 0;
+}
+
 .dialog .ai-summary-lines {
     white-space: pre-wrap;
 }
