@@ -2322,13 +2322,19 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(source, @"https?://"));
         Assert.Single(Regex.Matches(source, @"new GithubSource\("));
         Assert.Contains("new GithubSource(Repository, null, prereleases)", source, StringComparison.Ordinal);
-        // 1099 AC-6: only a proper release on macOS reads GitHub's address of the latest proper release.
+        // 1099 AC-6, 1121 AC-1: every proper release, on Windows and on macOS, reads GitHub's address of the latest
+        // proper release, and every develop build reads the list of releases. The system plays no part in the choice.
         Assert.Single(Regex.Matches(source, @"new SimpleWebSource\("));
+        Match feed = Assert.Single(Regex.Matches(
+            source.ReplaceLineEndings("\n"),
+            @"(?<=\n)    private Velopack\.Sources\.IUpdateSource Feed\(\)\n    \{\n(?<body>.*?)\n    \}\n",
+            RegexOptions.Singleline));
         Assert.Matches(
-            @"if \(OperatingSystem\.IsMacOS\(\) && !prereleases\)\s*\{\s*"
+            @"\A(?:\s*//[^\n]*\n)*\s*if \(!prereleases\)\s*\{\s*"
                 + @"return new SimpleWebSource\(Repository \+ ""/releases/latest/download/""\);\s*\}\s*"
-                + @"return new GithubSource\(Repository, null, prereleases\);",
-            source);
+                + @"return new GithubSource\(Repository, null, prereleases\);\s*\z",
+            feed.Groups["body"].Value);
+        Assert.DoesNotContain("OperatingSystem", feed.Groups["body"].Value, StringComparison.Ordinal);
         Assert.Contains("this.prereleases = prereleases;", source, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(source, @"new UpdateManager\("));
         Assert.Contains("new UpdateOptions { AllowVersionDowngrade = false }", source, StringComparison.Ordinal);

@@ -105,9 +105,8 @@ internal sealed class VelopackUpdateSource : IUpdateSource
     private Velopack.Sources.IUpdateSource Feed()
     {
         // GithubSource reads only the 10 newest releases and then drops the prereleases, so on a day with many develop
-        // builds a release copy would find nothing. GitHub points this address at the latest proper release. Windows
-        // releases still use GithubSource.
-        if (OperatingSystem.IsMacOS() && !prereleases)
+        // builds a release copy would find nothing. GitHub points this address at the latest proper release.
+        if (!prereleases)
         {
             return new SimpleWebSource(Repository + "/releases/latest/download/");
         }

@@ -1675,6 +1675,12 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData("`https://github.com/nothisisnotdaniel/context/releases/latest/download/`")]
     [InlineData("reads only the 10 newest releases")]
     [InlineData("since job 1099 a release copy as well")]
+    // 1121 AC-3, AC-6: the Windows lookup and the one-time manual install.
+    [InlineData("a proper release on Windows reads its feed (`releases.win.json`) and package from the address of the latest proper release")]
+    [InlineData("**Where a copy looks (macOS and Windows):**")]
+    [InlineData("a Windows release made before job 1121 still has the old lookup")]
+    [InlineData("it can miss the next release once ten newer develop builds exist")]
+    [InlineData("Then install `Setup.exe` of that release once by hand; later updates come on their own.")]
     [InlineData("macOS may ask again for permissions after an update")]
     [InlineData("the Keychain, screen recording and changing other apps")]
     [InlineData("can run code on every installed copy, on Windows and on macOS")]
@@ -1696,6 +1702,8 @@ public sealed partial class ReleaseWorkflowTests
         // 1099: the old rule is gone.
         Assert.DoesNotContain("A proper macOS release never updates itself", entry, StringComparison.Ordinal);
         Assert.DoesNotContain("On macOS only develop copies update", entry, StringComparison.Ordinal);
+        // 1121 AC-6: the direct address is no longer only for macOS releases.
+        Assert.DoesNotContain("release copy on macOS reads", entry, StringComparison.Ordinal);
         Assert.DoesNotContain("the only workflow", text, StringComparison.Ordinal);
         Assert.DoesNotContain("there is no desktop build", text, StringComparison.Ordinal);
         Assert.DoesNotContain("console app only", text, StringComparison.Ordinal);
