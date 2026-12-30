@@ -336,6 +336,8 @@ public sealed class AiTodoSuggestionsTests
     [Theory]
     [InlineData("!d Use Postgres", true)]
     [InlineData("!d", true)]
+    [InlineData("?d Use Postgres", true)]
+    [InlineData("?d", true)]
     [InlineData("Call Bob [=>Home]", true)]
     [InlineData("Look at ![x](a.png)", true)]
     [InlineData("Call Bob #private", true)]
@@ -347,6 +349,7 @@ public sealed class AiTodoSuggestionsTests
     [InlineData("Read [this](https://example.com) and [[Plan]]", false)]
     [InlineData("Ask @[Anna Berg]!", false)]
     [InlineData("Rent is due: Monday, not !d", false)]
+    [InlineData("Rent is due: Monday, not ?d", false)]
     public void HasNoteMarker_OnlyTheMarkers(string text, bool marker) =>
         Assert.Equal(marker, AiTodoSuggestions.HasNoteMarker(text));
 

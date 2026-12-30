@@ -651,13 +651,17 @@ internal sealed class DesktopFixture : IDisposable
 
     /// <summary>
     /// Writes <c>decision-folder.json</c> with <paramref name="prefix"/>, <see cref="DecisionFolderGuid"/> and
-    /// <paramref name="migrated"/> (job 349), so no test draws a random prefix.
+    /// <paramref name="migrated"/> (job 349), so no test draws a random prefix, and a matching
+    /// <c>decision-numbers.json</c> (job 1110), without which the folder would take a new prefix.
     /// </summary>
-    public void WriteDecisionFolder(string prefix = "ab12", bool migrated = true) =>
+    public void WriteDecisionFolder(string prefix = "ab12", bool migrated = true)
+    {
         WriteFile(
             DecisionFolder.FileName,
             "{\"prefix\":\"" + prefix + "\",\"guid\":\"" + DecisionFolderGuid.ToString("D") + "\",\"migrated\":"
                 + (migrated ? "true" : "false") + "}");
+        WriteFile(DecisionNumberFile.FileName, "{\"prefix\":\"" + prefix + "\",\"high\":0,\"used\":[],\"decided\":{}}");
+    }
 
     public void WriteFile(string relative, string text)
     {

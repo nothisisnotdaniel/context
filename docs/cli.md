@@ -48,26 +48,26 @@ Read this before you change a `context` command, its output, its exit codes or i
   per hit, both through `OneLine`, exit 0, no hits no output; blank is the usage error `Type: context search <text>.`
   before the folder is read; too short `Type at least 3 characters to search.`, too long `Search text can be at most
   200 characters.`, bad db `Can't read context.db.`, all exit 1),
-  `decisions [--full] [tag...]` (jobs 180, 343, 349, see Decision log: arguments other than `--full` (any case) joined
-  with one space as the tag; per decision `<yyyy-MM-dd>\t<#!d1234, #!dab12-1234 or empty>\t<note name>\t<people joined
-  ", ">\t<headline>`, each through `OneLine`, `--full` the whole text instead of the headline, exit 0, none no output),
-  `decisions <reference>` (job 349: `1234`, `#!d1234`, `ab12-1234` or `#!dab12-1234`, any case; prints `#!d<ref>`,
-  `Note: <name>`, `Date: <date>`, `People: …`, `Also in: <notes joined ", ">` when there are copies, a blank line, then
-  each text line through `OneLine`, exit 0; an unknown one `No decision #!d<ref>.`, exit 1). A reference mixed with
-  other arguments, or an invalid tag, is the usage error `Type: context decisions [--full] [tag] or context decisions
+  `decisions [--full] [tag...]` (jobs 180, 343, 349, see Decision log; job 1110: decided ones only, no `?d` question:
+  arguments other than `--full` (any case) joined with one space as the tag; per decision
+  `<yyyy-MM-dd>\t<#!d1234, #!dab12-1234 or empty>\t<note name>\t<people joined ", ">\t<headline>`, each through
+  `OneLine`, `--full` the whole text instead of the headline, exit 0, none no output), `decisions <reference>` (job 349:
+  `1234`, `#!d1234`, `ab12-1234` or `#!dab12-1234`, any case; prints `#!d<ref>`, `Note: <name>`, `Date: <date>`,
+  `People: …`, `Also in: <notes joined ", ">` when there are copies, a blank line, then each text line through
+  `OneLine`, exit 0; an unknown one or an open question `No decision #!d<ref>.`, exit 1). A reference mixed with other
+  arguments, or an invalid tag, is the usage error `Type: context decisions [--full] [tag] or context decisions
   <reference>.` before the folder is read; bad db `Can't read context.db.`, exit 1; `--json` is a usage error;
   `decisions` creates a missing `decision-folder.json`), `capture`, `dayend`, `new` and `import` number the written
-  note's `!d` markers (job 349, see Decision log),
-  `dayend [today|yyyy-MM-dd]` (job 171, see Day's end: `DayEnd.CloseDay` for today or that day, printing
-  `Updated <D>.` and `Moved <n> todo(s) to <D+1>.`, exit 0; a sensitive D or D+1 note `Cli.SensitiveText`, a bad
-  `todos.json` `Can't read todos.json.`, a failed write `Can't write <name>.`, all stderr only, exit 1; any other or a
-  second argument, or `--json`, is a usage error before the folder is read; never reads or writes `settings.json`),
-  `standup` (job 265, see Standup: prints `Standup.Compose` for today and exits 0 after the usual migrate; a bad
-  `todos.json` still prints the text with its `- Can't read todos.json.` lines, writes `Can't read todos.json.` to
-  stderr and exits 1; a calendar that throws while it is read (job 958) prints the text with `- Can't read the
-  calendar.` in place of the appointment lines, writes `Can't read the calendar.` to stderr (after the todos line when
-  both apply) and exits 1, never with the exception's text; any argument, `--json` too, is the usage error `Type: context standup.` before the folder is
-  read; writes nothing apart from the migrate),
+  note's `!d` and `?d` markers (jobs 349, 1110, see Decision log), `dayend [today|yyyy-MM-dd]` (job 171, see Day's end:
+  `DayEnd.CloseDay` for today or that day, printing `Updated <D>.` and `Moved <n> todo(s) to <D+1>.`, exit 0; a
+  sensitive D or D+1 note `Cli.SensitiveText`, a bad `todos.json` `Can't read todos.json.`, a failed write `Can't write
+  <name>.`, all stderr only, exit 1; any other or a second argument, or `--json`, is a usage error before the folder is
+  read; never reads or writes `settings.json`), `standup` (job 265, see Standup: prints `Standup.Compose` for today and
+  exits 0 after the usual migrate; a bad `todos.json` still prints the text with its `- Can't read todos.json.` lines,
+  writes `Can't read todos.json.` to stderr and exits 1; a calendar that throws while it is read (job 958) prints the
+  text with `- Can't read the calendar.` in place of the appointment lines, writes `Can't read the calendar.` to stderr
+  (after the todos line when both apply) and exits 1, never with the exception's text; any argument, `--json` too, is
+  the usage error `Type: context standup.` before the folder is read; writes nothing apart from the migrate),
   `meeting [<n>|<H:mm>|<title...>]` (job 167, see Meeting note: prints the note like `note show`,
   creating it first; `MeetingNote.Select` picks: no argument (or a blank one) the running timed appointment, else the
   next timed one today (`There is no current or next appointment today.`); a single all-digits argument is number `n`

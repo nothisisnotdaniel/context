@@ -119,7 +119,6 @@ public sealed class DecisionNumberingTests : IDisposable
     [InlineData("# Plan\nno decision here\n", true)]
     [InlineData("# Plan\n!d ship it\n", false)]
     [InlineData("# Plan\ndecision-folder:: 11111111-2222-3333-4444-555555555555\n!d ab12-1 ship it\n", true)]
-    [InlineData("# Plan\ndecision-folder:: 99999999-2222-3333-4444-555555555555\n!d ship it\n", true)]
     public void NumberWritten_NothingChanged_KeepsNoVersion(string text, bool withFolder)
     {
         Write("Plan", text);
@@ -130,6 +129,22 @@ public sealed class DecisionNumberingTests : IDisposable
         Assert.Equal(before, Bytes("Plan"));
         Assert.Empty(history.Versions(Note("Plan")));
         Assert.False(Directory.Exists(Path.Combine(root, NoteHistory.FolderName, "Plan")));
+    }
+
+    // 1110 AC-10: another graph's note is numbered with this folder's prefix, its folder line stays the only one, and
+    // one version holds the bytes from before.
+    [Fact]
+    public void NumberWritten_OtherGraphsNote_Numbered_LineStays()
+    {
+        Write("Plan", "# Plan\ndecision-folder:: 99999999-2222-3333-4444-555555555555\n!d ship it\n");
+        byte[] before = Bytes("Plan");
+
+        Assert.True(DecisionNumbering.NumberWritten(index, store, history, () => folder, "Plan", out _));
+
+        Assert.Equal("# Plan\ndecision-folder:: 99999999-2222-3333-4444-555555555555\n!d ab12-1 ship it\n", Read("Plan"));
+        NoteVersion version = Assert.Single(history.Versions(Note("Plan")));
+        Assert.True(history.TryRead(Note("Plan"), version.Id, out byte[]? kept));
+        Assert.Equal(before, kept);
     }
 
     // 351 AC-3: when the history can't be kept (.history/Plan is a file), nothing is written and nothing throws.

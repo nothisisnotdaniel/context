@@ -209,6 +209,37 @@ img.ProseMirror-separator {
   top: calc(1.5em - 0.2em);
 }
 
+/* 1110: an option's pro ("- + x") and con ("- - x") are a list that starts a bullet: one sign, + or \2212, in place of
+   that bullet's dot and its own. */
+.note-editor-body ul.pro,
+.note-editor-body ul.con {
+  margin: 0;
+  padding-left: 0;
+}
+
+.note-editor-body ul.pro > li::before,
+.note-editor-body ul.con > li::before {
+  background: none;
+  border-radius: 0;
+  content: "+";
+  font-weight: 700;
+  height: auto;
+  left: -17px;
+  top: 0;
+  width: auto;
+}
+
+.note-editor-body ul.con > li::before {
+  content: "\2212";
+}
+
+.note-editor-body ul > li:has(> div > ul.pro:first-child)::before,
+.note-editor-body ul > li:has(> div > ul.con:first-child)::before,
+.note-editor-body ul > li:has(> div > ul.pro:first-child)::after,
+.note-editor-body ul > li:has(> div > ul.con:first-child)::after {
+  content: none;
+}
+
 .note-editor-body li > div > h2:first-child,
 .note-editor-body li > div > h3:first-child {
   margin-top: 0;

@@ -15,6 +15,9 @@ Every regular file under the data folder's real path, dot folders included (`.at
 - in the root: `calendar-link.txt` and `calendar-link.ics` (the link is a bearer secret), `context.db` and
   `context.db-*` (made again), `graphs.json`, `.todos.lock`, `.ai-costs.lock` (job 1094; the cost log
   `ai-costs.jsonl` itself goes in), and the folders `.desktop/`, `.logs/` and `.tmp/`;
+- in the root also `decision-numbers.json` (job 1110): an old counter would look valid after a restore and give numbers
+  twice. Without it the restored graph takes a new decision prefix and keeps the old one as an earlier one (see Open
+  questions in `docs/tags.md`);
 - `.migrations/todo-logseq-backup/`: old plain note copies. The marker files in `.migrations/` go in; without them a
   restored graph would convert its checkboxes again;
 - at any level: names that start with `.` and end with `.tmp`, `.tmp.md` or `.reserved` (files of a write in flight,
@@ -24,6 +27,13 @@ Every regular file under the data folder's real path, dot folders included (`.at
 
 **Everything not on this list goes in.** A new file in the data folder that holds a secret, or that must not be
 restored, has to be added to `GraphBackup`'s lists, to this list and to `GraphBackupTests` in the same change.
+
+## A folder put back without Context
+
+Context can't notice when a data folder is put back or copied by something else (Finder, Time Machine, file sync): its
+old `decision-numbers.json` and `context.db` come along and look valid, so decision numbers given since then can be
+given again. Delete both files in that folder before Context starts. Context then takes a new decision prefix; the notes
+and the references in them stay as they are.
 
 ## Writing
 

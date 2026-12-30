@@ -47,6 +47,8 @@ public sealed class DecisionsViewTests : IDisposable
         if (!File.Exists(file))
         {
             File.WriteAllText(file, "{\"prefix\":\"ab12\",\"guid\":\"11111111-2222-3333-4444-555555555555\",\"migrated\":true}");
+            File.WriteAllText(
+                Path.Combine(root, DecisionNumberFile.FileName), "{\"prefix\":\"ab12\",\"high\":0,\"used\":[],\"decided\":{}}");
         }
     }
 

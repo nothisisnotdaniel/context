@@ -8,7 +8,7 @@ internal enum DecisionsViewKind
     /// <summary><see cref="DecisionsView.Decisions"/> holds the decisions (never empty then).</summary>
     Found,
 
-    /// <summary>No note (with the tag, when one was given) has a decision.</summary>
+    /// <summary>No note (with the tag, when one was given) has a decision; there can be open questions.</summary>
     NoDecisions,
 
     /// <summary>The tag is no valid tag: nothing was read.</summary>
@@ -19,8 +19,8 @@ internal enum DecisionsViewKind
 }
 
 /// <summary>
-/// One <c>!d</c> decision paragraph of a note (jobs 343, 349), with its day, the people mentioned in it, its label and
-/// the other places that hold a copy of it.
+/// One <c>!d</c> decision or <c>?d</c> open question (job 1110) paragraph of a note (jobs 343, 349), with its day, the
+/// people mentioned in it, its label, the other places that hold a copy of it and, for a question, its options.
 /// </summary>
 internal sealed record Decision
 {
@@ -45,13 +45,19 @@ internal sealed record Decision
     }
 
     /// <summary>
-    /// How the decision is named (job 349): <c>1234</c> for the own folder's, <c>ab12-1234</c> for another prefix (the
-    /// alias for a clash); <c>null</c> without a number.
+    /// How the decision is named (job 349): <c>1234</c> for the own folder's current prefix, <c>ab12-1234</c> for an
+    /// earlier one (job 1110) and another folder's (the alias for a clash); <c>null</c> without a number.
     /// </summary>
     public string? Label { get; }
 
     /// <summary>The reference that points at it: <c>#!d</c> plus <see cref="Label"/>; <c>null</c> without a number.</summary>
     public string? Reference => Label is null ? null : DecisionParser.Token + Label;
+
+    /// <summary>Whether it is an open question (<see cref="IndexedDecision.Open"/>).</summary>
+    public bool Open { get; init; }
+
+    /// <summary>An open question's options (raw).</summary>
+    public DecisionOptions Options { get; init; } = DecisionOptions.None;
 
     /// <summary>The other (note, 1-based line) places that hold the same number with the same text (copies).</summary>
     public IReadOnlyList<(string Note, int Line)> Places { get; }
@@ -119,6 +125,12 @@ internal sealed record DecisionsView
     public IReadOnlyList<Decision> Decisions { get; }
 
     /// <summary>
+    /// The open questions (job 1110), in the same order; they never decide <see cref="Kind"/>, which tells about the
+    /// decisions.
+    /// </summary>
+    public IReadOnlyList<Decision> Questions { get; init; } = [];
+
+    /// <summary>
     /// Normalizes a typed tag filter (<see cref="TagIndex.NormalizeTag"/>): <c>true</c> with an empty
     /// <paramref name="normalized"/> for a blank one (no filter), <c>true</c> for a valid tag, <c>false</c> when the
     /// result is no tag by <see cref="TagParser.NormalizeBracket"/> (for example <c>#1x</c> or <c>#</c>).
@@ -142,8 +154,9 @@ internal sealed record DecisionsView
     }
 
     /// <summary>
-    /// Checks the tag (<c>InvalidTag</c> without opening the index), then syncs the index and lists the decisions
-    /// (<see cref="TagIndex.Decisions"/>), dated, with their people resolved through <see cref="TagIndex.Aliases"/>.
+    /// Checks the tag (<c>InvalidTag</c> without opening the index), then syncs the index and lists the decisions and,
+    /// apart from them, the open questions (<see cref="TagIndex.Decisions"/>), dated, with their people resolved
+    /// through <see cref="TagIndex.Aliases"/>.
     /// Never throws for an unreadable index.
     /// </summary>
     public static DecisionsView Build(TagIndex index, NoteStore store, string tag, TimeZoneInfo zone)
@@ -159,15 +172,16 @@ internal sealed record DecisionsView
             IReadOnlyList<IndexedDecision> rows = index.Decisions(wanted.Length == 0 ? null : wanted);
             PersonAliases aliases = rows.Count == 0 ? PersonAliases.Empty : index.Aliases();
             string? own = rows.Count == 0 ? null : index.OwnPrefix;
-            List<Decision> decisions = rows
+            ILookup<bool, Decision> found = rows
                 .Select(r => ToDecision(r, aliases, zone, own))
                 .OrderByDescending(d => d.Date)
                 .ThenBy(d => d.Note, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(d => d.Note, StringComparer.Ordinal)
                 .ThenBy(d => d.Line)
-                .ToList();
+                .ToLookup(d => d.Open);
+            List<Decision> decisions = [.. found[false]];
             DecisionsViewKind kind = decisions.Count == 0 ? DecisionsViewKind.NoDecisions : DecisionsViewKind.Found;
-            return new DecisionsView(kind, wanted, decisions);
+            return new DecisionsView(kind, wanted, decisions) { Questions = [.. found[true]] };
         }
         catch (TagIndexException)
         {
@@ -177,23 +191,26 @@ internal sealed record DecisionsView
 
     /// <summary>
     /// Syncs the index and finds the decision <paramref name="reference"/> points at as its owner holds it
-    /// (<see cref="TagIndex.DecisionByKey"/>; no prefix is the own folder's): <c>Found</c> with that one decision,
-    /// <c>NoDecisions</c> when no readable owner holds it (or the own prefix can't be read for a plain number),
-    /// <c>IndexUnreadable</c>. Never throws for an unreadable index.
+    /// (<see cref="TagIndex.DecisionByReference"/>; no prefix is the own folder's): <c>Found</c> with that one decision,
+    /// <c>NoDecisions</c> when no readable owner holds it (or the own prefix can't be read for a plain number) and, with
+    /// the question in <see cref="Questions"/>, when it is still open, <c>IndexUnreadable</c>. Never throws for an
+    /// unreadable index.
     /// </summary>
     public static DecisionsView Find(TagIndex index, NoteStore store, DecisionRef reference, TimeZoneInfo zone)
     {
         try
         {
             index.Sync(store);
-            string? own = index.OwnPrefix;
-            string? prefix = reference.Prefix ?? own;
-            if (prefix is null || index.DecisionByKey(prefix, reference.Number) is not { } row)
+            DecisionFolder? folder = index.OwnFolder;
+            if (index.DecisionByReference(reference, folder) is not { } row)
             {
                 return new DecisionsView(DecisionsViewKind.NoDecisions, string.Empty, []);
             }
 
-            return new DecisionsView(DecisionsViewKind.Found, string.Empty, [ToDecision(row, index.Aliases(), zone, own)]);
+            Decision decision = ToDecision(row, index.Aliases(), zone, folder?.Prefix);
+            return decision.Open
+                ? new DecisionsView(DecisionsViewKind.NoDecisions, string.Empty, []) { Questions = [decision] }
+                : new DecisionsView(DecisionsViewKind.Found, string.Empty, [decision]);
         }
         catch (TagIndexException)
         {
@@ -210,9 +227,13 @@ internal sealed record DecisionsView
             row.Text,
             PeopleOf(row.Text, aliases),
             row.Number is int n ? LabelOf(row.Prefix, n, own) : null,
-            row.Places);
+            row.Places)
+        {
+            Open = row.Open,
+            Options = row.Options,
+        };
 
-    /// <summary>A key's label (job 349): the number alone for the own prefix, else <c>&lt;prefix&gt;-&lt;n&gt;</c>.</summary>
+    /// <summary>A key's label (job 349): the number alone for the own current prefix, else <c>&lt;prefix&gt;-&lt;n&gt;</c>.</summary>
     public static string LabelOf(string? prefix, int number, string? own) =>
         DecisionParser.Label(prefix is null || prefix == own ? null : prefix, number);
 

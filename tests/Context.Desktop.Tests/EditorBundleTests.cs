@@ -2533,6 +2533,19 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.DoesNotContain("prefers-color-scheme", frameBundle, StringComparison.Ordinal);
     }
 
+    // 1110 AC-15: an edit elsewhere in the note keeps every pro and con of a question as it was written.
+    [Fact]
+    public void Typed_ElsewhereInTheNote_KeepsProsAndCons()
+    {
+        const string Question = "?d ab12-42 Which database?\n\n- Postgres\n  - + we know it\n  - - needs a server\n"
+            + "- SQLite\n  - + no server\n  - - one writer\n\n";
+
+        Assert.Equal(Question + "Other text, edited\n", TypedAt(Question + "Other text⟦\n", ", edited"));
+        Assert.Equal(
+            Question.Replace("know it", "know it well", StringComparison.Ordinal),
+            TypedAt(Question.Replace("know it", "know it⟦", StringComparison.Ordinal), " well").TrimEnd('\n') + "\n\n");
+    }
+
     private string TypedAt(string markdown, string typed) =>
         JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.typedAtMarkdown({Js(markdown)}, {Js(typed)})"))!;
 

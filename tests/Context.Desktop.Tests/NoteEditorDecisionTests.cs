@@ -43,7 +43,7 @@ public sealed class NoteEditorDecisionTests : IDisposable
         Bar.WaitForAssertion(() => Assert.Equal("Saved.", data.StatusBar.Text), Wait);
         string saved = $"# Plan\n{Line}\n\n!d ab12-1 one\n";
         Assert.Equal(saved, File.ReadAllText(PlanPath));
-        Assert.Equal([("{\"set\":[[0,null,\"ab12-1\"]],\"folder\":\"" + Guid + "\"}", saved)], js.DecisionEdits());
+        Assert.Equal([("{\"set\":[[0,null,\"ab12-1\"]],\"decide\":[],\"folder\":\"" + Guid + "\"}", saved)], js.DecisionEdits());
         Assert.Empty(js.Calls("ContextEditor.markCleanIf"));
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("span.dirty-dot")), Wait);
         Assert.False(await cut.InvokeAsync(() => cut.Instance.IsDirtyAsync()));
@@ -86,7 +86,7 @@ public sealed class NoteEditorDecisionTests : IDisposable
 
         await Render("Plan");
 
-        Assert.Equal(["{\"own\":\"ab12\",\"alias\":null}"], js.DecisionPrefixes());
+        Assert.Equal(["{\"own\":\"ab12\",\"aliases\":[]}"], js.DecisionPrefixes());
     }
 
     // 349 AC-7 (343 AC-8): after mount the editor's references are looked up: a known one gets its headline (one line),
@@ -216,32 +216,113 @@ public sealed class NoteEditorDecisionTests : IDisposable
         Bar.WaitForAssertion(() => Assert.Equal(status, data.StatusBar.Text), Wait);
     }
 
-    // 349 AC-4, AC-3: a save of another folder's note or one that ran out of numbers says so in red after the saved
-    // text; the note is saved as typed either way.
+    // 349 AC-3: a save that ran out of numbers says so in red after the saved text; the note is saved as typed.
     [Fact]
-    public async Task Save_ForeignOrRanOut_RedNotice()
+    public async Task Save_RanOut_RedNotice()
     {
-        string foreign = "decision-folder:: 99999999-8888-7777-6666-555555555555";
-        data.WriteNote("Plan", $"# Plan\n{foreign}\n");
+        data.WriteNote("Plan", "# Plan\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<NoteEditor> cut = await Render("Plan");
+        Assert.Equal(1, new TagIndex(data.Root).ReserveDecisionNumbers("ab12", DecisionParser.MaxNumber));
 
-        await js.Change(cut, $"# Plan\n{foreign}\n\n!d hold\n");
-        data.AutoSave.Elapse();
-
-        Bar.WaitForAssertion(() => Assert.Equal(
-            "Saved. " + DesktopActions.DecisionForeignText, data.StatusBar.Text), Wait);
-        Assert.Equal("red", data.StatusBar.Css);
-        Assert.Equal($"# Plan\n{foreign}\n\n!d hold\n", File.ReadAllText(PlanPath));
-
-        TagIndex index = new TagIndex(data.Root);
-        Assert.Equal(1, index.ReserveDecisionNumbers("ab12", DecisionParser.MaxNumber));
         await js.Change(cut, "# Plan\n\n!d new\n");
         data.AutoSave.Elapse();
 
-        cut.WaitForAssertion(() => Assert.StartsWith(
-            "Saved. " + DesktopActions.DecisionNumbersRanOutText, data.StatusBar.Text, StringComparison.Ordinal), Wait);
+        Bar.WaitForAssertion(() => Assert.Equal("Saved. " + DesktopActions.DecisionNumbersRanOutText, data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
         Assert.Equal("# Plan\n\n!d new\n", File.ReadAllText(PlanPath));
+    }
+
+    // 1110 AC-10: a save numbers another graph's note, replays only the numbers (no folder line) and shows no notice.
+    [Fact]
+    public async Task Save_OtherGraphsNote_Numbered_LineStays()
+    {
+        const string Foreign = "decision-folder:: 99999999-8888-7777-6666-555555555555";
+        data.WriteNote("Plan", $"# Plan\n{Foreign}\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await Render("Plan");
+
+        await js.Change(cut, $"# Plan\n{Foreign}\n\n!d hold\n\n?d zz99-4 theirs\n");
+        data.AutoSave.Elapse();
+
+        Bar.WaitForAssertion(() => Assert.Equal("Saved.", data.StatusBar.Text), Wait);
+        string saved = $"# Plan\n{Foreign}\n\n!d ab12-1 hold\n\n?d zz99-4 theirs\n";
+        Assert.Equal(saved, File.ReadAllText(PlanPath));
+        Assert.Equal([("{\"set\":[[0,null,\"ab12-1\"]],\"decide\":[],\"folder\":null}", saved)], js.DecisionEdits());
+    }
+
+    // 1110 AC-11: a decided number saved as a question is a decision again in the file and on the page, and the status
+    // bar says so.
+    [Fact]
+    public async Task Save_DecidedAsQuestion_DecisionAgain_Notice()
+    {
+        data.WriteNote("Plan", $"# Plan\n{Line}\n\n!d ab12-42 ship\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await Render("Plan");
+
+        await js.Change(cut, $"# Plan\n{Line}\n\n?d ab12-42 ship?\n");
+        data.AutoSave.Elapse();
+
+        Bar.WaitForAssertion(() => Assert.Equal(
+            "Saved. ab12-42 is already decided, so it is !d again. Write a new question to change it.", data.StatusBar.Text), Wait);
+        Assert.Equal("accent", data.StatusBar.Css);
+        string saved = $"# Plan\n{Line}\n\n!d ab12-42 ship?\n";
+        Assert.Equal(saved, File.ReadAllText(PlanPath));
+        Assert.Equal([("{\"set\":[],\"decide\":[[0,\"ab12-42\"]],\"folder\":null}", saved)], js.DecisionEdits());
+    }
+
+    // 1110 AC-11: only the marker was changed, so the repaired text is what the file holds already: nothing is written, but
+    // the editor and the status bar still get the change.
+    [Fact]
+    public async Task Save_OnlyMarkerReopened_EditorRepaired_FileUntouched()
+    {
+        string saved = $"# Plan\n{Line}\n\n!d ab12-42 ship\n";
+        data.WriteNote("Plan", saved);
+        DateTime written = File.GetLastWriteTimeUtc(PlanPath);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await Render("Plan");
+
+        await js.Change(cut, $"# Plan\n{Line}\n\n?d ab12-42 ship\n");
+        data.AutoSave.Elapse();
+
+        Bar.WaitForAssertion(() => Assert.Equal(
+            "Saved. ab12-42 is already decided, so it is !d again. Write a new question to change it.", data.StatusBar.Text), Wait);
+        Assert.Equal([("{\"set\":[],\"decide\":[[0,\"ab12-42\"]],\"folder\":null}", saved)], js.DecisionEdits());
+        Assert.Equal((saved, written), (File.ReadAllText(PlanPath), File.GetLastWriteTimeUtc(PlanPath)));
+    }
+
+    // 1110 AC-2, AC-8, AC-17: #!dab12-0042 is number 42 for the open question and, after the change, for the decision:
+    // the title is found and the click jumps to it.
+    [Theory]
+    [InlineData("?d")]
+    [InlineData("!d")]
+    public async Task Click_LeadingZeros_JumpsBeforeAndAfterDeciding(string marker)
+    {
+        data.WriteNote("Plan", $"# Plan\n{Line}\n\n{marker} ab12-0042 ship\n\nsee #!dab12-0042\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.HasDecision("ab12-42");
+        js.SetDecisionReferences("[\"ab12-42\"]");
+        IRenderedComponent<NoteEditor> cut = await Render("Plan");
+        cut.WaitForAssertion(() => Assert.Equal(["[[\"ab12-42\",\"ship\"]]"], js.DecisionTitles()), Wait);
+        EditorInterop page = js.Page();
+
+        await cut.InvokeAsync(() => page.OnDecision("ab12-42"));
+
+        cut.WaitForAssertion(() => Assert.Equal(["ab12-42"], js.DecisionJumps()), Wait);
+        Assert.Contains($"{marker} ab12-0042", File.ReadAllText(PlanPath), StringComparison.Ordinal);
+    }
+
+    // 1110 AC-17: the picker's rows mark an open question.
+    [Fact]
+    public async Task DecisionPicks_MarksOpen()
+    {
+        data.WriteNote("Owner", $"{Line}\n?d ab12-5 ship it?\n");
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        await Render("Plan");
+
+        Assert.Equal(
+            "[{\"label\":\"5\",\"ref\":\"5\",\"headline\":\"ship it?\",\"open\":true}]", await js.Page().DecisionPicks("ship"));
     }
 
     private async Task<IRenderedComponent<NoteEditor>> Render(string name)

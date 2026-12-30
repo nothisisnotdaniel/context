@@ -523,24 +523,31 @@
                 // Nothing was edited, so the page is already clean; it is not marked clean again, so text typed while
                 // this save ran stays unsaved and its own pause saves it.
 
+                bool ranOut = result.Decisions is { Unnumbered: > 0 };
                 string savedText = auto ? "Saved." : $"Saved {DesktopText.OneLine(result.Text)}.";
                 if (TodoMove.StatusText(result.TodoMoves, out bool red) is { } moveText)
                 {
                     // Job 599: what the moves did replaces the saved line; a refusal is never silent.
                     string notice = DesktopActions.DecisionNoticeText(result.Decisions) is { } decisionNotice
                         ? " " + decisionNotice : string.Empty;
-                    ShowStatus(DesktopText.OneLine(moveText) + notice, red || notice.Length > 0 ? "red" : "accent");
+                    ShowStatus(DesktopText.OneLine(moveText) + notice, red || ranOut ? "red" : "accent");
                 }
                 else if (DesktopActions.DecisionNoticeText(result.Decisions) is { } notice)
                 {
-                    // Job 343: numbers that ran out, a clash kept or a marker removed is never silent.
-                    ShowStatus($"{savedText} {notice}", "red");
+                    // Jobs 343, 1110: numbers that ran out, or questions that are decisions again, are never silent.
+                    ShowStatus(ranOut ? $"{savedText} {notice}" : $"Saved. {notice}", ranOut ? "red" : "accent");
                 }
                 else
                 {
                     ShowStatus(savedText, auto ? "grey" : "accent");
                 }
                 await LoadOutlineAsync();
+                if (result.Decisions is { Changed: true } numbered)
+                {
+                    // The numbering may have given the folder a new prefix (job 1110).
+                    await LoadDecisionPrefixesAsync(numbered.Text);
+                }
+
                 await LoadDecisionTitlesAsync();
                 await LoadGlossaryAsync();
                 await LoadWorkItemHoverAsync();
@@ -1387,7 +1394,8 @@
         }
     }
 
-    // {"set":[[k, old or null, new]…],"folder":guid or null} (job 349): every token rebuilt from its parsed parts.
+    // {"set":[[k, old or null, new]…],"decide":[[k, token]…],"folder":guid or null} (jobs 349, 1110): every token rebuilt
+    // from its parsed parts.
     internal static string DecisionEditsJson(DecisionEdits decisions)
     {
         using MemoryStream stream = new MemoryStream();
@@ -1413,6 +1421,16 @@
             }
 
             writer.WriteEndArray();
+            writer.WriteStartArray("decide");
+            foreach (DecisionReclosed reclosed in decisions.Reclosed)
+            {
+                writer.WriteStartArray();
+                writer.WriteNumberValue(reclosed.Index);
+                writer.WriteStringValue(reclosed.Token);
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndArray();
             if (decisions.Folder is Guid folder)
             {
                 writer.WriteString("folder", folder.ToString("D"));
@@ -1428,7 +1446,7 @@
         return System.Text.Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    // Job 349: tells the page the folder's prefix (and the clash alias of this note's folder) for the Copy reference
+    // Job 349: tells the page the folder's prefix (and the clash aliases of this note's folder) for the Copy reference
     // buttons. A sensitive note gets none: its decisions are never numbered or indexed.
     private async Task LoadDecisionPrefixesAsync(string text)
     {
@@ -1441,7 +1459,7 @@
         {
             if (await State.DecisionPrefixes(text) is { } prefixes && !disposed)
             {
-                await Interop.SetDecisionPrefixesAsync(host, prefixes.Own, prefixes.Alias);
+                await Interop.SetDecisionPrefixesAsync(host, prefixes.Own, prefixes.Aliases);
             }
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)

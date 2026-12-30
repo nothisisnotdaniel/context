@@ -4770,6 +4770,33 @@ public sealed class MainTests : IDisposable
         Assert.True(cut.Find("p.decision-notice").ClassList.Contains("red"));
     }
 
+    // 1110 AC-7: decision-numbers.json can't be read: the red line shows, the file stays, and it goes once numbering works.
+    [Fact]
+    public async Task Decisions_NumbersFileUnreadable_AlertLine()
+    {
+        data.WriteDecisionFolder();
+        data.WriteNote("inbox", "# inbox\n\n?d keep it\n");
+        string path = DecisionNumberFile.PathIn(data.Root);
+        byte[] good = File.ReadAllBytes(path);
+        File.WriteAllText(path, "{broken");
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await data.Actions!.CaptureText("one");
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            "Can't read decision-numbers.json. Decisions are not numbered.",
+            cut.Find("p.decision-numbers-unreadable[role=alert]").TextContent), Wait);
+        Assert.True(cut.Find("p.decision-numbers-unreadable").ClassList.Contains("red"));
+        Assert.Equal("{broken", File.ReadAllText(path));
+        Assert.Contains("\n?d keep it\n", File.ReadAllText(Path.Combine(data.Root, "inbox.md")), StringComparison.Ordinal);
+
+        File.WriteAllBytes(path, good);
+        await data.Actions.CaptureText("two");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("p.decision-numbers-unreadable")), Wait);
+        Assert.Contains("\n?d ab12-1 keep it\n", File.ReadAllText(Path.Combine(data.Root, "inbox.md")), StringComparison.Ordinal);
+    }
+
     // 349 AC-6: a note of another folder whose markers use the own prefix gets an alias; Main shows the grey clash line
     // once (taking it marks the folder warned), Dismiss hides it, and a later Main shows it no more.
     [Fact]

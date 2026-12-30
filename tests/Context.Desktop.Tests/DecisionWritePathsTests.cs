@@ -142,6 +142,41 @@ public sealed class DecisionWritePathsTests : IDisposable
         Assert.Equal("Plan", index.DecisionByKey("ab12", 7)!.Note);
     }
 
+    // 1110 AC-1, AC-11: capture numbers a bare ?d and turns a decided number that another program reopened back.
+    [Fact]
+    public async Task CaptureText_Questions_NumberedAndReclosed()
+    {
+        data.WriteNote("inbox", "# inbox\n\n!d ab12-7 seven\n\n?d when\n");
+        await data.RefreshAsync();
+        await data.Actions!.CaptureText("one");
+        string text = ReadNote("inbox");
+        Assert.Contains("?d ab12-1 when", text, StringComparison.Ordinal);
+        data.WriteNote("inbox", text.Replace("!d ab12-7", "?d ab12-7", StringComparison.Ordinal));
+
+        await data.Actions.CaptureText("two");
+
+        Assert.Contains("!d ab12-7 seven", ReadNote("inbox"), StringComparison.Ordinal);
+        Assert.Contains("?d ab12-1 when", ReadNote("inbox"), StringComparison.Ordinal);
+    }
+
+    // 1110 AC-11: restoring a version from before the decision keeps it decided, and the result says so.
+    [Fact]
+    public async Task RestoreVersion_BeforeTheDecision_StaysDecided()
+    {
+        data.WriteNote("Plan", $"{Line}\n?d ab12-1 ship it, maybe\n");
+        await data.RefreshAsync();
+        EditableNote opened = (await data.State!.ReadForEdit("Plan"))!;
+        ActionResult decided = await data.Actions!.SaveNote(opened, $"{Line}\n!d ab12-1 ship it\n");
+        Assert.True(data.Notes!.TryFind("Plan", out NoteInfo? note));
+        string id = Assert.Single(data.State.HistoryStore.Versions(note!)).Id;
+
+        ActionResult restored = await data.Actions.RestoreVersion("Plan", id, decided.Note!, new Confirmation());
+
+        Assert.Equal(ActionKind.Done, restored.Kind);
+        Assert.Equal($"{Line}\n!d ab12-1 ship it, maybe\n", ReadNote("Plan"));
+        Assert.Equal("ab12-1", Assert.Single(restored.Decisions!.Reclosed).Token);
+    }
+
     // With no numbers left the capture still lands, the marker stays bare and the state tells the user.
     [Fact]
     public async Task CaptureText_NoNumbersLeft_StaysBare_Told()

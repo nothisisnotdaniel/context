@@ -174,6 +174,54 @@ public sealed class GraphRestoreTests : IDisposable
         Assert.Equal(GraphFileKind.Missing, registry.Read().Kind);
     }
 
+    // 1110 AC-7, AC-10, AC-19: numbered, backed up, numbered again, restored: the restored folder takes a new prefix, so a
+    // number in each of them gives two references; its own markers in another graph's note stay its own.
+    [Fact]
+    public void Restore_NumbersFromANewSeries()
+    {
+        const string Theirs = "decision-folder:: 99999999-8888-7777-6666-555555555555";
+        Guid own = new("11111111-2222-3333-4444-555555555555");
+        string root = Path.Combine(parent, "Source");
+        PrivateFile.CreateFolder(root);
+        new DecisionFolder("ab12", own, true).Write(root);
+        new DecisionNumberFile("ab12", 0, [], new Dictionary<string, IReadOnlyCollection<int>>()).Write(root);
+        NumberNote(root, "Plan", "# Plan\n!d one\n");
+        File.WriteAllText(Path.Combine(root, "Shared.md"), $"{Theirs}\ntext\n");
+        NumberNote(root, "Shared", $"{Theirs}\n?d shared\n");
+        string backups = Path.Combine(parent, "Backups");
+        Directory.CreateDirectory(backups);
+        GraphBackupResult backup = GraphBackup.WriteBackup(new NoteStore(root), backups, "default", Now, JournalDirectory.RealPaths);
+        string after = NumberNote(root, "Later", "!d later\n");
+
+        GraphRestoreCheck check = GraphRestore.Check(Path.Combine(backups, backup.FileName), target, registry);
+        Assert.Equal(GraphRestoreKind.Done, Restore(check).Kind);
+
+        Assert.False(File.Exists(DecisionNumberFile.PathIn(target)));
+        byte[] plan = File.ReadAllBytes(Path.Combine(target, "Plan.md"));
+        string restored = NumberNote(target, "Later", "!d later\n");
+        Assert.Contains("!d ab12-3 later", after, StringComparison.Ordinal);
+        Assert.Contains("!d cd34-3 later", restored, StringComparison.Ordinal);
+        DecisionFolder folder = DecisionFolder.Read(target)!;
+        Assert.Equal(("cd34", own, "ab12"), (folder.Prefix, folder.Guid, Assert.Single(folder.Earlier)));
+        Assert.Equal(plan, File.ReadAllBytes(Path.Combine(target, "Plan.md")));
+        TagIndex index = new(target);
+        index.Sync(new NoteStore(target));
+        Assert.Equal("Shared", index.DecisionByKey("ab12", 2)!.Note);
+        Assert.Empty(index.DecisionFolderAliases());
+    }
+
+    // Numbers text as the note's new text and writes it, drawing the prefixes ab12 (taken) and cd34; the note's text.
+    private static string NumberNote(string root, string name, string text)
+    {
+        Queue<int> draws = new("ab12cd34".Select(c => DecisionFolder.Alphabet.IndexOf(c, StringComparison.Ordinal)));
+        NoteStore store = new(root);
+        TagIndex index = new(root);
+        DecisionEdits edits = DecisionNumbering.Number(
+            index, store, DecisionFolder.Read(root)!, name, text, _ => draws.Dequeue())!;
+        File.WriteAllText(Path.Combine(root, name + ".md"), edits.Text);
+        return edits.Text;
+    }
+
     // AC-2: a folder that holds something, a hidden file included, is refused in the check and again in the restore.
     [Theory]
     [InlineData("Plan.md")]

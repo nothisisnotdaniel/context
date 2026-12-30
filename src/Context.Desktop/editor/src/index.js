@@ -184,7 +184,7 @@ globalThis.ContextEditor = Object.freeze({
   pickerRowsJson: (decisionsText, query) => JSON.stringify(pickerRows(JSON.parse(String(decisionsText)), query)),
   pickerKeyJson: (stateText, key) => JSON.stringify(pickerKey(JSON.parse(String(stateText)), key)),
   pickerAttrsJson: () => JSON.stringify(pickerAttrs()),
-  copyButtonAttrsJson: (shownLabel, ref) => JSON.stringify(copyButtonAttrs(shownLabel, ref)),
+  copyButtonAttrsJson: (shownLabel, ref, open) => JSON.stringify(copyButtonAttrs(shownLabel, ref, open)),
   pickerRows,
   pickerKey,
   pickerAttrs,

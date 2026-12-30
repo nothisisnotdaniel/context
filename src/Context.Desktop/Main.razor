@@ -58,9 +58,13 @@
                 {
                     <p class="red decision-folder-unreadable" role="alert">@DecisionFolder.UnreadableText</p>
                 }
+                @if (State.DecisionNumbersUnreadable)
+                {
+                    <p class="red decision-numbers-unreadable" role="alert">@DecisionNumberFile.UnreadableText</p>
+                }
                 @foreach (DecisionFolderAlias clash in decisionClashes)
                 {
-                    <p class="decision-clash" role="status" @key="clash.Guid">@ClashText(clash)<button type="button" @onclick="() => DismissClash(clash)">Dismiss</button></p>
+                    <p class="decision-clash" role="status" @key="clash.Alias">@ClashText(clash)<button type="button" @onclick="() => DismissClash(clash)">Dismiss</button></p>
                 }
                 @if (callOffer is { } call)
                 {
@@ -820,13 +824,13 @@ else
     internal static string ClashText(DecisionFolderAlias clash) =>
         $"Notes from another folder also use the decision prefix {clash.Prefix}. Here they show as {clash.Alias}.";
 
-    private void DismissClash(DecisionFolderAlias clash) => decisionClashes = [.. decisionClashes.Where(c => c.Guid != clash.Guid)];
+    private void DismissClash(DecisionFolderAlias clash) => decisionClashes = [.. decisionClashes.Where(c => c.Alias != clash.Alias)];
 
     // Adds the clashes not shown yet; true when one was added.
     private async Task<bool> TakeDecisionClashesAsync()
     {
         IReadOnlyList<DecisionFolderAlias> fresh = await State.TakeDecisionClashes();
-        List<DecisionFolderAlias> added = [.. fresh.Where(clash => !decisionClashes.Any(c => c.Guid == clash.Guid))];
+        List<DecisionFolderAlias> added = [.. fresh.Where(clash => !decisionClashes.Any(c => c.Alias == clash.Alias))];
         decisionClashes = [.. decisionClashes, .. added];
         return added.Count > 0;
     }
@@ -4479,12 +4483,20 @@ else
         if (restored.Kind == ActionKind.Done && restored.Note is { } saved)
         {
             await editor.ShowSavedAsync(saved);
-            ShowStatus($"Restored {DesktopText.OneLine(name)} to {HistoryPanel.TimeText(version.SavedUtc, State.Zone)}.", "accent");
+            ShowDone($"Restored {DesktopText.OneLine(name)} to {HistoryPanel.TimeText(version.SavedUtc, State.Zone)}.", restored);
         }
         else
         {
             ShowStatus(DesktopText.OneLine(restored.Text), "red", restored);
         }
+    }
+
+    // Shows what was done; when that save numbered the note, also what it did to its markers (job 1110), as the editor's
+    // own save does.
+    private void ShowDone(string text, ActionResult result)
+    {
+        string? notice = DesktopActions.DecisionNoticeText(result.Decisions);
+        ShowStatus(notice is null ? text : $"{text} {notice}", result.Decisions is { Unnumbered: > 0 } ? "red" : "accent");
     }
 
     // Job 970: Clean up old escapes. Refused while the editor has unsaved changes; otherwise the bundle works out which
@@ -4569,7 +4581,7 @@ else
         if (result.Kind == ActionKind.Done && result.Note is { } saved)
         {
             await editor.ShowSavedAsync(saved);
-            ShowStatus($"Cleaned up {cleanup.Answer.Removed} escapes in {DesktopText.OneLine(name)}.", "accent");
+            ShowDone($"Cleaned up {cleanup.Answer.Removed} escapes in {DesktopText.OneLine(name)}.", result);
         }
         else
         {

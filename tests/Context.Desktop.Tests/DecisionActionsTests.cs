@@ -43,15 +43,15 @@ public sealed class DecisionActionsTests : IDisposable
         Assert.Equal(["ab12-4"], next.Decisions!.Set.Select(s => s.New));
     }
 
-    // AC-3: a plain number typed after !d is replaced by an own token; another prefix in an own note too.
+    // AC-3: a plain number typed after !d is replaced by an own token; another graph's marker stays (1110 AC-10).
     [Fact]
-    public async Task SaveNote_PlainAndOtherPrefix_Replaced()
+    public async Task SaveNote_PlainReplaced_OtherPrefixStays()
     {
         EditableNote opened = await Open("Plan", "# Plan\n");
 
         await data.Actions!.SaveNote(opened, "# Plan\n!d 3 people hired\n\n!d zz99-4 other\n");
 
-        Assert.Equal($"# Plan\n{Line}\n!d ab12-1 people hired\n\n!d ab12-2 other\n", File.ReadAllText(PathOf("Plan")));
+        Assert.Equal($"# Plan\n{Line}\n!d ab12-1 people hired\n\n!d zz99-4 other\n", File.ReadAllText(PathOf("Plan")));
     }
 
     // AC-3 (343 round 2 feedback 1): a deleted decision's number is never given again; the next number steps over
@@ -112,6 +112,39 @@ public sealed class DecisionActionsTests : IDisposable
         await data.Actions!.SaveNote(opened, "!d one\n");
 
         Assert.Equal($"{Line}\n!d ab12-51 one\n", File.ReadAllText(PathOf("Plan")));
+    }
+
+    // 1110 AC-11: a saved decision that comes back as ?d is a decision again; several name the first; ?d to !d and back
+    // before any save changes nothing. The number keeps the zeros typed.
+    [Fact]
+    public async Task SaveNote_DecidedAsQuestion_DecisionAgain()
+    {
+        EditableNote opened = await Open("Plan", "# Plan\n");
+        ActionResult asked = await data.Actions!.SaveNote(opened, "?d one\n\n?d two\n");
+        ActionResult still = await data.Actions.SaveNote(asked.Note!, $"{Line}\n?d ab12-1 one\n\n?d ab12-2 two, edited\n");
+        Assert.Empty(still.Decisions?.Reclosed ?? []);
+        ActionResult decided = await data.Actions.SaveNote(still.Note!, $"{Line}\n!d ab12-0001 one\n\n!d ab12-2 two\n");
+        Assert.Equal($"{Line}\n!d ab12-0001 one\n\n!d ab12-2 two\n", File.ReadAllText(PathOf("Plan")));
+
+        ActionResult again = await data.Actions.SaveNote(decided.Note!, $"{Line}\n?d ab12-0001 one\n\n?d ab12-2 two\n");
+
+        Assert.Equal($"{Line}\n!d ab12-0001 one\n\n!d ab12-2 two\n", File.ReadAllText(PathOf("Plan")));
+        string notice = DesktopActions.DecisionNoticeText(again.Decisions)!;
+        Assert.StartsWith("ab12-1 and 1 more are already decided, so", notice, StringComparison.Ordinal);
+    }
+
+    // 1110 AC-7: a save refused as changed on disk records nothing as decided.
+    [Fact]
+    public async Task SaveNote_Refused_RecordsNothingDecided()
+    {
+        EditableNote opened = await Open("Plan", "# Plan\n");
+        ActionResult asked = await data.Actions!.SaveNote(opened, "?d one\n");
+        File.WriteAllText(PathOf("Plan"), $"{Line}\n?d ab12-1 one, theirs\n");
+
+        ActionResult refused = await data.Actions.SaveNote(asked.Note!, $"{Line}\n!d ab12-1 one\n");
+
+        Assert.Equal((ActionKind.Refused, ActionReason.ChangedOnDisk), (refused.Kind, refused.Reason));
+        Assert.Empty(DecisionNumberFile.Read(data.Root)!.Decided);
     }
 
     // AC-3: the numbers are reserved before the write, so a save refused as changed on disk only leaves a gap.
@@ -175,17 +208,17 @@ public sealed class DecisionActionsTests : IDisposable
         Assert.DoesNotContain("ab12-55", File.ReadAllText(PathOf("Later")), StringComparison.Ordinal);
     }
 
-    // AC-4: a note of another folder is never numbered; the result tells the editor so.
+    // 1110 AC-10: a note of another folder is numbered with this one's prefix, its line stays, and there is no notice.
     [Fact]
-    public async Task SaveNote_ForeignNote_NotNumbered()
+    public async Task SaveNote_ForeignNote_Numbered_NoNotice()
     {
         string foreign = "decision-folder:: 99999999-8888-7777-6666-555555555555\n!d bare\n";
         EditableNote opened = await Open("Foreign", "# Foreign\n");
 
         ActionResult result = await data.Actions!.SaveNote(opened, foreign);
 
-        Assert.Equal(foreign, File.ReadAllText(PathOf("Foreign")));
-        Assert.Equal(DesktopActions.DecisionForeignText, DesktopActions.DecisionNoticeText(result.Decisions));
+        Assert.Equal(foreign.Replace("!d", "!d ab12-1", StringComparison.Ordinal), File.ReadAllText(PathOf("Foreign")));
+        Assert.Null(DesktopActions.DecisionNoticeText(result.Decisions));
     }
 
     // AC-2, AC-11: an unreadable decision-folder.json saves the text as typed and shows the red line; the file stays.
@@ -430,8 +463,8 @@ public sealed class DecisionActionsTests : IDisposable
         data.WriteSensitive("Secret", $"{Line}\n!d ab12-7 ship secretly\n");
         await data.RefreshAsync();
 
-        Assert.Equal([("5", "5", "Ship it")], await data.State!.DecisionPicks("SHIP"));
-        Assert.Equal([("12", "12", "hire Anna")], await data.State.DecisionPicks("#!d1"));
+        Assert.Equal([("5", "5", "Ship it", false)], await data.State!.DecisionPicks("SHIP"));
+        Assert.Equal([("12", "12", "hire Anna", false)], await data.State.DecisionPicks("#!d1"));
         Assert.Equal(2, (await data.State.DecisionPicks("  ")).Count);
         Assert.Empty(await data.State.DecisionPicks("secret"));
 

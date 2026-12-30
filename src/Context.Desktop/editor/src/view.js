@@ -2476,22 +2476,22 @@ function paragraphMarker(node) {
   return found !== null && text.slice(found.end).trim().length > 0 ? found : null;
 }
 
-// How a marker's decision is shown and referred to here, given .NET's prefixes ({ own, alias }): { label, ref }, or
-// null for a bare or plain-number marker or before .NET told the prefixes. A marker with the own prefix in a note of a
-// clashing folder shows as the alias; the own folder's decisions show as the plain number.
+// How a marker's decision is shown and referred to here, given .NET's prefixes ({ own, aliases }): { label, ref, open },
+// or null for a bare or plain-number marker or before .NET told the prefixes. A marker with a prefix of this folder in a
+// note of a clashing folder shows as that prefix's alias; decisions with the own current prefix show as the plain number.
 function markerReference(found, prefixes) {
   if (found.prefix === null || found.number === null || prefixes === null) {
     return null;
   }
-  const key = found.prefix === prefixes.own && prefixes.alias !== null ? prefixes.alias : found.prefix;
+  const key = prefixes.aliases.get(found.prefix) || found.prefix;
   const ref = key === prefixes.own ? String(found.number) : label(key, found.number);
-  return { label: ref, ref };
+  return { label: ref, ref, open: found.open };
 }
 
 // The Copy reference button after a marker (copyButtonAttrs); a click copies the reference and changes no text.
 function copyWidget(editor, shown) {
   return () => {
-    const attrs = copyButtonAttrs(shown.label, shown.ref);
+    const attrs = copyButtonAttrs(shown.label, shown.ref, shown.open);
     const button = document.createElement("button");
     button.type = "button";
     button.className = attrs.class;
@@ -2532,7 +2532,7 @@ function referenceDecorations(doc, titles, prefixes, editor) {
     if (shown !== null) {
       const at = pos + 1 + own.end;
       decorations.push(Decoration.widget(at, editor !== null ? copyWidget(editor, shown) : () => null,
-        { side: 1, ignoreSelection: true, stopEvent: () => true, key: "decision-copy-" + shown.ref, decisionCopy: shown }));
+        { side: 1, ignoreSelection: true, stopEvent: () => true, key: "decision-copy-" + (shown.open ? "open-" : "") + shown.ref, decisionCopy: shown }));
     }
     if (titles.size === 0) {
       return false;
@@ -5045,19 +5045,26 @@ function decisionEditTransaction(state, body, toBody = serialize) {
     return tr;
   }
   // Each changed text block gets its own small replace, so the cursor (and every other position) maps through the
-  // edits and stays in its paragraph; when the blocks don't pair up, one replace over the whole changed range.
+  // edits and stays in its paragraph; when the blocks don't pair up, one replace over the whole changed range. The
+  // changes are those between the text before and after the edits, both parsed: a "+ pro" just typed in a bullet is
+  // still plain text here but a list when parsed (job 1110), and must stay as it is.
   const before = textBlocks(state.doc);
+  const parsed = textBlocks(parse(toBody(state.doc)));
   const after = textBlocks(next);
-  if (before.length === after.length && before.every((b, i) => b.node.type === after[i].node.type)) {
+  if (before.length === after.length && parsed.length === after.length
+    && parsed.every((b, i) => b.node.type === after[i].node.type)) {
     for (let i = 0; i < before.length; i++) {
-      const changed = diffRange(before[i].node.content, after[i].node.content);
+      const changed = diffRange(parsed[i].node.content, after[i].node.content);
       if (changed !== null) {
+        if (!before[i].node.eq(parsed[i].node)) {
+          break;
+        }
         const at = before[i].pos + 1;
         tr.replace(tr.mapping.map(at + changed.start), tr.mapping.map(at + changed.endA),
           new Slice(after[i].node.content.cut(changed.start, changed.endB), 0, 0));
       }
     }
-    if (tr.doc.eq(next)) {
+    if (tr.doc.eq(next) || toBody(tr.doc) === body) {
       return tr;
     }
   }
@@ -5106,7 +5113,7 @@ function editedParts(name, head, attrs, body, editsJson) {
   }
   const full = joinTitle(head, attrs + body);
   const prefix = full.length - body.length;
-  const set = applySet(full, edits.set);
+  const set = applySet(full, edits);
   if (edits.folder === null || hasFolderLine(set)) {
     return { head, attrs, body: set.slice(prefix) };
   }
@@ -5116,18 +5123,18 @@ function editedParts(name, head, attrs, body, editsJson) {
 }
 
 /**
- * Test hook, DOM-free: an "x" typed at document position cursor (its own history step), then the edits of editsJson
- * replayed on markdown opened as a note called name (see mount), as JSON { markdown, paragraph, undo }: the whole text
- * afterwards, the text of the paragraph that holds the cursor, and the whole text after one undo (the edits are not in
- * the history, so the "x" is undone); null for malformed edits.
+ * Test hook, DOM-free: the text typed ("x" unless given) at document position cursor (its own history step), then the
+ * edits of editsJson replayed on markdown opened as a note called name (see mount), as JSON { markdown, paragraph, undo }:
+ * the whole text afterwards, the text of the paragraph that holds the cursor, and the whole text after one undo (the
+ * edits are not in the history, so the typed text is undone); null for malformed edits.
  */
-export function decisionEditsMarkdown(markdown, editsJson, cursor, name) {
+export function decisionEditsMarkdown(markdown, editsJson, cursor, name, typed = "x") {
   const { head, body: afterHead } = JSON.parse(splitTitle(String(markdown), name));
   const { attrs, body } = attributeSplit(afterHead);
   let state = EditorState.create({ doc: parse(body), plugins: [history()] });
   const at = Math.max(1, Math.min(Number(cursor) || 1, state.doc.content.size - 1));
   state = state.apply(state.tr.setSelection(Selection.near(state.doc.resolve(at))));
-  state = state.apply(state.tr.insertText("x"));
+  state = state.apply(state.tr.insertText(typed));
   state = state.apply(closeHistory(state.tr));
   const parts = editedParts(name, head, attrs, serialize(state.doc), editsJson);
   if (parts === null) {
@@ -5162,7 +5169,7 @@ export function decisionRefsJson(markdown, titlesJson, prefixesJson) {
     label: d.spec.decisionCopy.label,
     ref: d.spec.decisionCopy.ref,
     offset: d.from - doc.resolve(d.from).start(),
-    attrs: copyButtonAttrs(d.spec.decisionCopy.label, d.spec.decisionCopy.ref),
+    attrs: copyButtonAttrs(d.spec.decisionCopy.label, d.spec.decisionCopy.ref, d.spec.decisionCopy.open),
   }));
   return JSON.stringify(prefixes === null && (prefixesJson === undefined || prefixesJson === null) ? refs : { refs, widgets });
 }
@@ -5228,7 +5235,7 @@ function readTitles(titlesJson) {
   return titles;
 }
 
-// { own, alias } (lower-case prefixes; alias null or the prefix this note's own-prefix markers show as), or null.
+// { own, aliases: [[prefix, alias], ...] } (lower-case prefixes; see setDecisionPrefixes) with aliases as a Map, or null.
 function readPrefixes(prefixesJson) {
   let value;
   try {
@@ -5239,11 +5246,12 @@ function readPrefixes(prefixesJson) {
   if (!value || typeof value !== "object" || !isPrefix(value.own) || value.own !== value.own.toLowerCase()) {
     return null;
   }
-  const alias = value.alias === undefined ? null : value.alias;
-  if (alias !== null && (!isPrefix(alias) || alias !== alias.toLowerCase())) {
+  const rows = value.aliases === undefined ? [] : value.aliases;
+  if (!Array.isArray(rows) || !rows.every(row => Array.isArray(row) && row.length === 2
+    && row.every(p => isPrefix(p) && p === p.toLowerCase()))) {
     return null;
   }
-  return { own: value.own, alias };
+  return { own: value.own, aliases: new Map(rows) };
 }
 
 /**
@@ -5448,8 +5456,8 @@ export function setDecisionTitles(element, titlesJson) {
 }
 
 /**
- * Sets the folder prefixes ({ own, alias }: the own folder's prefix, and the alias this note's own-prefix markers show
- * as when it is a clashing folder's note) and draws a Copy reference button after every prefixed marker. Returns false,
+ * Sets the folder prefixes ({ own, aliases }: the own folder's current prefix, and for each prefix of it that this note, a
+ * clashing folder's, holds as [prefix, alias] what those markers show as) and draws a Copy reference button after every prefixed marker. Returns false,
  * changing nothing, without an editor or for malformed JSON.
  */
 export function setDecisionPrefixes(element, prefixesJson) {

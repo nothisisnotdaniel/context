@@ -42,19 +42,19 @@ public sealed class DecisionNumbersTests
         Assert.Equal([3], calls);
     }
 
-    // AC-3: a plain number, another prefix and an own token the callback refuses are replaced in place; an upper-case
-    // own token the callback keeps stays as typed.
+    // AC-3: a plain number and an own token the callback refuses are replaced in place; an upper-case own token the
+    // callback keeps and another graph's marker (1110 AC-10) stay as typed.
     [Fact]
-    public void Apply_ReplacesPlainForeignAndRefused()
+    public void Apply_ReplacesPlainAndRefused_KeepsForeign()
     {
         string text = $"{Line}\n!d 12 plain\n\n!d zz99-3 other\n\n!d ab12-7 refused\n\n!d AB12-8 kept";
         DecisionEdits edits = DecisionNumbers.Apply(text, Folder, (n, _) => n == 8, _ => 50);
 
         Assert.Equal(
-            $"{Line}\n!d ab12-50 plain\n\n!d ab12-51 other\n\n!d ab12-52 refused\n\n!d AB12-8 kept",
+            $"{Line}\n!d ab12-50 plain\n\n!d zz99-3 other\n\n!d ab12-51 refused\n\n!d AB12-8 kept",
             edits.Text);
         Assert.Equal(
-            [new DecisionSet(0, "12", "ab12-50"), new DecisionSet(1, "zz99-3", "ab12-51"), new DecisionSet(2, "ab12-7", "ab12-52")],
+            [new DecisionSet(0, "12", "ab12-50"), new DecisionSet(2, "ab12-7", "ab12-51")],
             edits.Set);
         Assert.Null(edits.Folder);
     }
@@ -102,24 +102,67 @@ public sealed class DecisionNumbersTests
         Assert.Equal($"# T\n\n{Line}\nstatus:: open\n\n!d ab12-1 x", edits.Text);
     }
 
-    // AC-4: a note of another folder is left as it is, bare markers stay bare, next is never called.
+    // 1110 AC-10: in another folder's note bare markers and plain numbers get this folder's prefix; its line stays, and
+    // none is added.
     [Fact]
-    public void Apply_ForeignNote_Unchanged()
+    public void Apply_ForeignNote_Numbered_LineStays()
     {
         string text = $"# T\ndecision-folder:: {Other:D}\n!d bare\n\n!d 12 plain";
-        DecisionEdits edits = DecisionNumbers.Apply(text, Folder, KeepNone, Never);
+        DecisionEdits edits = DecisionNumbers.Apply(text, Folder, KeepNone, _ => 7);
 
-        Assert.Same(text, edits.Text);
-        Assert.True(edits.Foreign);
-        Assert.False(edits.Changed);
-        Assert.True(edits.Noteworthy);
+        Assert.Equal($"# T\ndecision-folder:: {Other:D}\n!d ab12-7 bare\n\n!d ab12-8 plain", edits.Text);
+        Assert.Null(edits.Folder);
+        Assert.Equal(0, edits.Unnumbered);
     }
 
-    // AC-4: a decision-folder line whose value is no GUID counts as another folder's.
+    // 1110 AC-10: the same with a decision-folder line whose value is no GUID.
     [Fact]
-    public void Apply_BadFolderLine_IsForeign()
+    public void Apply_BadFolderLine_Numbered_LineStays()
     {
-        Assert.True(DecisionNumbers.Apply("decision-folder:: nope\n!d x", Folder, KeepAll, Never).Foreign);
+        Assert.Equal(
+            "decision-folder:: nope\n!d ab12-7 x",
+            DecisionNumbers.Apply("decision-folder:: nope\n!d x", Folder, KeepAll, _ => 7).Text);
+    }
+
+    // 1110 AC-1: questions and decisions share one series, in document order.
+    [Fact]
+    public void Apply_QuestionsAndDecisions_OneSeries()
+    {
+        DecisionEdits edits = DecisionNumbers.Apply($"{Line}\n?d one\n\n!d two\n\n- ?d 9 three", Folder, KeepAll, _ => 5);
+
+        Assert.Equal($"{Line}\n?d ab12-5 one\n\n!d ab12-6 two\n\n- ?d ab12-7 three", edits.Text);
+        Assert.Empty(edits.Reclosed);
+    }
+
+    // 1110 AC-2, AC-8: a complete marker keeps its number, whether open or decided, with its leading zeros as typed.
+    [Theory]
+    [InlineData("?d ab12-0042 x")]
+    [InlineData("!d ab12-0042 x")]
+    public void Apply_LeadingZeros_StayAsTyped(string marker)
+    {
+        string text = $"{Line}\n{marker}";
+
+        Assert.Same(text, DecisionNumbers.Apply(text, Folder, KeepAll, Never).Text);
+    }
+
+    // 1110 AC-11: a kept question on a decided number of this folder is a decision again, zeros as typed; one that is
+    // renumbered, and another graph's, stays open.
+    [Fact]
+    public void Apply_DecidedNumber_BecomesDecisionAgain()
+    {
+        string text = $"{Line}\n?d ab12-0042 kept\n\n?d ab12-7 refused\n\n?d zz99-42 theirs\n\n?d cd34-42 earlier\n\n?d ab12-8 open";
+        DecisionEdits edits = DecisionNumbers.Apply(
+            text,
+            Own,
+            prefix => prefix is "ab12" or "cd34",
+            (_, number, _) => number != 7,
+            (_, number) => number is 42 or 7,
+            _ => ("ab12", 50));
+
+        Assert.Equal(
+            $"{Line}\n!d ab12-0042 kept\n\n?d ab12-50 refused\n\n?d zz99-42 theirs\n\n!d cd34-42 earlier\n\n?d ab12-8 open", edits.Text);
+        Assert.Equal([new DecisionReclosed(0, "ab12-42"), new DecisionReclosed(3, "cd34-42")], edits.Reclosed);
+        Assert.True(edits.Noteworthy);
     }
 
     // AC-5: the same own token twice with the same text is one decision (both kept, the callback asked once); with

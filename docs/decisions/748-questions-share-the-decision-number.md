@@ -1,6 +1,6 @@
 # 748 Open questions and decisions share one number series
 
-Status: accepted
+Status: done (backlog item #685, job 1110)
 From: Context #685, 2026-12-28
 
 ## Context

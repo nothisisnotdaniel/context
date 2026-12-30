@@ -1,10 +1,11 @@
-// Decisions (job 343, the !d grammar of job 349), DOM-free: the marker and reference rules of the C# DecisionParser,
+// Decisions (job 343, the !d grammar of job 349, the ?d open questions of job 1110), DOM-free: the marker and reference rules of the C# DecisionParser,
 // mirrored char for char (the same lines, fences, code spans, BOM and .NET whitespace), so the page replays a save's
 // numbering and links exactly the paragraphs the index reads; plus the folder line, the picker and the Copy reference
 // button. The tests run both on the same fixtures.
 import { isNetWhite } from "./markdown.js";
 
 export const Marker = "!d";
+export const OpenMarker = "?d";
 export const Token = "#!d";
 export const Alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
 export const PrefixLength = 4;
@@ -85,9 +86,9 @@ function linesOutsideFences(markdown) {
   return found;
 }
 
-// The count of ASCII digits at start (1-9 first, at most 9), or 0.
-function digits(text, start) {
-  if (start >= text.length || text[start] < "1" || text[start] > "9") {
+// The count of ASCII digits at start (1-9 first unless leading zeros are allowed, at most 9), or 0.
+function digits(text, start, leadingZeros = false) {
+  if (start >= text.length || text[start] < (leadingZeros ? "0" : "1") || text[start] > "9") {
     return 0;
   }
   let end = start + 1;
@@ -125,16 +126,17 @@ export function isPrefix(text) {
 }
 
 /**
- * DecisionParser.NumberToken: the number token at start of text, <p>-<n> (prefix lower-cased) or a plain <n>, as
- * { prefix, number, length }, or null. The char after it is the caller's to check.
+ * DecisionParser.NumberToken: the number token at start of text, <p>-<n> (prefix lower-cased, leading zeros allowed)
+ * or a plain <n>, as { prefix, number, length }, or null. The char after it is the caller's to check.
  */
 export function numberToken(text, start) {
   if (start + PrefixLength + 1 < text.length && text[start + PrefixLength] === "-"
     && isPrefix(text.substr(start, PrefixLength))) {
     const at = start + PrefixLength + 1;
-    const count = digits(text, at);
-    if (count > 0 && !isDigit(text[at + count])) {
-      return { prefix: text.substr(start, PrefixLength).toLowerCase(), number: Number(text.substr(at, count)), length: at + count - start };
+    const count = digits(text, at, true);
+    const number = Number(text.substr(at, count));
+    if (count > 0 && !isDigit(text[at + count]) && number > 0) {
+      return { prefix: text.substr(start, PrefixLength).toLowerCase(), number, length: at + count - start };
     }
   }
   const count = digits(text, start);
@@ -149,11 +151,12 @@ export function label(prefix, number) {
   return (prefix === null || prefix === undefined ? "" : prefix + "-") + String(number);
 }
 
-// DecisionParser.MarkerOf: { at, end, tokenAt, tokenLength, prefix, number (null when bare), listed }, or null when
-// line is no marker line.
+// DecisionParser.MarkerOf: { at, end, tokenAt, tokenLength, prefix, number (null when bare), listed, open (?d) }, or
+// null when line is no marker line.
 function marker(line) {
   const { i, listed } = markerStart(line);
-  if (!line.startsWith(Marker, i)) {
+  const open = line.startsWith(OpenMarker, i);
+  if (!open && !line.startsWith(Marker, i)) {
     return null;
   }
   const after = i + Marker.length;
@@ -164,15 +167,15 @@ function marker(line) {
   if (after < line.length) {
     const token = numberToken(line, tokenAt);
     if (token !== null && (tokenAt + token.length === line.length || isSpaceOrTab(line[tokenAt + token.length]))) {
-      return { at: i, end: tokenAt + token.length, tokenAt, tokenLength: token.length, prefix: token.prefix, number: token.number, listed };
+      return { at: i, end: tokenAt + token.length, tokenAt, tokenLength: token.length, prefix: token.prefix, number: token.number, listed, open };
     }
   }
-  return { at: i, end: after, tokenAt: after, tokenLength: 0, prefix: null, number: null, listed };
+  return { at: i, end: after, tokenAt: after, tokenLength: 0, prefix: null, number: null, listed, open };
 }
 
 /**
  * The marker that starts a paragraph's text (no BOM, indent or list marker: the editor's paragraph text), as
- * { tokenAt, tokenLength, end, prefix, number }, or null.
+ * { tokenAt, tokenLength, end, prefix, number, open }, or null.
  */
 export function leadingMarker(text) {
   const line = String(text);
@@ -269,6 +272,7 @@ function decision(all, index, found) {
   const markerIndex = lineStart + found.at;
   return {
     line: index + 1,
+    open: found.open,
     prefix: found.prefix,
     number: found.number,
     text: netTrimEnd(text),
@@ -315,7 +319,7 @@ export function decisions(markdown) {
 }
 
 /**
- * Test hook: decisions(markdown) as JSON [{ line, prefix, number, text, markerIndex, tokenIndex, tokenLength,
+ * Test hook: decisions(markdown) as JSON [{ line, open, prefix, number, text, markerIndex, tokenIndex, tokenLength,
  * markerEnd }]; markerEnd is where the note's Copy reference widget sits.
  */
 export function decisionsJson(markdown) {
@@ -345,7 +349,7 @@ function skipCode(line, start) {
 
 /**
  * The reference at index i of text ('#'), as { prefix, number, ref, end }, or null: #!d, then <n> or <p>-<n>, then the
- * end or a char that is no letter, digit, '-', '_' or '#'. ref is the lower-case text after #!d.
+ * end or a char that is no letter, digit, '-', '_' or '#'. ref is the lower-case text after #!d, without leading zeros.
  */
 export function referenceAt(text, i) {
   if (!text.startsWith(Token, i)) {
@@ -371,7 +375,7 @@ export function referenceMayStart(text, i) {
 
 /**
  * DecisionParser.References: the distinct references ("1234", "ab12-1234") in order of first appearance, at most
- * MaxReferences. A marker starts with "!", so it is never one.
+ * MaxReferences. A marker starts with "!" or "?", so it is never one.
  */
 export function decisionReferenceList(markdown) {
   const text = String(markdown);
@@ -434,8 +438,9 @@ function isOwnToken(text) {
 }
 
 /**
- * The edits of a save ({ set: [[k, old token or null, new token]...], folder: guid or null }), checked: null unless
- * set is a short list of such rows (k a decision index, new a lower-case <p>-<n>) and folder a lower-case GUID or null.
+ * The edits of a save ({ set: [[k, old token or null, new token]...], decide: [[k, token]...], folder: guid or null }),
+ * checked: null unless set and decide (may be missing) are short lists of such rows (k a decision index, new and token a
+ * lower-case <p>-<n>) and folder a lower-case GUID or null.
  */
 export function readEdits(editsJson) {
   let edits;
@@ -447,8 +452,8 @@ export function readEdits(editsJson) {
   if (!edits || typeof edits !== "object") {
     return null;
   }
-  const { set, folder } = edits;
-  if (!Array.isArray(set) || set.length > MaxEdits) {
+  const { set, folder, decide = [] } = edits;
+  if (!Array.isArray(set) || set.length > MaxEdits || !Array.isArray(decide) || decide.length > MaxEdits) {
     return null;
   }
   for (const row of set) {
@@ -457,10 +462,16 @@ export function readEdits(editsJson) {
       return null;
     }
   }
+  for (const row of decide) {
+    if (!Array.isArray(row) || row.length !== 2 || !Number.isInteger(row[0]) || row[0] < 0 || row[0] > MaxEdits
+      || !isOwnToken(row[1])) {
+      return null;
+    }
+  }
   if (folder !== null && folder !== undefined && (typeof folder !== "string" || !GuidRe.test(folder))) {
     return null;
   }
-  return { set, folder: folder || null };
+  return { set, decide, folder: folder || null };
 }
 
 // The token of decision d as written, lower case; null when bare.
@@ -470,8 +481,8 @@ function tokenOf(d) {
 
 /**
  * markdown with a save's edits applied (DecisionNumbers.Apply as the page replays it): the k-th decision whose token
- * (lower case, null when bare) is still old gets the new token (a bare one " <token>" after "!d"), every other char
- * stays; then, with a folder and no decision-folder:: line yet, withFolderLine. Entries whose decision changed during
+ * (lower case, null when bare) is still old gets the new token (a bare one " <token>" after its marker), a k-th
+ * "?d" whose token is still the one of a decide row becomes "!d" (job 1110), every other char stays; then, with a folder and no decision-folder:: line yet, withFolderLine. Entries whose decision changed during
  * the save are left out. Returns null for malformed edits.
  */
 export function applyDecisionEditsText(markdown, editsJson) {
@@ -479,26 +490,32 @@ export function applyDecisionEditsText(markdown, editsJson) {
   if (edits === null) {
     return null;
   }
-  const out = applySet(String(markdown), edits.set);
+  const out = applySet(String(markdown), edits);
   return edits.folder !== null && !hasFolderLine(out) ? withFolderLine(out, edits.folder) : out;
 }
 
-/** text with the token rows of readEdits(...).set applied (see applyDecisionEditsText); the folder line is not added. */
-export function applySet(text, set) {
+/** text with the set and decide rows of readEdits(...) applied (see applyDecisionEditsText); the folder line is not added. */
+export function applySet(text, { set, decide }) {
   const found = decisions(text);
   const changes = [];
   for (const [k, old, token] of set) {
     const d = found[k];
     if (d !== undefined && tokenOf(d) === old && !changes.some(c => c.d === d)) {
-      changes.push({ d, token });
+      changes.push({ d, at: d.tokenIndex, end: d.tokenIndex + d.tokenLength, text: d.number === null ? " " + token : token });
     }
   }
-  changes.sort((a, b) => a.d.tokenIndex - b.d.tokenIndex);
+  for (const [k, token] of decide) {
+    const d = found[k];
+    if (d !== undefined && d.open && tokenOf(d) === token && !changes.some(c => c.d === d)) {
+      changes.push({ d, at: d.markerIndex, end: d.markerIndex + OpenMarker.length, text: Marker });
+    }
+  }
+  changes.sort((a, b) => a.at - b.at);
   let out = "";
   let at = 0;
-  for (const { d, token } of changes) {
-    out += text.slice(at, d.tokenIndex) + (d.number === null ? " " + token : token);
-    at = d.tokenIndex + d.tokenLength;
+  for (const change of changes) {
+    out += text.slice(at, change.at) + change.text;
+    at = change.end;
   }
   return out + text.slice(at);
 }
@@ -617,13 +634,17 @@ function scanBack(line, offset) {
   return [...typed].every(isQueryChar) ? typed : null;
 }
 
+// How a decision or an open question is named where it is shown.
+function shownName(shownLabel, open) { return (open ? "Question " : "Decision ") + String(shownLabel); }
+
 /**
- * The picker rows for decisions ([{ label, ref, headline }]) and the typed query: those whose headline contains it
- * (ignoring case) or whose ref or label starts with it, at most MaxPickerRows, as { text: "Decision <label>  <headline>",
- * ref, selectable: true }; with none, the one row { text: NoMatchText, ref: null, selectable: false }.
+ * The picker rows for decisions ([{ label, ref, headline, open }]) and the typed query: those whose headline contains it
+ * (ignoring case), whose ref or label starts with it or whose ref it is, at most MaxPickerRows, as { text: "Decision
+ * <label>  <headline>" ("Question <label> (open)  <headline>" for an open one), ref, selectable: true }; with none, the one row { text: NoMatchText, ref: null, selectable: false }.
  */
 export function pickerRows(decisionList, query) {
   const q = typeof query === "string" ? query.trim().toLowerCase() : "";
+  const whole = parseReference(q);
   const rows = [];
   for (const d of Array.isArray(decisionList) ? decisionList : []) {
     if (rows.length >= MaxPickerRows) {
@@ -632,8 +653,9 @@ export function pickerRows(decisionList, query) {
     if (!d || typeof d.label !== "string" || typeof d.headline !== "string" || parseReference(d.ref) !== d.ref) {
       continue;
     }
-    if (q.length === 0 || d.headline.toLowerCase().includes(q) || d.ref.startsWith(q) || d.label.toLowerCase().startsWith(q)) {
-      rows.push({ text: "Decision " + d.label + "  " + d.headline, ref: d.ref, selectable: true });
+    if (q.length === 0 || d.headline.toLowerCase().includes(q) || d.ref.startsWith(q) || d.ref === whole
+      || d.label.toLowerCase().startsWith(q)) {
+      rows.push({ text: shownName(d.label, d.open === true) + (d.open === true ? " (open)" : "") + "  " + d.headline, ref: d.ref, selectable: true });
     }
   }
   return rows.length > 0 ? rows : [{ text: NoMatchText, ref: null, selectable: false }];
@@ -679,10 +701,10 @@ export function pickerAttrs() {
 }
 
 /**
- * The note's Copy reference button for a decision shown as Decision <label> with the reference <ref>: its class,
- * aria-label and title, the visible text and the text it copies (#!d<ref>).
+ * The note's Copy reference button for a decision shown as Decision <label> (Question <label> when it is open) with the
+ * reference <ref>: its class, aria-label and title, the visible text and the text it copies (#!d<ref>).
  */
-export function copyButtonAttrs(shownLabel, ref) {
-  const name = "Copy reference to Decision " + String(shownLabel);
+export function copyButtonAttrs(shownLabel, ref, open = false) {
+  const name = "Copy reference to " + shownName(shownLabel, open);
   return { class: "decision-copy", "aria-label": name, title: name, text: "Copy", copy: Token + String(ref) };
 }
