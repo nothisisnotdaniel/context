@@ -89,8 +89,10 @@ Read this before you change the review view, the done log, the current view, the
     feed in `CurrentView`) also reads `UID` (job 287: `Appointment.Uid` on every occurrence and override, and from
     `Parse(text, zone)` too; Outlook's is `outlook:` + `GlobalAppointmentID`; not part of `Equals`/`GetHashCode`), `RRULE`, `RDATE`, `EXDATE`, `RECURRENCE-ID` and returns every occurrence
     touching `day` (the `Overlaps` rule); `Parse(text, zone)` (`All`, `PersonView`, the feed check) still gives one
-    entry per `VEVENT`, its `DTSTART`. `RecurrenceRule` (`Recurrence.cs`, day numbers only, so no `DateTime`
-    overflow) supports `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, `INTERVAL`, `COUNT` (DTSTART counts, excluded dates too),
+    entry per `VEVENT`, its `DTSTART`, and (job 1115) leaves out an event with `RECURRENCE-ID` whose `UID` belongs to
+    a private series, even without a `CLASS` of its own. `RecurrenceRule` (`Recurrence.cs`, day
+    numbers only, so no `DateTime` overflow) supports `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, `INTERVAL`,
+    `COUNT` (DTSTART counts, excluded dates too),
     `UNTIL` (inclusive; date, floating or `…Z`), `BYDAY` (weekly list with `WKST`, monthly/yearly ordinals, daily
     filter), `BYMONTHDAY` (negative too), `BYMONTH`; DTSTART is always the first occurrence. Any other part
     (`BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`, `BYHOUR`/`BYMINUTE`/`BYSECOND`, other `FREQ`), a bad value, `COUNT` with

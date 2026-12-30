@@ -673,6 +673,58 @@ public sealed class McpServerTests : IDisposable
         Assert.Empty(search.GetProperty("results").EnumerateArray());
     }
 
+    // Job 1115 AC-2, AC-3, AC-10: a link to a missing note under a private one is replaced in every tool's note and
+    // todo text; one under a public note stays, and no note changes.
+    [Fact]
+    public async Task Links_ToMissingNotesUnderPrivate_AreReplaced()
+    {
+        WriteNote("Hidden", "# Hidden\n#private\n");
+        WriteNote("Open", "# Open\n");
+        WriteNote("Public", "# Public\nzebra [[Hidden/Missing]] and [[Open/Missing]]\n");
+        WriteNote("Tasks", "# Tasks\n- GLATER ask [[Hidden/Missing]] and [[Open/Missing]] due:2026-11-10\n");
+        AddTodo("call [[Hidden/Missing]] and [[Open/Missing]] #42", 10);
+        IReadOnlyList<string> before = NoteAndCalendarFiles.Snapshot(root);
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement read = await JsonAsync(connection, "read_note", Args(("name", "Public")));
+        JsonElement search = await JsonAsync(connection, "search_notes", Args(("query", "zebra")));
+        JsonElement todos = await JsonAsync(connection, "list_todos");
+        JsonElement item = await JsonAsync(connection, "work_item", Args(("number", 42)));
+
+        Assert.Equal(
+            "# Public\nzebra [[private note]] and [[Open/Missing]]\n", read.GetProperty("text").GetString());
+        Assert.Equal(
+            ["zebra [[private note]] and [[Open/Missing]]"], Field(search.GetProperty("results"), "text"));
+        string[] texts = Field(todos.GetProperty("todos"), "text");
+        Assert.Equal(2, texts.Length);
+        Assert.Contains("call [[private note]] and [[Open/Missing]] #42", texts);
+        Assert.Contains(
+            texts, t => t.StartsWith("ask [[private note]] and [[Open/Missing]]", StringComparison.Ordinal));
+        Assert.Equal(
+            ["call [[private note]] and [[Open/Missing]] #42"], Field(item.GetProperty("todos"), "text"));
+        foreach (JsonElement answer in new[] { read, search, todos, item })
+        {
+            Assert.DoesNotContain("Hidden", answer.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Equal(before, NoteAndCalendarFiles.Snapshot(root));
+    }
+
+    // Job 1115 AC-8: a word that stands only in a link to a missing note under a private one gives no search hit.
+    [Fact]
+    public async Task Search_WordOnlyInMissingLinkUnderPrivate_FindsNothing()
+    {
+        WriteNote("Hidden", "# Hidden\n#private\n");
+        WriteNote("Open", "# Open\n");
+        WriteNote("Public", "# Public\nsee [[Hidden/Missing]]\n");
+        WriteNote("Shown", "# Shown\nsee [[Open/Missing]]\n");
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement search = await JsonAsync(connection, "search_notes", Args(("query", "Missing")));
+
+        Assert.Equal(["Shown"], Field(search.GetProperty("results"), "note"));
+    }
+
     // Job 933 AC-9: a person page under a private note gives no name: its mention is shown as written.
     [Fact]
     public async Task WorkItem_PersonPageUnderPrivateNote_KeepsTheSpelling()

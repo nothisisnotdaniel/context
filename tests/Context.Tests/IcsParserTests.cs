@@ -265,6 +265,71 @@ public sealed class IcsParserTests
         Assert.Equal("Weekly", Assert.Single(IcsParser.Parse(text, Zone, new DateOnly(2026, 10, 20))).Title);
     }
 
+    // Job 1115 AC-4: without a day too, a private series hides its override that has no CLASS, in either file order.
+    [Theory]
+    [InlineData("CLASS:PRIVATE", false)]
+    [InlineData("CLASS:PRIVATE", true)]
+    [InlineData("CLASS:CONFIDENTIAL", false)]
+    [InlineData("CLASS:CONFIDENTIAL", true)]
+    public void ParseWithoutDay_PrivateSeries_HidesItsOverride(string classLine, bool overrideFirst)
+    {
+        string[] series =
+        [
+            "BEGIN:VEVENT", "UID:w@example.com", "SUMMARY:Weekly", classLine, "DTSTART:20261006T100000",
+            "RRULE:FREQ=WEEKLY", "END:VEVENT",
+        ];
+        string[] moved =
+        [
+            "BEGIN:VEVENT", "UID:w@example.com", "RECURRENCE-ID:20261013T100000", "SUMMARY:Moved",
+            "DTSTART:20261013T150000", "END:VEVENT",
+        ];
+        string[] open = ["BEGIN:VEVENT", "UID:o@example.com", "SUMMARY:Open", "DTSTART:20261014T100000", "END:VEVENT"];
+
+        string text = overrideFirst ? Calendar([.. moved, .. series, .. open]) : Calendar([.. series, .. moved, .. open]);
+
+        Assert.Equal(["Open"], IcsParser.Parse(text, Zone).Select(a => a.Title));
+    }
+
+    // Job 1115 AC-5: without a day the override of a public series and of a cancelled public series still show, and a
+    // private override hides only itself.
+    [Theory]
+    [InlineData("X-NOTHING:1", "X-NOTHING:1", "Weekly", "Moved")]
+    [InlineData("STATUS:CANCELLED", "X-NOTHING:1", "Moved")]
+    [InlineData("X-NOTHING:1", "CLASS:PRIVATE", "Weekly")]
+    public void ParseWithoutDay_PublicSeries_KeepsItsEvents(
+        string seriesLine, string overrideLine, params string[] expected)
+    {
+        string text = WeeklyWith([seriesLine], ["SUMMARY:Moved", overrideLine, "DTSTART:20261013T150000"]);
+
+        Assert.Equal(expected, IcsParser.Parse(text, Zone).Select(a => a.Title));
+    }
+
+    // Job 1115 AC-5: a private event without a UID hides only itself, not an override without a UID.
+    [Fact]
+    public void ParseWithoutDay_PrivateWithoutUid_HidesOnlyItself()
+    {
+        string text = Calendar(
+            "BEGIN:VEVENT", "SUMMARY:Secret", "CLASS:PRIVATE", "DTSTART:20261006T100000", "END:VEVENT",
+            "BEGIN:VEVENT", "RECURRENCE-ID:20261013T100000", "SUMMARY:Moved", "DTSTART:20261013T150000", "END:VEVENT",
+            "BEGIN:VEVENT", "SUMMARY:Open", "DTSTART:20261014T100000", "END:VEVENT");
+
+        Assert.Equal(["Moved", "Open"], IcsParser.Parse(text, Zone).Select(a => a.Title));
+    }
+
+    // Job 1115: finding the private series looks up no zone that only a RECURRENCE-ID names.
+    [Fact]
+    public void ParseWithoutDay_RecurrenceIdZone_NotLookedUp()
+    {
+        string text = Calendar(
+            "BEGIN:VEVENT", "UID:w", "SUMMARY:Weekly", "DTSTART:20261006T100000", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:w", "RECURRENCE-ID;TZID=Some/Zone:20261013T100000", "SUMMARY:Moved",
+            "DTSTART:20261013T150000", "END:VEVENT");
+        CountingLookup lookup = new CountingLookup(null);
+
+        Assert.Equal(2, IcsParser.Parse(text, Zone, lookup.Find).Count);
+        Assert.Equal(0, lookup.Calls);
+    }
+
     // Job 227 AC-3: a calendar with only private events still parses (no FormatException).
     [Fact]
     public void Parse_OnlyPrivateEvents_EmptyNotThrowing()

@@ -77,9 +77,11 @@ constructor parameter is the parser's zone-lookup seam for that parse (tests onl
 - A `[[link]]` to a private note in returned note text (`read_note`, search lines, todo texts of `list_todos` and
   `work_item`) becomes `[[private note]]`, heading and label parts included; every other character and every line
   stays, so line numbers don't change. A link's note is found like `/open` (`NameLookup.ResolveLink`: as written,
-  ignoring case, with a trailing `.md`, with a `#heading`), then by the text before its first `|`. Fenced lines are
-  replaced too; a link to no note or to a public note, a plain mention of the name, a tag and a link inside an inline
-  code span stay as written. Appointment titles in `today_calendar` and `work_item` meetings stay as written.
+  ignoring case, with a trailing `.md`, with a `#heading`), then by the text before its first `|`. A link to no note
+  is replaced too when a part of it before a `/` names a private note (job 1115: `[[Hidden/Missing]]`), so a missing
+  subpage doesn't give its private parent's name. Fenced lines are replaced too; any other link to no note, a link to
+  a public note, a plain mention of the name, a tag and a link inside an inline code span stay as written.
+  Appointment titles in `today_calendar` and `work_item` meetings stay as written.
 - `read_note` checks the notes above it and the notes its links name from their own text, so it needs no
   `context.db`; a note that can't be read counts as private. The other tools take the private notes from the index
   (`NotesWithTag("private")`); when `context.db` can't be read, `work_item` replaces every link in its todo texts and

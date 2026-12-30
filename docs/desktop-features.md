@@ -398,8 +398,9 @@ An empty section says `- None.`; an unreadable source is one fixed line (`- Can'
 `\n` to a space) and note links go through `NoteLinkText.Format`. Nothing private gets in (`WorkItemView`'s
 `leaveOutPrivate` rules): a todo with a `#private` line, a note todo of a private note or of a note under one
 (`PrivateText.IsPrivateName` over `NotesWithTag("private")`), a private note's work items, work items on private
-lines (blanked first) and a private `items/<n>` page are left out, and each `[[link]]` to a private note becomes
-`[[private note]]` (every link when the notes can't be read). The note is a snapshot written once and never updated.
+lines (blanked first) and a private `items/<n>` page are left out, and each `[[link]]` to a private note, or to a
+missing note under one (job 1115), becomes `[[private note]]` (every link when the notes can't be read). The note is a
+snapshot written once and never updated.
 
 ## Meeting todos
 

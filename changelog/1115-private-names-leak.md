@@ -1,0 +1,1 @@
+A moved date of a private series no longer shows on person pages and in work item meetings. A link to a missing subpage of a private note now shows as [[private note]] in the AI tools and the handover note.

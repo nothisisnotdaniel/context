@@ -102,6 +102,34 @@ public sealed class WorkItemViewTests : IDisposable
         Assert.Equal(nameof(WorkItemView), view.ToString());
     }
 
+    // Job 1115 AC-1, AC-4, AC-10: the moved date of a private series has no CLASS of its own and is no meeting, from a
+    // file and from the feed's cache, in either order; public events stay and no file changes.
+    [Theory]
+    [InlineData("CLASS:PRIVATE", false)]
+    [InlineData("CLASS:PRIVATE", true)]
+    [InlineData("CLASS:CONFIDENTIAL", false)]
+    [InlineData("CLASS:CONFIDENTIAL", true)]
+    public void Build_MovedDateOfPrivateSeries_NoMeeting(string classLine, bool movedFirst)
+    {
+        string series =
+            "BEGIN:VEVENT\r\nUID:s\r\nSUMMARY:Secret #1234\r\nDTSTART:20261103T090000\r\nRRULE:FREQ=WEEKLY\r\n"
+            + classLine + "\r\nEND:VEVENT\r\n";
+        string moved =
+            "BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261110T090000\r\nSUMMARY:Moved secret #1234\r\n"
+            + "DTSTART:20261110T150000\r\nEND:VEVENT\r\n";
+        string both = movedFirst ? moved + series : series + moved;
+        WriteCalendar("a.ics", Calendar(both, Event("File #1234", ":20261105T090000")));
+        File.WriteAllText(
+            Path.Combine(root, CalendarFeed.CacheFileName), Calendar(both, Event("Feed #1234", ":20261106T090000")));
+        IReadOnlyList<string> before = NoteAndCalendarFiles.Snapshot(root);
+
+        WorkItemView view = Build();
+
+        Assert.Equal(["Feed #1234", "File #1234"], view.Meetings.Select(a => a.Title));
+        Assert.Equal(0, http.Requests);
+        Assert.Equal(before, NoteAndCalendarFiles.Snapshot(root));
+    }
+
     // 280 AC-3: a bad context.db sets the flag and still fills todos and meetings.
     [Fact]
     public void Build_BadIndex_StillTodosAndMeetings()
