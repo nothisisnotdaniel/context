@@ -488,6 +488,36 @@ public sealed class PersonViewTests : IDisposable
         Assert.Equal(0, http.Requests);
     }
 
+    // Job 1115 AC-1, AC-4, AC-10: the moved date of a private series has no CLASS of its own and is still hidden, from
+    // a file and from the feed's cache, in either order; public events stay and no file changes.
+    [Theory]
+    [InlineData("CLASS:PRIVATE", false)]
+    [InlineData("CLASS:PRIVATE", true)]
+    [InlineData("CLASS:CONFIDENTIAL", false)]
+    [InlineData("CLASS:CONFIDENTIAL", true)]
+    public void Build_MovedDateOfPrivateSeries_NotListed(string classLine, bool movedFirst)
+    {
+        WriteNote("people", "# people");
+        WriteNote("people/Anna Schmidt", "# Anna Schmidt\n@[Anna Schmidt]");
+        string series = Event(
+            "Secret @[Anna Schmidt]", ":20261006T080000Z", ":20261006T090000Z", "UID:s", "RRULE:FREQ=WEEKLY", classLine);
+        string moved = Event(
+            "Moved secret @[Anna Schmidt]", ":20261013T100000Z", ":20261013T110000Z", "UID:s",
+            "RECURRENCE-ID:20261013T080000Z");
+        string both = movedFirst ? moved + series : series + moved;
+        WriteCalendar("work.ics", Calendar(
+            both, Event("File @[Anna Schmidt]", ":20261027T080000Z", ":20261027T090000Z", "UID:f")));
+        PlantCache(Calendar(both, Event("Feed @[Anna Schmidt]", ":20261028T080000Z", ":20261028T090000Z", "UID:g")));
+        CalendarFeed feed = Feed();
+        IReadOnlyList<string> before = NoteAndCalendarFiles.Snapshot(root);
+
+        PersonView view = Build("Anna Schmidt", feed);
+
+        Assert.Equal(["Feed @[Anna Schmidt]", "File @[Anna Schmidt]"], view.Appointments.Select(a => a.Title));
+        Assert.Equal(0, http.Requests);
+        Assert.Equal(before, NoteAndCalendarFiles.Snapshot(root));
+    }
+
     // 361 AC-7: an archived done todo that mentions the person is in DoneTodos, in ListAllDone order; a bad archive
     // sets ArchiveUnreadable and DoneTodos still lists the todos.json matches.
     [Fact]
