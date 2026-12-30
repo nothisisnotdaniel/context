@@ -14,7 +14,8 @@ three or more backticks, an opening run after a backslash, or over a chip, line 
 open (`openDoubleRun` pairs the runs of exactly two backticks from the block's start to the caret), `` `text` `` stays
 text, also after a stray double run (``` Use `` and `x` ``` shows `x` as code only after reopening). Typed too:
 ```` ```lang ```` + Space at a line start or Enter on a paragraph that is only ```` ```lang ```` (`enterFence`) makes a
-code block with that `params`. No text is ever escaped on save (`markdown.js` writes `node.text` as is; the parser
+code block with that `params`. On save `markdown.js` writes `node.text` as is, but for the backslash before a lone
+backtick (see "Lone backticks before code"; the parser
 keeps `\*` and `&amp;` as their source characters through `keep_escapes`, so they show raw and round-trip). The two toggles are also run by the `div.format-bar` toolbar (`EditorInterop.ToggleInlineCodeAsync` /
 `ToggleCodeBlockAsync`, shown only while mounted and not locked). Enter in a code block is a newline (also in a list
 item); Tab in a code block (job 447, `indentCode`/`outdentCode` before the list bindings, also inside a list item) adds two spaces at the caret or at the start of each touched line and Shift-Tab removes up to two spaces or one tab; Esc there lets the next Tab or Shift-Tab move focus on (`escapePlugin`; test hook `keySequenceMarkdown`).; the block input rules carry `inCodeMark = false`. `src/highlight.js` (DOM-free; `lowlight` 3.3.0 MIT and
@@ -421,6 +422,21 @@ command line and MCP show tables as before. Jint test hooks: `tableRows`, `table
 `tableKeyJson(markdown, key)` (`{ handled, caretText, caretOffset, shown }`) and `tableWidgetTest(markdown, index)`
 (the index-th widget over a fake `document`, its mousedown sent once). Tests: `TablePreviewBundleTests`.
 - Right-click (job 801): the window `contextmenu` listener keeps the native menu only for an input, a text area or editable editor text; a non-editable node inside the editor (a #tag or [[note link]] chip) gets no browser menu.
+
+## Lone backticks before code
+
+Job 1122: a single backtick in plain text, before a code span in the same paragraph, heading or table text, would pair
+with a backtick of that code when the note is read again. So `serialize` writes a backslash before it (``a \` b `x` ``)
+when the next run of one backtick after it, past the pairs already made and across soft line breaks, belongs to a code
+span, or when it touches a code span's fence with code after it. Nothing else is ever escaped. `loneTicks` decides this
+from the runs as they will be written (`writtenRuns`), in one pass back and one forward, so it is linear.
+
+`parse` hides exactly the backslashes that `serialize` would write again (`changeLoneTicks`), so opening and saving
+changes no byte; any other `` \` `` shows as typed. A `` \` `` the user typed before code therefore shows without its
+backslash after reopening. When the later code is deleted, the next save writes the backtick without the backslash.
+The shared page hides the same ones (Core `AddedBackslashes`); lists that show a source line (todos, decisions, search)
+show the backslash. Known limit: after an unmatched `[`, markdown-it can read no code where Core does, and then the
+editor shows a backslash that the shared page hides.
 
 ## Old escape cleanup
 

@@ -211,4 +211,18 @@ public sealed class OldEscapeBundleTests : IClassFixture<EditorBundle>
 
         public bool Capped { get; }
     }
+
+    // 1122 AC-12: the backslash the editor adds before a lone backtick is needed, so the cleanup keeps it.
+    [Theory]
+    [InlineData("a \\` b `x`\n")]
+    [InlineData("a \\` b `` a`b ``\n")]
+    [InlineData("\\``x`\n")]
+    [InlineData("`a`\\` and `b`\n")]
+    public void Cleanup_AddedBackslash_Kept(string before)
+    {
+        Answer answer = Clean(before);
+
+        Assert.Equal(before, answer.Text);
+        Assert.Equal(0, answer.Removed);
+    }
 }

@@ -362,7 +362,7 @@ internal sealed class TagIndex
     /// zeros in <c>ab12-0042</c>, <c>decision_numbers</c> (every number seen with an own prefix and whether it was decided;
     /// never pruned), the prefix <c>decision_counter</c> belongs to, and <c>decision_folders</c> by folder and prefix.
     /// </summary>
-    public const int ParserVersion = 28;
+    public const int ParserVersion = 29;
 
     /// <summary>
     /// How long opening <c>context.db</c> and starting <see cref="Sync"/>'s write transaction wait while another

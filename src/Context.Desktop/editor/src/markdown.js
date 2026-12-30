@@ -3,10 +3,12 @@
 // matched code span on its line (codeSpans, as Core's CodeSpans) is none, and tags, links and mentions are lower-cased
 // with lowerInvariant, as C#'s ToLowerInvariant (job 943). The serializer writes the house style (- bullets,
 // * emphasis, ** strong, ~~ strikethrough, ``` fences)
-// and never escapes text (job 290): what the user typed is what the file gets. The parser keeps a backslash escape
-// (\*) and an entity (&amp;) as their source characters in the text, so a note that holds them comes back byte for byte.
+// and escapes no text (job 290): what the user typed is what the file gets. The one exception is a lone backtick that
+// would pair with later code (job 1122, loneTicks): it is written \` and the parser takes that backslash out again. The
+// parser keeps every other backslash escape (\*) and an entity (&amp;) as their source characters in the text, so a note
+// that holds them comes back byte for byte.
 import MarkdownIt from "markdown-it";
-import { Fragment, Slice } from "prosemirror-model";
+import { Fragment, Mark, Slice } from "prosemirror-model";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownSerializer } from "prosemirror-markdown";
 import { schema } from "./schema.js";
 
@@ -133,32 +135,44 @@ export function lowerInvariant(text) {
   return out;
 }
 
+/** True when an odd number of backslashes stands directly before text[at]: the character is escaped (job 1122). */
+export function isEscaped(text, at) {
+  let from = at;
+  while (from > 0 && text[from - 1] === "\\") {
+    from--;
+  }
+  return (at - from) % 2 === 1;
+}
+
 // Core's CodeSpans for one line: the start of every backtick run that has a later run of the same length on the line,
-// in order (a run with no such match is plain text). The last line asked for is kept, so a line full of "[[" is
-// scanned once.
+// in order (a run with no such match is plain text). The first backtick of an escaped run opens nothing, so such a run
+// opens with the rest of it, one further on (job 1122); as a closing run it counts whole, for a backslash inside code
+// is plain. The last line asked for is kept, so a line full of "[[" is scanned once.
 let spanCache = { line: null, starts: [] };
 export function codeSpans(line) {
   if (spanCache.line === line) {
     return spanCache.starts;
   }
   const runs = [];
-  const lastOfLength = new Map();
   let i = line.indexOf("`");
   while (i >= 0) {
     let end = i;
     while (end < line.length && line[end] === "`") {
       end++;
     }
-    const run = { start: i, matched: false };
-    const previous = lastOfLength.get(end - i);
-    if (previous !== undefined) {
-      previous.matched = true;
-    }
-    lastOfLength.set(end - i, run);
-    runs.push(run);
+    runs.push({ start: i, end });
     i = end < line.length ? line.indexOf("`", end) : -1;
   }
-  const starts = runs.filter(r => r.matched).map(r => r.start);
+  const starts = [];
+  const later = new Set();
+  for (const { start, end } of runs.reverse()) {
+    const open = isEscaped(line, start) ? start + 1 : start;
+    if (later.has(end - open)) {
+      starts.push(open);
+    }
+    later.add(end - start);
+  }
+  starts.reverse();
   spanCache = { line, starts };
   return starts;
 }
@@ -734,9 +748,8 @@ function innerMarks(pieces) {
 
 const chipTypes = new Set(["tag", "noteLink", "mention"]);
 
-// The source of the link run (inline nodes that all carry link) as one text node with the marks around the link, when
-// the run still has the text, inner marks and atoms it was parsed with; else null.
-function sourceText(run, link) {
+// The signature of the link run (inline nodes that all carry link) and the marks around the link: { sig, outer }.
+function runSignature(run, link) {
   const texts = run.filter(node => node.isText);
   const own = node => node.marks.filter(m => m.type !== link.type);
   let common = own(texts.length > 0 ? texts[0] : run[0]);
@@ -755,7 +768,14 @@ function sourceText(run, link) {
     }
     return { marks: "", text: "", atom: node.type.name };
   });
-  return signature(pieces) === link.attrs.sig ? schema.text(link.attrs.raw, outer) : null;
+  return { sig: signature(pieces), outer };
+}
+
+// The source of the link run as one text node with the marks around the link, when the run still has the text, inner
+// marks and atoms it was parsed with; else null.
+function sourceText(run, link) {
+  const { sig, outer } = runSignature(run, link);
+  return sig === link.attrs.sig ? schema.text(link.attrs.raw, outer) : null;
 }
 
 // The inline content with every link run that is unchanged since it was parsed or typed written as its source text.
@@ -788,10 +808,11 @@ function withLinkSources(content) {
   return changed ? Fragment.from(out) : content;
 }
 
-// The document with withLinkSources applied to every textblock.
-function linkSources(node) {
+// The document with change applied to the inline content of every textblock (change returns the content it was given
+// when nothing changes).
+function mapTextblocks(node, change) {
   if (node.isTextblock) {
-    const content = withLinkSources(node.content);
+    const content = change(node.content, node);
     return content === node.content ? node : node.copy(content);
   }
   if (node.isLeaf || node.childCount === 0) {
@@ -800,11 +821,289 @@ function linkSources(node) {
   const children = [];
   let changed = false;
   node.forEach(child => {
-    const next = linkSources(child);
+    const next = mapTextblocks(child, change);
     changed = changed || next !== child;
     children.push(next);
   });
   return changed ? node.copy(Fragment.from(children)) : node;
+}
+
+// The labels a document's link definitions define, normalized as markdown-it does.
+function definedLabels(doc) {
+  const labels = new Set();
+  doc.descendants(node => {
+    const label = node.type === schema.nodes.link_definition ? /^\s*\[((?:\\.|[^\\\]])*)\]:/.exec(node.textContent) : null;
+    if (label !== null) {
+      labels.add(md.utils.normalizeReference(label[1]));
+    }
+    return !node.isTextblock;
+  });
+  return labels;
+}
+
+// The document as the serializer writes it: the backslashes of job 1122 added, then every unchanged link as its source.
+// A link's source is kept only when the backslashes in its text are the ones its backticks need now.
+function writtenDoc(doc) {
+  return mapTextblocks(changeLoneTicks(doc, false), withLinkSources);
+}
+
+// ---- Job 1122: a lone backtick before code ----
+
+const Ticks = /`+/g;
+
+// The fence length of each code text of texts (in order) in a link's source, up to the first one not found: the runs of
+// one length around the text, which may have one space on each side.
+function sourceFences(raw, texts) {
+  const lengths = [];
+  let from = 0;
+  for (const text of texts) {
+    let length = 0;
+    for (let at = raw.indexOf(text, from); at >= 0 && length === 0; at = raw.indexOf(text, at + 1)) {
+      const end = at + text.length;
+      const pad = raw[at - 1] === " " && raw[end] === " " ? 1 : 0;
+      let ticks = 0;
+      while (raw[at - pad - 1 - ticks] === "`" && raw[end + pad + ticks] === "`") {
+        ticks++;
+      }
+      if (ticks > 0 && raw[end + pad + ticks] !== "`") {
+        length = ticks;
+        from = end + pad + ticks;
+      }
+    }
+    if (length === 0) {
+      break;
+    }
+    lengths.push(length);
+  }
+  return lengths;
+}
+
+// How the links of a textblock's nodes are written: atoms holds the nodes that are an unchanged autolink's text, which
+// the parser never reads as code; fences the backtick run length of each code node in an unchanged link; tails the text
+// after the last node of a [text](dest) or [text][ref] link. Unchanged is judged without the backslashes of backticks.
+function linkWriting(nodes) {
+  const atoms = new Set();
+  const fences = new Map();
+  const tails = new Map();
+  const plain = text => text.replace(/\\+`/g, "`");
+  for (let i = 0; i < nodes.length;) {
+    const link = nodes[i].marks.find(m => m.type === schema.marks.link);
+    if (!link) {
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end < nodes.length && link.isInSet(nodes[end].marks)) {
+      end++;
+    }
+    const { raw, sig, ref, dest, href, title } = link.attrs;
+    const run = nodes.slice(i, end);
+    const same = typeof raw === "string" && typeof sig === "string" && plain(runSignature(run, link).sig) === plain(sig);
+    if (same && raw[0] === "<") {
+      run.forEach((_, k) => atoms.add(i + k));
+    } else {
+      tails.set(end - 1, typeof ref === "string" ? ref : typeof dest === "string" ? dest : destination(href, title));
+      const code = same ? run.map((_, k) => i + k).filter(k => isCode(nodes[k])) : [];
+      sourceFences(raw, code.map(k => nodes[k].text)).forEach((length, n) => fences.set(code[n], length));
+    }
+    i = end;
+  }
+  return { atoms, fences, tails };
+}
+
+// The links with no text in text, [](dest) and [][ref], as [{ from, to }]: the document keeps them as text (job 690), but
+// the parser reads their backticks as part of a link, so they open no code. defined tells whether a label has a definition.
+function emptyLinks(text, defined) {
+  const found = [];
+  const skipSpace = pos => {
+    while (text[pos] === " " || text[pos] === "\n") {
+      pos++;
+    }
+    return pos;
+  };
+  const { parseLinkDestination, parseLinkTitle } = md.helpers;
+  for (let i = text.indexOf("[]"); i >= 0; i = text.indexOf("[]", i + 2)) {
+    let to = -1;
+    if (isEscaped(text, i)) {
+      continue;
+    }
+    if (text[i + 2] === "(") {
+      const dest = parseLinkDestination(text, skipSpace(i + 3), text.length);
+      const after = dest.ok && md.validateLink(dest.str) ? skipSpace(dest.pos) : -1;
+      const title = after > dest.pos ? parseLinkTitle(text, after, text.length) : { ok: false };
+      const end = title.ok ? skipSpace(title.pos) : after;
+      to = end >= 0 && text[end] === ")" ? end + 1 : -1;
+    } else if (text[i + 2] === "[") {
+      const end = text.indexOf("]", i + 3);
+      to = end > i + 3 && end - i < 1000 && defined(text.slice(i + 3, end)) ? end + 1 : -1;
+    }
+    if (to >= 0) {
+      found.push({ from: i, to });
+      i = to - 2;
+    }
+  }
+  return found;
+}
+
+function isCode(node) {
+  return node.isText && node.marks.some(m => m.type === schema.marks.code);
+}
+
+// Whether nothing is written between two neighbouring nodes but their own text: both carry the same marks beside code.
+function writtenTogether(a, b) {
+  const marks = node => node.marks.filter(m => m.type !== schema.marks.code);
+  return Mark.sameSet(marks(a), marks(b));
+}
+
+/**
+ * The backtick runs of a textblock's nodes in the order they are written: { length, code, ... }. A text run also has
+ * node and at (its place), escaped, lone, and before / after (it touches the fence of the code before / after it). A text run
+ * that touches the fence after it is one run with that fence in the file, so the fence has the length of both.
+ */
+function writtenRuns(nodes, defined) {
+  const { atoms, fences, tails } = linkWriting(nodes);
+  const runs = [];
+  const add = (text, code) => {
+    for (const m of text.matchAll(Ticks)) {
+      runs.push({ length: m[0].length, code });
+    }
+  };
+  nodes.forEach((node, i) => {
+    if (isCode(node)) {
+      let longest = 0;
+      for (const m of node.text.matchAll(Ticks)) {
+        longest = Math.max(longest, m[0].length);
+      }
+      const fence = fences.get(i) || longest + 1;
+      const touching = runs.length > 0 && runs[runs.length - 1].after === true ? runs[runs.length - 1].length : 0;
+      runs.push({ length: touching + fence, code: true });
+      add(node.text, true);
+      runs.push({ length: fence, code: true });
+    } else if (node.isText && !atoms.has(i)) {
+      const next = nodes[i + 1];
+      const afterCode = i > 0 && isCode(nodes[i - 1]) && writtenTogether(nodes[i - 1], node);
+      const beforeCode = next !== undefined && isCode(next) && writtenTogether(node, next);
+      const empty = emptyLinks(node.text, defined);
+      let at = 0;
+      for (const m of node.text.matchAll(Ticks)) {
+        while (at < empty.length && empty[at].to <= m.index) {
+          at++;
+        }
+        if (at < empty.length && empty[at].from <= m.index) {
+          runs.push({ length: m[0].length, code: false });
+          continue;
+        }
+        const escaped = isEscaped(node.text, m.index);
+        runs.push({
+          length: m[0].length, code: false, node: i, at: m.index, escaped,
+          // Without its backslash an escaped backtick right after another one ("\`\`") would be one run with it.
+          lone: m[0].length === 1 && !(escaped && node.text[m.index - 2] === "`"),
+          before: afterCode && m.index === (escaped ? 1 : 0), after: beforeCode && m.index + m[0].length === node.text.length,
+        });
+      }
+    } else if (node.isText) {
+      add(node.text, false);
+    } else if (node.type === schema.nodes.image) {
+      add((node.attrs.alt || "") + " " + node.attrs.src + " " + (node.attrs.title || ""), false);
+    } else if (typeof node.attrs.raw === "string") {
+      add(node.attrs.raw, false);
+    }
+    if (tails.has(i)) {
+      add(tails.get(i), false);
+    }
+  });
+  return runs;
+}
+
+/**
+ * The lone backticks of an inline content that need a backslash, as [{ node, at, escaped }] in order: a run of one in
+ * plain text that touches a code span's fence with code after it, or whose next run of one, past the pairs already
+ * made, belongs to a code span. escaped tells that its backslash is in the text already. Read from the last run back
+ * and then once forward, so the work is linear in the backticks.
+ */
+function loneTicks(content, defined) {
+  const nodes = [];
+  content.forEach(node => nodes.push(node));
+  if (!nodes.some(isCode)) {
+    return [];
+  }
+  const runs = writtenRuns(nodes, defined);
+  const nextOfLength = new Map();
+  let codeFollows = false;
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i];
+    if (!run.code && run.node !== undefined) {
+      const opens = run.escaped && run.length > 1 ? run.length - 1 : run.length;
+      run.next = nextOfLength.has(opens) ? nextOfLength.get(opens) : -1;
+      run.codeFollows = codeFollows;
+    }
+    codeFollows = codeFollows || run.code;
+    if (run.after !== true) {
+      nextOfLength.set(run.length, i);
+    }
+  }
+  const found = [];
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i];
+    if (run.node === undefined) {
+      continue;
+    }
+    const pairs = run.next >= 0;
+    if (run.lone && run.codeFollows && (run.before || run.after || (pairs && runs[run.next].code))) {
+      found.push({ node: run.node, at: run.at, escaped: run.escaped });
+    } else if (pairs && !(run.length === 1 && run.escaped)) {
+      i = run.next;
+    }
+  }
+  return found;
+}
+
+// The content with each text node of nodes that ticks name rewritten by change(text, positions), positions ascending.
+function changeTicks(content, ticks, change) {
+  if (ticks.length === 0) {
+    return content;
+  }
+  const places = new Map();
+  for (const { node, at } of ticks) {
+    if (!places.has(node)) {
+      places.set(node, []);
+    }
+    places.get(node).push(at);
+  }
+  const nodes = [];
+  content.forEach((node, _, i) => {
+    nodes.push(places.has(i) ? schema.text(change(node.text, places.get(i)), node.marks) : node);
+  });
+  return Fragment.from(nodes);
+}
+
+// text with the pieces between cuts joined by glue; skip characters after each cut are dropped.
+function cutAt(text, cuts, skip, glue) {
+  const parts = [];
+  let from = 0;
+  for (const cut of cuts) {
+    parts.push(text.slice(from, cut));
+    from = cut + skip;
+  }
+  parts.push(text.slice(from));
+  return parts.join(glue);
+}
+
+// Saving (hide false): doc with a backslash before each lone backtick that needs one and has none. Opening (hide true):
+// doc without the backslashes that saving would add again; any other \` stays as it is.
+function changeLoneTicks(doc, hide) {
+  let labels = null;
+  const defined = label => {
+    labels = labels || definedLabels(doc);
+    return labels.has(md.utils.normalizeReference(label));
+  };
+  return mapTextblocks(doc, (content, block) => {
+    if (block.type.spec.code || block.type === schema.nodes.link_definition) {
+      return content;
+    }
+    const ticks = loneTicks(content, defined).filter(t => t.escaped === hide);
+    return changeTicks(content, ticks, (text, at) => hide ? cutAt(text, at.map(i => i - 1), 1, "") : cutAt(text, at, 0, "\\"));
+  });
 }
 
 // A destination for a link that has no source (a pasted page title, a link the user made): the href as is when it has no
@@ -974,7 +1273,7 @@ const serializer = new MarkdownSerializer({
   mention(state, node) {
     state.write(node.attrs.raw);
   },
-  // Text is written as is, never escaped (job 290).
+  // Text is written as is, never escaped here (job 290): writtenDoc has added the backslashes a lone backtick needs.
   text(state, node) {
     state.text(node.text, false);
   },
@@ -997,9 +1296,9 @@ const serializer = new MarkdownSerializer({
   code: defaultMarkdownSerializer.marks.code,
 });
 
-/** Parses note text (\n line endings) into a document. */
+/** Parses note text (\n line endings) into a document, without the backslashes that serialize adds (job 1122). */
 export function parse(markdown) {
-  const doc = parser.parse(markdown);
+  const doc = changeLoneTicks(parser.parse(markdown), true);
   const trailingNewline = markdown.length === 0 || markdown.endsWith("\n");
   return trailingNewline ? doc : schema.topNodeType.create({ trailingNewline: false }, doc.content);
 }
@@ -1048,13 +1347,13 @@ const endsSerializer = new MarkdownSerializer(Object.fromEntries(Object.entries(
  */
 export function blockEnds(doc) {
   const ends = [];
-  endsSerializer.serialize(linkSources(doc), { ends, reached: { length: 0, line: 0 } });
+  endsSerializer.serialize(writtenDoc(doc), { ends, reached: { length: 0, line: 0 } });
   return ends;
 }
 
 /** Writes a document back as Markdown. */
 export function serialize(doc) {
-  const out = serializer.serialize(linkSources(doc));
+  const out = serializer.serialize(writtenDoc(doc));
   return out.length > 0 && doc.attrs.trailingNewline ? out + "\n" : out;
 }
 

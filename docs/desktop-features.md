@@ -690,7 +690,8 @@ An inline link with an empty label (`[](dest)`, such as an untouched paste place
 690): `sourceRule` swaps its tokens for one text token holding the exact source, so it saves back byte for byte and is
 never read as an autolink; images (`![](…)`) are not affected, and a reference link with empty text (`[][ref]`)
 stays its source text the same way (job 977).
-`markdown.js` escapes no text at all (job 290; `RoundTrip/lossless/table.md`, `escaped-pipe.md`). Core `PageTitle.cs`:
+`markdown.js` escapes no text (job 290) but a lone backtick before code (job 1122, see desktop-editor;
+`RoundTrip/lossless/table.md`, `escaped-pipe.md`). Core `PageTitle.cs`:
 `IPageTitleSource`, `PageTitleFetcher(handler, timeout)` (one GET, `Accept` HTML, 2xx, final URI http(s), media type
 absent/`text/html`/`application/xhtml+xml`, first `MaxBodyBytes` 256 KiB, declared charset else UTF-8, first
 `<title>` HTML-decoded, bidi controls removed, control/whitespace runs one space, cut to 200; user info or a padded URL refused; never

@@ -397,4 +397,13 @@ public sealed class NoteTodoParserTests
         Assert.Equal(first.GetHashCode(), second.GetHashCode());
         Assert.NotEqual(first, other);
     }
+
+    // 1122 AC-9: an escaped backtick before a code span hides neither the todo nor its date.
+    [Fact]
+    public void Parse_DueAfterEscapedBacktick_KeepsDate()
+    {
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse("- GLATER press \\` due:2026-11-20 then `x`"));
+
+        Assert.Equal(new DateOnly(2026, 11, 20), todo.Due);
+    }
 }

@@ -31,6 +31,8 @@ public sealed class EditorTodoMoveBundleTests : IClassFixture<EditorBundle>
     [InlineData("Call Bob [=>My Page", 14, 9, "My")]
     [InlineData("a [=>x b [=>Weekly Sync", 23, 9, "Weekly Sync")]
     [InlineData("x `a` [=>P", 10, 6, "P")]
+    [InlineData("x \\` [=>P", 9, 5, "P")] // 1122 AC-9: an escaped backtick opens no code.
+    [InlineData("`C:\\` [=>P", 10, 6, "P")]
     public void MoveQuery_Found(string text, int pos, int start, string query)
     {
         JsonElement found = Call("moveQueryJson", text, pos);

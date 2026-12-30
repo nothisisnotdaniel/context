@@ -154,6 +154,17 @@ internal static class AttributeParser
         }
     }
 
+    /// <summary>
+    /// True when <paramref name="line"/> has the shape of an attribute line: a key at column 0, at most
+    /// <see cref="MaxKeyLength"/> chars, directly followed by <c>::</c>, with any value (<c>attributeKeyEnd</c> in the
+    /// editor's markdown.js). Used by <see cref="AddedBackslashes"/>.
+    /// </summary>
+    internal static bool IsAttributeShaped(string line)
+    {
+        int end = KeyEnd(line);
+        return end is > 0 and <= MaxKeyLength && line.AsSpan(end).StartsWith(Separator, StringComparison.Ordinal);
+    }
+
     // The length of the key at the start of the line: 0 when it doesn't start with a letter.
     private static int KeyEnd(string line)
     {
