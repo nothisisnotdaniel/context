@@ -1,4 +1,3 @@
-
 namespace Context.Tests;
 
 /// <summary>
@@ -6,6 +5,10 @@ namespace Context.Tests;
 /// </summary>
 public sealed class AiRewriteTests
 {
+    // Wider than HostileBound: a match object for each marker took 2.5 s in a full run at a load of 60, and a step
+    // that rescans the line takes far longer than this.
+    private static readonly TimeSpan LongLineBound = TimeSpan.FromSeconds(10);
+
     [Theory]
     [InlineData("clearer", "Make it clearer")]
     [InlineData("shorter", "Make it shorter")]
@@ -257,8 +260,8 @@ public sealed class AiRewriteTests
         string line = string.Concat(Enumerable.Repeat(piece, 250_000 / piece.Length)) + "x";
 
         ScaledTiming.AssertWithin(
-            ScaledTiming.HostileBound, ScaledTiming.HostileLimit, line, () => Assert.NotNull(AiRewrite.Read(line + " y", line)));
+            LongLineBound, ScaledTiming.HostileLimit, line, () => Assert.NotNull(AiRewrite.Read(line + " y", line)));
         ScaledTiming.AssertWithin(
-            ScaledTiming.HostileBound, ScaledTiming.HostileLimit, line, () => Assert.NotNull(AiRewrite.Read(line, "Plain words.")));
+            LongLineBound, ScaledTiming.HostileLimit, line, () => Assert.NotNull(AiRewrite.Read(line, "Plain words.")));
     }
 }
