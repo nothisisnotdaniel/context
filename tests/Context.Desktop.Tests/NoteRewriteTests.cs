@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -116,9 +117,9 @@ public sealed class NoteRewriteTests : IDisposable
         Assert.Equal(Text, File.ReadAllText(PlanPath));
     }
 
-    // AC-13: with another note open by then, Accept changes nothing and says which note to open.
+    // AC-13: with another note open by then, Accept changes nothing and says so.
     [Fact]
-    public async Task Accept_OtherNoteOpen_SaysWhichToOpen()
+    public async Task Accept_OtherNoteOpen_SaysSo()
     {
         data.WriteNote("Other", "other\n");
         data.WriteRecent("Other");
@@ -137,7 +138,10 @@ public sealed class NoteRewriteTests : IDisposable
         await StaleClick.ClickAsync(cut, "[role=dialog] button.accept");
 
         cut.WaitForAssertion(
-            () => Assert.Equal("Open Plan to replace the text in it.", cut.Find("[role=dialog] [role=alert]").TextContent), Wait);
+            () => Assert.Equal(
+                "Plan is no longer the open note, so nothing was replaced. To keep the rewrite, copy it from here.",
+                cut.Find("[role=dialog] [role=alert]").TextContent),
+            Wait);
         AssertNothingReplaced();
     }
 
@@ -278,6 +282,11 @@ public sealed class NoteRewriteTests : IDisposable
         Assert.Equal(0, http.Requests);
         Assert.Empty(js.Replacements());
     }
+
+    // AC-9: the text names the limit the code has.
+    [Fact]
+    public void TooLongText_NamesTheLimit() =>
+        Assert.Contains($" {AiRewrite.MaxPassageLength.ToString("N0", CultureInfo.InvariantCulture)} ", Main.RewriteTooLongText, StringComparison.Ordinal);
 
     // AC-9: exactly the limit is asked about.
     [Fact]

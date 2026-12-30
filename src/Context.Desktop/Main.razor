@@ -6208,7 +6208,8 @@ else
     internal const string RewriteTooLongText = "The selection is longer than 10,000 characters of Markdown. Nothing was sent.";
     internal const string RewriteUnreadableText = "Claude's reply was not a usable rewrite. The note is unchanged.";
     internal const string RewriteNotReplacedText =
-        "Can't replace the text: the selection has changed, or text around it would change too. The note is unchanged.";
+        "Can't replace the text: the selection has changed, or text around it would change too. The note is unchanged. "
+        + "To keep the rewrite, copy it from here.";
 
     /// <summary>The latest rewrite request, done once its reply was shown or dropped; a test waits for it.</summary>
     internal Task RewriteSend { get; private set; } = Task.CompletedTask;
@@ -6315,7 +6316,10 @@ else
         }
         else
         {
-            session.Problem = open ? RewriteNotReplacedText : $"Open {DesktopText.OneLine(session.Name)} to replace the text in it.";
+            session.Problem = open
+                ? RewriteNotReplacedText
+                : $"{DesktopText.OneLine(session.Name)} is no longer the open note, so nothing was replaced. "
+                    + "To keep the rewrite, copy it from here.";
         }
     }
 

@@ -587,7 +587,7 @@
 }
 
 /* Job 1116: the AI rewrite popup at a selection. It stands beside the text, not in it, and has the class of the note's
-   body only for these rules: the body's height and line spacing are taken back. Theme colours only. */
+   body only for these rules: the body's minimum height is taken back. Theme colours only. */
 .note-editor-body.rewrite-popup {
   align-items: center;
   background: var(--background);

@@ -85,30 +85,89 @@ internal static partial class AiRewrite
     /// <summary>
     /// The rewrite in <paramref name="reply"/>, safe to show and to insert as Markdown: cleaned (<see cref="SafeText"/>),
     /// and without the markers the app acts on (task, decision, open question, attribute, moved line, image and the tag
-    /// that keeps a note private) of a kind <paramref name="passage"/> doesn't hold. <c>null</c> when nothing is left.
+    /// that keeps a note private) of a kind <paramref name="passage"/> doesn't hold. Code between fences stays as it is
+    /// (<see cref="CodeLines"/>), apart from the private tag. <c>null</c> when nothing is left.
     /// Every step reads a line once, so a long line costs no more than its length.
     /// </summary>
     public static string? Read(string reply, string passage)
     {
+        passage = SafeText.Clean(passage);
         Markers held = HeldBy(passage);
-        string text = SafeText.Clean(reply).Trim();
+        string[] lines = SafeText.Clean(reply).Trim().Split('\n');
+        bool[] code = CodeLines(lines);
+        string[] kept = WithoutMarkers(lines, held, code);
 
+        // Taking a marker out can move a fence ("LATER ```"), and a rewrite put into the middle of a paragraph loses a fence
+        // it starts with. What was read as code may then be text, so nothing counts as code.
+        if (!CodeLines(kept).SequenceEqual(code) || (StartsWithCode(kept) && !StartsWithCode(passage.Split('\n'))))
+        {
+            kept = WithoutMarkers(lines, held, new bool[lines.Length]);
+        }
+
+        string text = string.Join('\n', kept).Trim();
+        return text.All(IsNothing) ? null : text;
+    }
+
+    // The lines without the markers held lacks. Those code names keep all but the private tag: the AI layer and the MCP
+    // server look for it in code too, so a passage that holds it anywhere is refused.
+    private static string[] WithoutMarkers(string[] lines, Markers held, bool[] code)
+    {
         // In this order no step can put a marker together that an earlier one takes out.
-        if (!held.HasFlag(Markers.Move))
+        IEnumerable<string> unmarked = lines.Select((line, i) =>
         {
-            text = Move().Replace(text, "[");
-        }
+            if (!code[i] && !held.HasFlag(Markers.Move))
+            {
+                line = Move().Replace(line, "[");
+            }
 
-        if (!held.HasFlag(Markers.Image))
-        {
-            text = Image().Replace(text, string.Empty);
-        }
-
-        text = Private().Replace(text, string.Empty);
+            return code[i] || held.HasFlag(Markers.Image) ? line : Image().Replace(line, string.Empty);
+        });
+        string text = Private().Replace(string.Join('\n', unmarked), string.Empty);
 
         Markers seen = Markers.None;
-        text = string.Join('\n', text.Split('\n').Select(l => Line(l, held, ref seen))).Trim();
-        return text.All(IsNothing) ? null : text;
+        return [.. text.Split('\n').Select((line, i) => code[i] ? line : Line(line, held, ref seen))];
+    }
+
+    // Which lines are fenced code, fence lines included, for the editor and for TagParser alike. The two differ on indented
+    // fences and on fences behind a bullet or quote sign, so only a fence in the first column counts, and from the first
+    // other line that looks like a fence on every line counts as text.
+    private static bool[] CodeLines(string[] lines)
+    {
+        bool[] code = new bool[lines.Length];
+        char fence = '\0';
+        int length = 0;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            string trimmed = line.Trim();
+            char sign = trimmed.Length > 0 ? trimmed[0] : '\0';
+            int run = sign is '`' or '~' ? trimmed.Length - trimmed.TrimStart(sign).Length : 0;
+            bool fits = length == 0 ? run >= 3 : sign == fence && run >= length && run == trimmed.Length;
+            if (!fits)
+            {
+                code[i] = length > 0;
+                continue;
+            }
+
+            // Behind an opening run of backticks another one makes it a code span.
+            if (line[0] != sign || (length == 0 && sign == '`' && trimmed.IndexOf('`', run) >= 0))
+            {
+                break;
+            }
+
+            code[i] = true;
+            fence = sign;
+            length = length == 0 ? run : 0;
+        }
+
+        return code;
+    }
+
+    // Whether the first line that isn't blank is fenced code.
+    private static bool StartsWithCode(string[] lines)
+    {
+        int first = Array.FindIndex(lines, l => !string.IsNullOrWhiteSpace(l));
+        return first >= 0 && CodeLines(lines)[first];
     }
 
     private static string Goal(AiRewriteKind kind) => kind switch
@@ -119,12 +178,14 @@ internal static partial class AiRewrite
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
-    // The kinds of marker the passage holds, outside its fenced code. The private tag never counts: a passage with it is
-    // refused.
+    // The kinds of marker the (cleaned) passage holds, outside its fenced code (CodeLines, as in the reply, so a passage
+    // that comes back as it was stays so). The private tag never counts: a passage with it is refused.
     private static Markers HeldBy(string passage)
     {
         Markers held = Markers.None;
-        foreach (string line in TagParser.LinesOutsideFences(SafeText.Clean(passage)))
+        string[] lines = passage.Split('\n');
+        bool[] code = CodeLines(lines);
+        foreach (string line in lines.Where((_, i) => !code[i]))
         {
             held |= Move().IsMatch(line) ? Markers.Move : Markers.None;
             held |= Image().IsMatch(line) ? Markers.Image : Markers.None;
@@ -168,6 +229,12 @@ internal static partial class AiRewrite
             at += match.Length;
         }
 
+        // The editor puts a space behind a quote sign, so ">#private" would be saved with the tag.
+        if (at > 0 && line[at - 1] == '>' && QuotedPrivate().IsMatch(line, at))
+        {
+            at++;
+        }
+
         // An attribute counts only in the first column.
         if (start.Length == 0 && Attribute().Match(line, at) is { Success: true } attribute)
         {
@@ -194,9 +261,15 @@ internal static partial class AiRewrite
     [GeneratedRegex(@"(?<!!)(?>!+)(?=\[)", RegexOptions.CultureInvariant)]
     private static partial Regex Image();
 
+    private const string PrivateTag = @"#(?=(?i:private)(?![\p{L}\p{Nd}_-])|\[\s*(?i:private)\s*\])";
+
     // The # of the tag "private" in both forms (TagParser).
-    [GeneratedRegex(@"(?<!\S)#(?=(?i:private)(?![\p{L}\p{Nd}_-])|\[\s*(?i:private)\s*\])", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<!\S)" + PrivateTag, RegexOptions.CultureInvariant)]
     private static partial Regex Private();
+
+    // The same # straight behind the quote signs at a line's start.
+    [GeneratedRegex(@"\G" + PrivateTag, RegexOptions.CultureInvariant)]
+    private static partial Regex QuotedPrivate();
 
     // The next piece of a line's start: spaces, a bullet, number or quote sign, or a marker (TaskRe in the editor's
     // markdown.js, DecisionParser) with the spaces behind it.
