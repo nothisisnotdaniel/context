@@ -1,0 +1,1 @@
+Installed Windows releases now find every new release, however many develop builds came out since. If Context on Windows doesn't offer this update by itself, install it once by hand with Setup.exe; later updates come on their own.

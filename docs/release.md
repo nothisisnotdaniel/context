@@ -235,7 +235,13 @@ the strong-name signing, the hang timeout or a timing test.
   - **Channels and updater:** on Windows there are two channels. A prerelease version is packed with `--channel develop`, a proper
     release with vpk's default channel (`win`). A copy installed by `Setup.exe` updates itself at start-up
     (`StartupUpdate`, see the desktop layout) from the channel it was installed from; the portable copy
-    never updates. On macOS develop and release copies update, each from its own channel (see macOS updates). **Trust model:** the macOS app can be signed
+    never updates. On macOS develop and release copies update, each from its own channel (see macOS updates).
+    **Windows lookup (job 1121, story #851):** a proper release on Windows reads its feed (`releases.win.json`) and
+    package from the address of the latest proper release, as on macOS (see *Where a copy looks* below), so it finds a
+    newer release however many develop builds came out since. A develop copy asks GitHub for the list of releases.
+    **One-time manual install:** a Windows release made before job 1121 still has the old lookup, which reads only the
+    10 newest releases, so it can miss the next release once ten newer develop builds exist. Then install `Setup.exe`
+    of that release once by hand; later updates come on their own. **Trust model:** the macOS app can be signed
     and notarized, the Windows build is unsigned, and the updater checks no signature (no signature check in the
     updater; Windows signing is a later backlog item). An update is trusted only as an HTTPS download from this
     repository's GitHub releases, which only the release workflow writes, so whoever can write a release here
@@ -284,8 +290,8 @@ the strong-name signing, the hang timeout or a timing test.
     nothing. `vpk` still runs on the same runner before the signing step and could change the scripts or files that step
     uses, so it is trusted there like the Velopack package itself (look at this before signing is turned on, #164).
     Velopack's portable zip is not uploaded.
-    **Where a copy looks:** a develop copy asks GitHub for the list of releases (`GithubSource`, as on Windows). A
-    release copy on macOS reads its feed and package from
+    **Where a copy looks (macOS and Windows):** a develop copy asks GitHub for the list of releases (`GithubSource`). A
+    release copy reads its feed and package from
     `https://github.com/nothisisnotdaniel/context/releases/latest/download/` (`SimpleWebSource`), which GitHub points at
     the latest proper release. It doesn't use `GithubSource`, because that reads only the 10 newest releases and drops
     the prereleases afterwards: once 10 newer develop prereleases exist, it finds no release. The request also carries
