@@ -620,6 +620,66 @@ public sealed class PageHistoryTests : IDisposable
         AssertButtons(cut, back: true, forward: false);
     }
 
+    // AC-11: a page the other pane shows with another text or tag takes the entry's one there.
+    [Theory]
+    [InlineData("search")]
+    [InlineData("glossary")]
+    [InlineData("decisions")]
+    [InlineData("tags")]
+    public async Task StepToAPageTheOtherPaneShows_TakesTheEntrysText(string page)
+    {
+        WriteEverything();
+        data.WriteNote("Home", $"# Home\n#home\n{DesktopFixture.DecisionFolderLine}\n\n!d ab12-12 paint it\n");
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha");
+        await SplitAsync(cut, js, "Beta");
+        await Open("forecast", "KPI", "work");
+        await OpenNote(cut, js, "Gamma");
+        await ActivateAsync(cut, 0);
+        await Open("goal", "OKR", "home");
+        await ActivateAsync(cut, 1);
+
+        await ClickAsync(cut, Back);
+
+        cut.WaitForAssertion(() => Assert.Equal("true", Panes(cut)[0].GetAttribute("aria-current")), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(page switch { "search" => "forecast", "glossary" => "KPI", _ => "#work" }, Shown()), Wait);
+        await ShowsAsync(cut, 1, "Gamma");
+
+        async Task Open(string text, string term, string tag)
+        {
+            switch (page)
+            {
+                case "search":
+                    await OpenPageAsync(cut, "/search " + text);
+                    break;
+                case "glossary":
+                    await OpenPageAsync(cut, "/glossary");
+                    cut.WaitForAssertion(() => Assert.Single(cut.FindAll("input.glossary-filter")), Wait);
+                    await StaleClick.InputAsync(cut, "input.glossary-filter", Typed(term));
+                    break;
+                case "decisions":
+                    await OpenPageAsync(cut, "/decisions " + tag);
+                    break;
+                default:
+                    await OpenPageAsync(cut, "button.tags-open");
+                    cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".tags-panel button.tag-button")), Wait);
+                    await ClickAsync(cut, () => cut.FindAll(".tags-panel button.tag-button").Single(b => b.TextContent == "#" + tag));
+                    break;
+            }
+
+            string wanted = page switch { "search" => text, "glossary" => term, _ => "#" + tag };
+            cut.WaitForAssertion(() => Assert.Equal(wanted, Shown()), Wait);
+            await SettledAsync(cut);
+        }
+
+        string? Shown() => page switch
+        {
+            "search" => cut.Find(".search-panel input[type=search], .search-panel input").GetAttribute("value"),
+            "glossary" => cut.Find("input.glossary-filter").GetAttribute("value"),
+            "decisions" => cut.Find(".decisions-panel h2").TextContent.Replace("Decisions: ", string.Empty, StringComparison.Ordinal),
+            _ => cut.Find(".tags-panel button[aria-pressed=true]").TextContent,
+        };
+    }
+
     // AC-12: a pane starts its trail with what opened in it, and the pane that is left keeps its own.
     [Fact]
     public async Task ClosePane_SurvivorKeepsItsTrail()
