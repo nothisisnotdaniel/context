@@ -1174,6 +1174,14 @@ else
             }
         }
 
+        // Job 1156: after a start with a saved layout the window takes the focus, so the app shortcuts work at once, unless
+        // the active pane's note or page takes it as it opens. Without a readable folder there is no layout yet.
+        if (focusRestored && layout.Id is not null)
+        {
+            focusRestored = false;
+            focusLayout |= page == Page.None ? openName is null : page is not (Page.Triage or Page.MailDigest or Page.Search);
+        }
+
         if (focusLayout && !switcherOpen)
         {
             focusLayout = false;
@@ -5718,6 +5726,9 @@ else
     private List<(PaneView Pane, SplitPage Page)> restoredPages = [];
     private bool layoutReturns;
 
+    // Job 1156: the saved layout came back at this start, and the first render of it has to see to the keyboard focus.
+    private bool focusRestored;
+
     private static readonly IReadOnlyList<string> OfferedPages = PaneShown.Offered.Select(p => p.Title).ToList();
 
     // Job 1144: a pane that got its page by a click elsewhere takes the focus, so the next key goes there.
@@ -6032,6 +6043,7 @@ else
         }
 
         restoredPages = back;
+        focusRestored = true;
         return true;
     }
 

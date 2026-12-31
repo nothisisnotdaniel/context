@@ -389,6 +389,7 @@ public sealed class PageHistoryTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".digest-row").Count), Wait);
         Assert.Equal(1, data.Outlook.MailCalls);
 
+        SortedDictionary<string, string> before = LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, "todos", ".todos.lock");
         using ManualResetEventSlim release = new ManualResetEventSlim();
         data.Actions!.BeforeWrite = () => Assert.True(release.Wait(Wait));
         Task accept = ClickAsync(cut, "button.digest-accept");
@@ -399,8 +400,9 @@ public sealed class PageHistoryTests : IDisposable
         release.Set();
         await accept.WaitAsync(Wait);
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("button.digest-accept:not([disabled])")), Wait);
-        // Accepted once; the steps themselves only save the shown page (job 1156).
+        // Accepted once; besides the todo, the steps themselves only save the shown page (job 1156).
         Assert.Single(data.Todos!.List());
+        Assert.Equal(before, LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, "todos", ".todos.lock"));
     }
 
     // AC-16: a dialog opened while a step still reads the scroll place stops the step, also one to the other pane.

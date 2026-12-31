@@ -1713,9 +1713,9 @@ internal sealed class DesktopState
     public Task<SidebarLayout> SidebarSetting() => Task.Run(SidebarsNow);
 
     /// <summary>
-    /// The saved layout (jobs 806 and 1156, <c>"split"</c> in <c>settings.json</c>), read on the calling thread so the window
-    /// can restore it before its first render. Never throws: a missing, broken or unreadable <c>settings.json</c> gives
-    /// null (a start without a layout).
+    /// The saved layout (jobs 806 and 1156, <c>"split"</c> in <c>settings.json</c>), read on the calling thread so the
+    /// window can restore it before its first render. Never throws: a missing, broken or unreadable
+    /// <c>settings.json</c> gives null (a start without a layout).
     /// </summary>
     public SplitLayout? SplitSetting()
     {

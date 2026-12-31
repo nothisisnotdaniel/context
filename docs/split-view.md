@@ -150,7 +150,10 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one. Job 1156 (backlog i
   and the saved divider, and the start note is not opened; one has → it is the single pane, and that is saved; neither
   → the start is the same as without a saved layout (the stale value stays in the file). A page whose board, appointment
   or question is gone shows its own empty or closed state. Coming back writes nothing by itself, not to the recent notes
-  either, and the inactive pane takes no focus (`PaneView.Quiet`).
+  either, and the inactive pane takes no focus (`PaneView.Quiet`). A question comes back over the Decisions view, so
+  its `×` leads there.
+- The active pane's note, or its Inbox triage, Mail digest or Search, takes the keyboard focus as it opens; beside any
+  other page the window (`.layout`) takes it (`focusRestored`), so the app shortcuts work without a click.
 - Pages that come back alone get today's start note under them (`PutUnder`), so closing them shows it. While a page
   that came back still shows (`RestoredShown`), the automatic briefing doesn't take its place: the status bar says
   `Today's briefing is ready: …`.

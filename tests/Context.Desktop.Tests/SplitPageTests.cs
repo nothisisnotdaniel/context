@@ -1192,6 +1192,59 @@ public sealed class SplitPageTests : IDisposable
         Assert.Equal(today ? 0 : 1, cut.FindAll(".no-note").Count);
     }
 
+    // 1156 AC-1, AC-2: after a restart the keyboard works at once, whatever came back in the active pane: a page that
+    // focuses itself or the note under a panel takes the focus, for every other page the window does.
+    [Theory]
+    [MemberData(nameof(PagesAloneAndSplit))]
+    public async Task Restart_ActivePage_KeyboardWorks(string open, string panel, string label, bool split)
+    {
+        WriteEverything();
+        (IRenderedComponent<Main> cut, _) = split ? await SplitAlphaBetaAsync() : await OpenAsync("Alpha");
+        if (split)
+        {
+            await ActivateAsync(cut, 0);
+        }
+
+        await OpenPageAsync(cut, open);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(panel)), Wait);
+
+        (cut, EditorJs js) = await RestartAsync(cut, today: true);
+
+        if (split)
+        {
+            await WaitForPanes(cut, 0, panel == ".find-panel" ? "Alpha" : Fresh(panel, label), "Beta");
+        }
+
+        if (IsPanel(panel))
+        {
+            cut.WaitForAssertion(() => Assert.Equal(1, EditorFocusCount(js, split ? "Alpha" : "2026-10-29")), Wait);
+            Assert.Equal(0, LayoutFocusCount(cut));
+        }
+        else if (panel is ".triage-panel" or ".mail-digest-panel" or ".search-panel")
+        {
+            cut.WaitForAssertion(() => Assert.Contains(data.JsCalls(), i => i.Identifier == "Blazor._internal.domWrapper.focus"), Wait);
+            await SavedAsync(cut);
+            Assert.Equal(0, LayoutFocusCount(cut));
+        }
+        else
+        {
+            cut.WaitForAssertion(() => Assert.Equal(1, LayoutFocusCount(cut)), Wait);
+        }
+    }
+
+    // Every page alone, and in the left pane of a split.
+    public static TheoryData<string, string, string, bool> PagesAloneAndSplit()
+    {
+        TheoryData<string, string, string, bool> rows = new();
+        foreach (object[] page in Pages)
+        {
+            rows.Add((string)page[0], (string)page[1], (string)page[2], false);
+            rows.Add((string)page[0], (string)page[1], (string)page[2], true);
+        }
+
+        return rows;
+    }
+
     // 1156 AC-8: the briefing doesn't take the place of a page that came back: the status line points to it. Once the page
     // is closed, or when none came back, it opens as before.
     [Theory]
