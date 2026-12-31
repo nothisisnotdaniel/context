@@ -193,6 +193,209 @@ public sealed class QuestionActionsTests : IDisposable
         Assert.Contains(("42", "42", "Which database, for *now*? Postgres", false), await data.State!.DecisionPicks("42"));
     }
 
+    // 1136 AC-1, AC-7: the file holds the question, its options and the key; links to private and sealed notes lose their
+    // names, others stay; the note is not changed.
+    [Fact]
+    public async Task Send_WritesFile_HidesPrivateNames()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        data.WriteNote("Hidden", "# Hidden\n#private\n");
+        data.WriteNote("Public", "# Public\n");
+        data.WriteFile("Sealed.ctxs", "x");
+        string text = "# Plan\nsecret text #work\n\n?d ab12-42 Like [[Hidden]],\n[[Sealed]] or [[Public]]?\n\n- [[Hidden]]\n  - + as [[Hidden]]\n  - - old\n";
+        QuestionView shown = await Shown(text);
+
+        ActionResult result = await Send(shown);
+
+        Assert.Equal((ActionKind.Done, "Sent to Verdict."), (result.Kind, result.Text));
+        Assert.Equal(
+            "{\"version\":1,\"question\":\"Like [[private note]], [[private note]] or [[Public]]?\",\"note\":\"Plan\","
+            + "\"questionKey\":\"ab12-42\",\"options\":[{\"title\":\"[[private note]]\",\"pros\":[\"as [[private note]]\"],\"cons\":[\"old\"]}]}",
+            Sent());
+        Assert.Equal(text, Written());
+        Assert.Empty(Versions());
+    }
+
+    // 1136 AC-7: the note's title only, never its folders; a meeting note's title and date.
+    [Theory]
+    [InlineData("Projects/Queue", "Queue")]
+    [InlineData("Meetings/Weekly/2026-10-29", "Weekly 2026-10-29")]
+    public async Task Send_Subpage_ShownTitleOnly(string name, string title)
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        data.WriteNote("Projects", "# Projects\n");
+        data.WriteMeeting("Weekly", "2026-10-29", "# 2026-10-29\n");
+        data.WriteFile(name + ".md", "# x\n?d ab12-42 ship?\n");
+
+        ActionResult result = await Send(await Read());
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Contains($"\"note\":\"{title}\"", Sent(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Projects", Sent(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Meetings", Sent(), StringComparison.Ordinal);
+    }
+
+    // 1136: a note whose full name is over 255 characters is sent with its short title.
+    [Fact]
+    public async Task Send_LongFullName_ShortTitle()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        string part = new('p', 90);
+        string parent = part;
+        foreach (string child in new[] { part, part })
+        {
+            data.WriteFile(parent + ".md", "# x\n");
+            parent += "/" + child;
+        }
+
+        data.WriteFile(parent + ".md", "?d ab12-42 ship?\n");
+        Assert.True(parent.Length > 255);
+
+        ActionResult result = await Send(await Read());
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Contains($"\"note\":\"{part}\"", Sent(), StringComparison.Ordinal);
+    }
+
+    // 1136 AC-2, AC-8: a private note, and one below a private note, is refused with the reason.
+    [Theory]
+    [InlineData("# Top\n", "#private\n\n")]
+    [InlineData("#private\n", "")]
+    public async Task Send_Private_Refused(string top, string own)
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        data.WriteNote("Top", top);
+        data.WriteFile("Top/Sub.md", $"# Sub\n{own}?d ab12-42 ship?\n");
+
+        ActionResult result = await Send(await Read());
+
+        AssertRefused(result, DesktopActions.VerdictPrivateNoteText);
+    }
+
+    // 1136 AC-2: a sealed note's path is refused before anything is read.
+    [Fact]
+    public async Task Send_Sealed_Refused()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        QuestionView shown = await Shown("?d ab12-42 ship?\n");
+        File.Move(PlanPath, Path.Combine(data.Root, "Plan.ctxs"));
+        EditableNote plain = shown.Note!;
+        EditableNote hidden = new(plain.Name, Path.Combine(data.Root, "Plan.ctxs"), plain.Text, plain.Version, false, false);
+
+        AssertRefused(await data.Actions!.SendQuestion(hidden, "ab12", 42), DesktopActions.VerdictSealedNoteText);
+        AssertRefused(await Send(shown), DesktopActions.VerdictSealedNoteText);
+    }
+
+    // 1136 AC-8: the note changed, went or became unreadable after the page read it, or the question is no longer open.
+    [Fact]
+    public async Task Send_NoteNotAsShown_Refused()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        QuestionView shown = await Shown("?d ab12-42 ship?\n");
+
+        AssertRefused(await data.Actions!.SendQuestion(shown.Note!, "ab12", 99), DesktopActions.VerdictQuestionNotOpenText);
+        data.WriteNote("Plan", "?d ab12-42 ship?\nmore\n");
+        AssertRefused(await Send(shown), DesktopActions.VerdictNoteChangedText);
+        ActionResult broken;
+        using (new FileStream(PlanPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            broken = await Send(shown);
+        }
+
+        Assert.Equal((ActionKind.Failed, DesktopActions.VerdictNoteUnreadableText), (broken.Kind, broken.Text));
+        File.Delete(PlanPath);
+        AssertRefused(await Send(shown), DesktopActions.VerdictNoteGoneText);
+        Assert.Empty(VerdictFiles.Intake(data.VerdictFolder!));
+    }
+
+    // 1136 AC-8: a question that doesn't fit is refused whole, each time with its own text.
+    [Fact]
+    public async Task Send_DoesNotFit_Refused()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        string eleven = string.Concat(Enumerable.Range(0, 11).Select(i => $"- o{i}\n"));
+        string cut = string.Concat(Enumerable.Range(0, DecisionOptions.MaxOptions + 1).Select(i => $"- o{i}\n"));
+        string points = string.Concat(Enumerable.Repeat("  - + p\n", DecisionOptions.MaxPoints + 1));
+
+        await Refused(eleven, DesktopActions.VerdictTooManyOptionsText);
+        await Refused(cut, DesktopActions.VerdictCutText);
+        await Refused("- x\n  - + " + new string('p', 501) + "\n", DesktopActions.VerdictCutText);
+        await Refused("- x\n" + points, DesktopActions.VerdictCutText);
+        await Refused("- \n  - + p\n", DesktopActions.VerdictBlankOptionText);
+
+        async Task Refused(string options, string text) =>
+            AssertRefused(await Send(await Shown("?d ab12-42 ship?\n\n" + options)), text);
+    }
+
+    // 1136 AC-9, AC-11: Verdict not set up, already there, and a broken record: each its own text, nothing written.
+    [Fact]
+    public async Task Send_VerdictSide_Refused()
+    {
+        QuestionView shown = await Shown("?d ab12-42 ship?\n");
+        AssertRefused(await Send(shown), "Open Verdict once, then send again.");
+        Assert.False(Directory.Exists(data.VerdictFolder));
+
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteStatus(data.VerdictFolder!, "r1", "open");
+        AssertRefused(await Send(shown), DesktopActions.VerdictAlreadyThereText);
+
+        File.Delete(VerdictFiles.StatusPath(data.VerdictFolder!, "r1"));
+        data.WriteFile(VerdictSent.FileName, "broken");
+        ActionResult result = await Send(shown);
+        Assert.Equal((ActionKind.Failed, DesktopActions.VerdictRecordUnreadableText), (result.Kind, result.Text));
+        Assert.Equal("broken", File.ReadAllText(Path.Combine(data.Root, VerdictSent.FileName)));
+        Assert.Empty(VerdictFiles.Intake(data.VerdictFolder!));
+    }
+
+    // 1136 AC-4, AC-10: Verdict got or opened the question after the page read it: deciding is refused, the note's bytes
+    // stay; an option can still be added.
+    [Theory]
+    [InlineData("draft", "Verdict has this question as a draft. Discard the draft in Verdict to decide it here. Nothing was written.")]
+    [InlineData("open", "This question is open in Verdict. Withdraw it in Verdict first to decide it here. Nothing was written.")]
+    [InlineData(null, "Verdict has this question. Open Verdict to see it there. Nothing was written.")]
+    public async Task Decide_WhileInVerdict_Refused(string? state, string text)
+    {
+        QuestionView shown = await Shown(Plan);
+        VerdictFiles.Make(data.VerdictFolder!);
+        if (state is null)
+        {
+            Assert.Equal(ActionKind.Done, (await Send(shown)).Kind);
+        }
+        else
+        {
+            VerdictFiles.WriteStatus(data.VerdictFolder!, "r1", state);
+        }
+
+        foreach (int? option in new int?[] { 0, null })
+        {
+            ActionResult result = await data.Actions!.DecideQuestion(shown.Note!, shown.Prefix, shown.Number, option, "");
+            Assert.Equal((ActionKind.Refused, text), (result.Kind, result.Text));
+        }
+
+        Assert.Equal(Plan, Written());
+        Assert.Empty(Versions());
+        Assert.Equal(ActionKind.Done, (await data.Actions!.AddQuestionOption(shown.Note!, shown.Prefix, shown.Number, "New", "", "", "")).Kind);
+    }
+
+    private Task<ActionResult> Send(QuestionView shown) => data.Actions!.SendQuestion(shown.Note!, shown.Prefix, shown.Number);
+
+    private string Sent() => File.ReadAllText(Path.Combine(data.VerdictFolder!, "intake", "context-ab12-42.json"));
+
+    private void AssertRefused(ActionResult result, string text)
+    {
+        Assert.Equal((ActionKind.Refused, text), (result.Kind, result.Text));
+        Assert.Empty(VerdictFiles.Intake(data.VerdictFolder!));
+        Assert.False(File.Exists(Path.Combine(data.Root, VerdictSent.FileName)));
+    }
+
+    private async Task<QuestionView> Read()
+    {
+        await data.RefreshAsync();
+        QuestionView shown = await data.State!.OpenQuestion(new DecisionRef(null, 42));
+        Assert.Equal(QuestionViewKind.Open, shown.Kind);
+        return shown;
+    }
+
     private string PlanPath => Path.Combine(data.Root, "Plan.md");
 
     private string Written() => Encoding.UTF8.GetString(File.ReadAllBytes(PlanPath));

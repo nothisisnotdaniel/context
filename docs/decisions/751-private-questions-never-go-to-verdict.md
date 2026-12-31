@@ -1,6 +1,6 @@
 # 751 Questions from sealed and #private notes are never sent to Verdict
 
-Status: accepted
+Status: done (backlog item #686, job 1136)
 From: Context #685, 2026-12-28
 
 ## Context

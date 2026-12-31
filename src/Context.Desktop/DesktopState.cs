@@ -2791,6 +2791,9 @@ internal sealed class DesktopState
             EditableNote note = notes.ReadForEdit(found!);
             return DecisionAnswer.Find(note.Text, written, reference.Number) is { } question
                 ? new QuestionView(note, question, written, reference.Number)
+                {
+                    Standing = VerdictStandingOf(DecisionParser.Label(written, reference.Number)),
+                }
                 : new QuestionView(QuestionViewKind.NotOpen);
         }
         catch (Exception)
@@ -3023,6 +3026,70 @@ internal sealed class DesktopState
         catch (Exception)
         {
             return new DecisionsView(DecisionsViewKind.IndexUnreadable, string.Empty, []);
+        }
+    });
+
+    /// <summary>
+    /// Verdict's data folder (job 1136, docs/verdict.md), where open questions are sent to and their status is read
+    /// from; <c>null</c> leaves the whole feature out. Reading it never writes and never creates it.
+    /// </summary>
+    internal string? VerdictFolder { get; init; }
+
+    /// <summary>The injected clock (UTC), for the time of a send to Verdict (job 1136).</summary>
+    internal DateTime UtcNow => DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
+
+    /// <summary>The last send of each question to Verdict (job 1136); only the actions write it.</summary>
+    internal VerdictSent VerdictSends => new(notes.Root);
+
+    /// <summary>
+    /// How the question with the marker token <paramref name="key"/> (<c>ab12-1234</c>) stands in Verdict now, read on
+    /// the calling thread; <c>null</c> without <see cref="VerdictFolder"/>. Never throws for a file.
+    /// </summary>
+    internal VerdictStanding? VerdictStandingOf(string key) =>
+        VerdictFolder is string folder ? VerdictStanding.Read(folder, VerdictSends, [key], UtcNow)[key] : null;
+
+    /// <summary>
+    /// Job 1136: how each numbered one of <paramref name="questions"/> stands in Verdict, by its label
+    /// (<see cref="Decision.Label"/>), read once for all of them off the calling thread. Empty without
+    /// <see cref="VerdictFolder"/> or when the own folder's id or the index can't be read. Reads only, never throws.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, VerdictStanding>> VerdictStandings(IReadOnlyList<Decision> questions) => Task.Run(() =>
+    {
+        Dictionary<string, VerdictStanding> none = [];
+        try
+        {
+            if (VerdictFolder is not string folder || !questions.Any(q => q.Label is not null))
+            {
+                return (IReadOnlyDictionary<string, VerdictStanding>)none;
+            }
+
+            string? own;
+            IReadOnlyList<DecisionFolderAlias> aliases;
+            lock (indexGate)
+            {
+                own = index.OwnPrefix;
+                aliases = index.DecisionFolderAliases();
+            }
+
+            // The label leaves out the own prefix and shows a clash alias; Verdict knows the token as the note has it.
+            Dictionary<string, string> keys = new(StringComparer.Ordinal);
+            foreach (Decision question in questions)
+            {
+                if (question.Label is string label && DecisionParser.TryParseReference(label, out DecisionRef reference)
+                    && (reference.Prefix ?? own) is string prefix)
+                {
+                    string written = aliases.FirstOrDefault(a => a.Alias == prefix)?.Prefix ?? prefix;
+                    keys[label] = DecisionParser.Label(written, reference.Number);
+                }
+            }
+
+            IReadOnlyDictionary<string, VerdictStanding> standings =
+                VerdictStanding.Read(folder, VerdictSends, keys.Values, UtcNow);
+            return keys.ToDictionary(k => k.Key, k => standings[k.Value], StringComparer.Ordinal);
+        }
+        catch (Exception)
+        {
+            return none;
         }
     });
 

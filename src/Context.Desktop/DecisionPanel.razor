@@ -6,8 +6,9 @@
    question and hands what was chosen and typed to DesktopActions. The package cleans texts more weakly than Context, so
    every note text goes through OneLine first; an option's Id is its position, and what is written comes from the note's
    raw text. It reloads whenever the state changes: the choice and what was typed stay while the question and its options
-   are the same; when they changed the choice goes. Main leaves the page after a decision (OnDecided) and shows the open
-   note again after every write (OnWritten). *@
+   are the same; when they changed the choice goes. Job 1136: the question can be sent to the app Verdict (VerdictLine);
+   while Verdict has it, it can't be decided here, only options can still be added. Main leaves the page after a decision
+   (OnDecided) and shows the open note again after every write (OnWritten). *@
 
 <section class="page decision-panel" aria-label="@Label">
     <div class="panel-bar">
@@ -30,7 +31,16 @@
                         AddOptionDraft="@draft" AddOptionDraftChanged="DraftTyped"
                         OnSendOption="WriteOption" AddOptionMessage="@addMessage"
                         Reason="@reason" ReasonChanged="ReasonTyped"
+                        CanChoose="@(!Blocked)" DecideBlocked="@Blocked" BlockedNote="@BlockedNote"
                         OnDecide="WriteDecision" DecideMessage="@decideMessage">
+            <BelowQuestion>
+                @if (view.Standing is { } standing)
+                {
+                    <VerdictLine Status="@DesktopText.VerdictStatusText(standing, State.Zone)" CanSend="standing.CanSend"
+                                 Label="@Label" Sending="@writing"
+                                 Refusal="@sendMessage" OnSend="SendToVerdict" />
+                }
+            </BelowQuestion>
             <BeforeOptions>
                 @if (changed)
                 {
@@ -42,9 +52,13 @@
                 {
                     <p class="grey options-more">More in the note.</p>
                 }
+                @if (Blocked)
+                {
+                    <p class="grey verdict-options">Verdict doesn't get options added now.</p>
+                }
             </BeforeDecide>
             <DecideActions>
-                <button type="button" class="btn no-longer-needed" title="Close the question without choosing an option" @onclick="CloseUnanswered">@DecisionAnswer.NoLongerNeeded</button>
+                <button type="button" class="btn no-longer-needed" title="Close the question without choosing an option" disabled="@Blocked" @onclick="CloseUnanswered">@DecisionAnswer.NoLongerNeeded</button>
             </DecideActions>
         </DecisionScreen>
     }
@@ -58,7 +72,7 @@
         {
             <p class="question-gone" role="status">This question is no longer open.</p>
         }
-        @if ((addMessage ?? decideMessage) is string message)
+        @if ((addMessage ?? decideMessage ?? sendMessage) is string message)
         {
             <p class="red" role="alert">@message</p>
         }
@@ -107,6 +121,7 @@
     private NewOption draft = new();
     private string? addMessage;
     private string? decideMessage;
+    private string? sendMessage;
     private bool changed;
 
     // While a write runs, a reload would compare with the question from before it: it waits for the write's end.
@@ -134,6 +149,11 @@
     public EventCallback OnClose { get; set; }
 
     private string Label => $"Question {DesktopText.OneLine(Question)}";
+
+    // Job 1136: Verdict has the question now, so it can't be decided here.
+    private bool Blocked => view?.Standing is { Blocks: true };
+
+    private string BlockedNote => view?.Standing is { } standing ? DesktopText.VerdictBlockedText(standing) : string.Empty;
 
     // What was typed and is not written, each line cleaned.
     private List<(string Name, string Text)> Typed =>
@@ -268,7 +288,10 @@
         {
             // The question as just written is the one the choice was made in: the new card came last.
             asked = DecisionAnswer.Find(saved.Text, shown.Prefix, shown.Number);
-            view = asked is null ? new QuestionView(QuestionViewKind.NotOpen) : new QuestionView(saved, asked, shown.Prefix, shown.Number);
+            view = asked is null ? new QuestionView(QuestionViewKind.NotOpen) : new QuestionView(saved, asked, shown.Prefix, shown.Number)
+            {
+                Standing = shown.Standing,
+            };
             adding = false;
             draft = new NewOption();
             await OnWritten.InvokeAsync(note.Name);
@@ -281,6 +304,24 @@
         await ReloadIfNeeded(result);
     }
 
+    // Job 1136: sends the question as this page read it. The line shows the new status, or why it was not sent.
+    private async Task SendToVerdict()
+    {
+        if (writing || view is not { Note: { } note } shown)
+        {
+            return;
+        }
+
+        BeginWrite();
+        ActionResult result = await Actions.SendQuestion(note, shown.Prefix, shown.Number);
+        writing = false;
+        sendMessage = result.Kind == ActionKind.Done ? null : DesktopText.OneLine(result.Text);
+        if (!Disposed)
+        {
+            await Load();
+        }
+    }
+
     private void BeginWrite()
     {
         writing = true;
@@ -289,6 +330,7 @@
         reloadAfterWrite = false;
         addMessage = null;
         decideMessage = null;
+        sendMessage = null;
     }
 
     private async Task EndDecide(ActionResult result, string name)
@@ -304,10 +346,11 @@
         await ReloadIfNeeded(result);
     }
 
-    // After a write: the state changed meanwhile, or the note is not as this page read it.
+    // After a write: the state changed meanwhile, or it was refused, so the note or Verdict may not be as this page read
+    // it.
     private async Task ReloadIfNeeded(ActionResult result)
     {
-        if (!Disposed && (reloadAfterWrite || result.Reason == ActionReason.Changed))
+        if (!Disposed && (reloadAfterWrite || result.Kind != ActionKind.Done))
         {
             await Load();
         }

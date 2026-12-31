@@ -364,6 +364,9 @@ internal static class Program
                     notes, new SettingsStore(folder), claudeKey, aiHttp, TimeSpan.FromMinutes(2), aiLog.Write,
                     () => DateTime.UtcNow),
                 ClaudeKey = claudeKey,
+                VerdictFolder = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) is { Length: > 0 } appData
+                    ? Path.Combine(appData, "Verdict")
+                    : null,
             };
             DesktopActions actions = new DesktopActions(
                 notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,
@@ -419,6 +422,13 @@ internal static class Program
 
             DataWatcher watcher = started.Own(new DataWatcher(folder, state));
             watcher.Start();
+
+            // Job 1136: what Verdict does with a sent question shows without a click.
+            if (state.VerdictFolder is string verdictFolder)
+            {
+                VerdictWatcher verdict = started.Own(new VerdictWatcher(verdictFolder, state));
+                verdict.Start();
+            }
 
             // Work item pages from the command line (job 280): while the app runs it holds <app folder>/.desktop/
             // running.lock open (taken at start, see DesktopStartup), so `context item <n> --open` knows not to start a

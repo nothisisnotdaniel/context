@@ -354,7 +354,8 @@ text` / `Hide full text`) that shows `p.decision-full` (each line through `OneLi
 has grey `span.decision-places` `Also in: <notes>`; at
 most `MaxRows` (100) per section, then grey `… <n> more`. Grey `Loading…`, grey `No decisions yet.` / `No decisions in
 notes tagged #<tag>.`, red `Can't read the decisions.`, red `Type /decisions [tag].` for an invalid tag (nothing read);
-same read-only (no `Actions.`), reload and stale-result rules. Opening a note, `Today` or another page closes it; a new
+same read-only (its one `Actions.` call is `SendQuestion`, job 1136), reload and stale-result rules.
+Opening a note, `Today` or another page closes it; a new
 start always begins with it closed (nothing of it is saved). Job 804: on open, `Main` keeps the origin, the open
 note's trail entry (or none) and the column's scroll top (`EditorInterop.RegionScrollTopAsync` on
 `main.current-region`, the bundle's `regionScrollTop`; only when no other page was shown), and scrolls the column to 0
@@ -386,7 +387,9 @@ ones show, the choice goes and a line says so. `Decide`, `No longer needed` and 
 `DesktopActions.DecideQuestion` and `AddQuestionOption`, which write only when the note still has the bytes the page
 read, keep the previous ones as a history version and say in red on the page why nothing was written (what is written:
 [tags.md](tags.md), Open questions). After a decision `Main` shows the Decisions page with `Question <label> is
-decided.`; after every write a pane that shows the note, without unsaved text, reads it again.
+decided.`; after every write a pane that shows the note, without unsaved text, reads it again. Job 1136: this page and
+the row of a numbered question on the Decisions page have `Send to Verdict` and show how the question stands there; while
+Verdict has it, it can't be decided here ([verdict.md](verdict.md)).
 `SimilarPanel` (job 268, `/similar`; `Main`'s `similarShown`, after `DecisionsPanel`) has the heading `Similar notes`
 and `Close`, and lists `DesktopState.Similar()` (under `indexGate`, never throws): per pair two `note-button`s
 (`OnOpen`), the grey `span.reason` (`same title`, `similar title`, `<n>% same text` rounded down, joined by `, `) and

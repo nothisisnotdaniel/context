@@ -1,0 +1,43 @@
+@* Job 1136: how an open question stands in the app Verdict, with the button that sends it there, the same on the
+   question's page and in its row on the Decisions page. The status is one of Context's fixed texts
+   (DesktopText.VerdictStatusText); the panel around it sends and gives the refusal back. *@
+
+<div class="verdict-line">
+    @if (Status.Length > 0)
+    {
+        <span class="verdict-status" role="status">@Status</span>
+    }
+    @if (CanSend)
+    {
+        <button type="button" class="verdict-send" aria-label="Send to Verdict: @Label" disabled="@Sending" @onclick="() => OnSend.InvokeAsync()">Send to Verdict</button>
+    }
+    @if (Refusal is string refusal)
+    {
+        <span class="red verdict-refusal" role="alert">@refusal</span>
+    }
+</div>
+
+@code {
+    /// <summary>The status (<see cref="DesktopText.VerdictStatusText"/>); empty when the question was never sent.</summary>
+    [Parameter, EditorRequired]
+    public string Status { get; set; } = string.Empty;
+
+    /// <summary>Whether the button shows (<see cref="VerdictStanding.CanSend"/>).</summary>
+    [Parameter, EditorRequired]
+    public bool CanSend { get; set; }
+
+    /// <summary>The question as the page names it (<c>Question 1234</c>).</summary>
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>True while a send runs.</summary>
+    [Parameter]
+    public bool Sending { get; set; }
+
+    /// <summary>Why the last send was refused, or <c>null</c>.</summary>
+    [Parameter]
+    public string? Refusal { get; set; }
+
+    [Parameter]
+    public EventCallback OnSend { get; set; }
+}

@@ -1635,6 +1635,19 @@ input[type="password"]:disabled {
     padding-left: 24px;
 }
 
+/* Job 1136: how the question stands in Verdict and the button that sends it there, in its row and on its page. */
+.verdict-line {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+}
+
+.question-rows .verdict-line {
+    flex-basis: 100%;
+    padding-left: 24px;
+}
+
 /* Job 1125: Verdict's decision screen (the package's decision.css, linked before this file) in Context's colours. Every
    colour token is set here, on the screen itself and not on :root: the package's own dark block follows the system, and
    Cream gives the middle column variables of its own. The two shadows are set again for the same reason. */

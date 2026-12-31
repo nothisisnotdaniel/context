@@ -113,8 +113,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   (`LogseqImport`), `WriteBackup` (`GraphBackup`), `SaveBackupFolder` and `SaveBackupTime` (`SettingsStore`,
   job 1079), `RestoreBackup` (`GraphRestore`), `RemoveFolderPaths` and `CloseFolder` (called by it, job 1088),
   `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), `Decide` and `AddOption` (`DecisionAnswer`, the note texts
-  of an open question's page, job 1125), the day's end (`CloseDay`, `RefreshStandup`,
-  `MoveTodos`, `MoveDue`), and for sensitive notes `Seal`, `AddRecipient`,
+  of an open question's page, job 1125), `SendToVerdict` (`VerdictIntake`, job 1136), the day's end
+  (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive notes `Seal`, `AddRecipient`,
   `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`, and for graphs (job 666) `GraphRegistry`'s `Register`,
   `Unregister` and `SaveChoice`) appear only in `DesktopActions.cs` (exemptions: `GraphStart.cs`'s one
   `SaveChoice(GraphRegistry.DefaultName)` for `Open default`,
@@ -233,6 +233,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/graphs.md](docs/graphs.md): graphs (several data folders): `graphs.json`, precedence, checks, desktop start.
   - [docs/backup.md](docs/backup.md): the backup ZIP of a graph: what goes in, what stays out (a new secret file must be
     added), naming, the setting, the restore into a new graph.
+  - [docs/verdict.md](docs/verdict.md): sending an open question to the app Verdict, its limits, and the status shown.
   - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI, the changelog and the
     release workflow.
   - [docs/layout.md](docs/layout.md): files in the solution, `src/Context.Core/` and `src/Context/`,

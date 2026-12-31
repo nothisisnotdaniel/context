@@ -319,6 +319,181 @@ public sealed class DecisionPanelTests : IDisposable
         Assert.Equal("the con", cut.Find(".pro-con-item.con .text").TextContent);
     }
 
+    // 1136 AC-1, AC-6, AC-10: Send to Verdict writes the file, then the page shows it waits and can't be decided here.
+    [Fact]
+    public async Task Send_ShowsWaiting_BlocksDeciding()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        IRenderedComponent<DecisionPanel> cut = await Shown(Database);
+        await Choose(cut, 1);
+        Assert.Empty(cut.FindAll(".verdict-status, .verdict-blocker-note, .verdict-options"));
+
+        await StaleClick.ClickAsync(cut, "button.verdict-send");
+
+        cut.WaitForAssertion(() => Assert.Equal("Sent, waiting for Verdict", cut.Find(".verdict-status").TextContent), Wait);
+        Assert.Equal(["context-ab12-42.json"], VerdictFiles.Intake(data.VerdictFolder!));
+        Assert.Equal(Database, Written());
+        AssertBlocked(cut, "Verdict has this question. Open Verdict to see it there.");
+        Assert.Equal("SQLite", cut.Find(".verdict-choice").TextContent);
+    }
+
+    // 1136 AC-6, AC-9: a refused send says why next to the button.
+    [Fact]
+    public async Task Send_Refused_ShowsWhy()
+    {
+        IRenderedComponent<DecisionPanel> cut = await Shown(Database);
+
+        await StaleClick.ClickAsync(cut, "button.verdict-send");
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            "Open Verdict once, then send again.", cut.Find(".verdict-refusal[role=alert]").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("button.verdict-send:not([disabled])")), Wait);
+        Assert.False(Directory.Exists(data.VerdictFolder));
+    }
+
+    // 1136 AC-3, AC-4, AC-6, AC-10, AC-12: a draft and an open request block deciding with what to do in Verdict; the
+    // note's title in the file is never shown.
+    [Theory]
+    [InlineData("draft", "Draft in Verdict, not sent to anyone yet",
+        "Verdict has this question as a draft. Discard the draft in Verdict to decide it here.")]
+    [InlineData("open", "Open in Verdict: 1 of 3 verdicts, due 2026-11-05",
+        "This question is open in Verdict. Withdraw it in Verdict first to decide it here.")]
+    public async Task InVerdict_Blocked(string state, string text, string note)
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteStatus(data.VerdictFolder!, "r1", state, note: "<b>odd</b>");
+
+        IRenderedComponent<DecisionPanel> cut = await Shown(Database);
+
+        Assert.Equal(text, cut.Find(".verdict-status[role=status]").TextContent);
+        Assert.Empty(cut.FindAll("button.verdict-send"));
+        AssertBlocked(cut, note);
+        Assert.DoesNotContain("odd", cut.Markup, StringComparison.Ordinal);
+    }
+
+    // 1136 AC-10: while Verdict has the question an option can still be added, and the page stays blocked.
+    [Fact]
+    public async Task InVerdict_AddOptionWorks()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteStatus(data.VerdictFolder!, "r1", "open");
+        IRenderedComponent<DecisionPanel> cut = await Shown(Database);
+        await TypeOption(cut, "DuckDB", "", "", "");
+
+        await StaleClick.ClickAsync(cut, "button.send-suggestion");
+
+        cut.WaitForAssertion(() => Assert.Equal(["Postgres", "SQLite", "DuckDB"], Names(cut)), Wait);
+        Assert.Equal(Database + "- DuckDB\n", Written());
+        AssertBlocked(cut, "This question is open in Verdict. Withdraw it in Verdict first to decide it here.");
+    }
+
+    // 1136 AC-3, AC-5: after an ending the page says it, the note still has ?d, and the question can be decided here.
+    [Theory]
+    [InlineData("undecided", "Undecided in Verdict: the deadline passed without a decision")]
+    [InlineData("withdrawn", "Withdrawn in Verdict")]
+    [InlineData("discarded", "Discarded in Verdict: the draft was never sent")]
+    public async Task Ended_CanBeDecidedHere(string state, string text)
+    {
+        IRenderedComponent<DecisionPanel> cut = await Ended(state, text);
+        await Choose(cut, 1);
+
+        await StaleClick.ClickAsync(cut, "button.give-verdict");
+
+        cut.WaitForAssertion(() => Assert.Equal(["Plan"], decided), Wait);
+        Assert.StartsWith("!d ab12-42 Which database? SQLite\n", Written(), StringComparison.Ordinal);
+    }
+
+    // 1136 AC-5: or sent again, and then waits.
+    [Theory]
+    [InlineData("undecided", "Undecided in Verdict: the deadline passed without a decision")]
+    [InlineData("withdrawn", "Withdrawn in Verdict")]
+    [InlineData("discarded", "Discarded in Verdict: the draft was never sent")]
+    public async Task Ended_CanBeSentAgain(string state, string text)
+    {
+        IRenderedComponent<DecisionPanel> cut = await Ended(state, text);
+
+        await StaleClick.ClickAsync(cut, "button.verdict-send");
+
+        cut.WaitForAssertion(() => Assert.Equal("Sent, waiting for Verdict", cut.Find(".verdict-status").TextContent), Wait);
+        Assert.Equal(["context-ab12-42.json"], VerdictFiles.Intake(data.VerdictFolder!));
+    }
+
+    // 1136 AC-3, AC-6: decided there (also when replaced later) can't be sent again, but can be decided by hand.
+    [Theory]
+    [InlineData("decided")]
+    [InlineData("superseded")]
+    public async Task DecidedInVerdict_NoButton_NotBlocked(string state)
+    {
+        IRenderedComponent<DecisionPanel> cut = await Ended(state, "Decided in Verdict");
+
+        Assert.Empty(cut.FindAll("button.verdict-send, .verdict-blocker-note"));
+        Assert.Single(cut.FindAll("button.give-verdict:not([disabled])"));
+        Assert.Single(cut.FindAll("button.no-longer-needed:not([disabled])"));
+    }
+
+    // 1136 AC-11: taken without a status: after ten minutes the page says so and allows both again.
+    [Fact]
+    public async Task NoStatusForLong_SaysSo()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        new VerdictSent(data.Root).Save([new VerdictSentQuestion("ab12-42", data.UtcNow.AddMinutes(-10), [])]);
+
+        IRenderedComponent<DecisionPanel> cut = await Shown(Database);
+
+        Assert.Equal("No status from Verdict. Check its drafts before sending again.", cut.Find(".verdict-status").TextContent);
+        Assert.Single(cut.FindAll("button.verdict-send"));
+        Assert.Single(cut.FindAll("button.give-verdict:not([disabled])"));
+    }
+
+    // 1136 AC-14: Verdict's folders appear after the page opened, then a status file changes twice: the status follows
+    // without a click, and the choice and what was typed stay.
+    [Fact]
+    public async Task StatusChanges_ShownWithoutClick_KeepsTyped()
+    {
+        IRenderedComponent<DecisionPanel> cut = await Shown(Database);
+        FakeFolderWatches watches = new();
+        using VerdictWatcher watcher = new(data.VerdictFolder!, data.State!) { Watches = watches.Create };
+        watcher.Start();
+        Assert.Empty(watches.Made);
+        await Choose(cut, 1);
+        await StaleClick.ChangeAsync(cut, "input.verdict-reason", Typed("it is small"));
+
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteStatus(data.VerdictFolder!, "r1", "draft");
+        watcher.Look();
+
+        cut.WaitForAssertion(() => Assert.StartsWith("Draft in Verdict", cut.Find(".verdict-status").TextContent, StringComparison.Ordinal), Wait);
+        FakeFolderWatch statuses = Assert.Single(watches.Made, w => Path.GetFileName(w.Spec.Path) == "context-status");
+        VerdictFiles.WriteStatus(data.VerdictFolder!, "r1", "withdrawn");
+        statuses.RaiseRenamed("r1.json", "r1.tmp");
+
+        cut.WaitForAssertion(() => Assert.Equal("Withdrawn in Verdict", cut.Find(".verdict-status").TextContent), Wait);
+        Assert.Equal("SQLite", cut.Find(".verdict-choice").TextContent);
+        Assert.Equal("it is small", cut.Find("input.verdict-reason").GetAttribute("value"));
+        Assert.Empty(cut.FindAll(".question-changed"));
+    }
+
+    private async Task<IRenderedComponent<DecisionPanel>> Ended(string state, string text)
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteStatus(data.VerdictFolder!, "r1", state);
+        IRenderedComponent<DecisionPanel> cut = await Shown(Database);
+        Assert.Equal(text, cut.Find(".verdict-status").TextContent);
+        Assert.Equal(Database, Written());
+        return cut;
+    }
+
+    // The choice, Decide and No longer needed are off, and the page says what to do in Verdict.
+    private static void AssertBlocked(IRenderedComponent<DecisionPanel> cut, string note)
+    {
+        Assert.All(cut.FindAll("input.option-radio"), r => Assert.True(r.HasAttribute("disabled")));
+        Assert.True(cut.Find("button.give-verdict").HasAttribute("disabled"));
+        Assert.True(cut.Find("button.no-longer-needed").HasAttribute("disabled"));
+        Assert.Equal(note, cut.Find(".verdict-blocker-note").TextContent.Trim());
+        Assert.Equal("Verdict doesn't get options added now.", cut.Find(".verdict-options").TextContent);
+        Assert.Single(cut.FindAll("button.suggest-add-option"));
+    }
+
     private string PlanPath => Path.Combine(data.Root, "Plan.md");
 
     private string Written() => File.ReadAllText(PlanPath);
