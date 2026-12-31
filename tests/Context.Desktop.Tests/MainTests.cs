@@ -1121,8 +1121,8 @@ public sealed class MainTests : IDisposable
             await StaleClick.ClickAsync(cut, "button.settings-open");
         }
 
-        // 695: the top bar left the main region, so the panel is its first child.
-        IElement panel = cut.Find("main.current-region").Children[0];
+        // 695: the top bar left the main region, so the panel is its pane's first child (1144).
+        IElement panel = cut.Find("main.current-region > .panes > .pane").Children[0];
         Assert.True(panel.ClassList.Contains("settings-panel"));
         Assert.Equal("Settings", panel.QuerySelector("h2")!.TextContent);
         Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Meeting notes", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "AI", "Graphs", "Backup", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
@@ -2912,7 +2912,7 @@ public sealed class MainTests : IDisposable
                 await NoteOpener.OpenAsync(cut, "Other");
                 break;
             case "mention":
-                await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]"));
+                await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]", false));
                 break;
             default:
                 await RunPalette(cut, "/" + how);
@@ -4245,7 +4245,7 @@ public sealed class MainTests : IDisposable
         Assert.Empty(cut.FindAll(".person-panel"));
         int mounts = js.Calls("ContextEditor.mount").Count;
 
-        await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]"));
+        await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]", false));
 
         cut.WaitForAssertion(() => Assert.Equal("Anna", cut.Find(".note-title").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
@@ -4276,7 +4276,7 @@ public sealed class MainTests : IDisposable
         await Open(cut, js, "Plan");
         js.EditUnsavable("@[Anna]\n\nUnsaved\n");
 
-        await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]"));
+        await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]", false));
 
         Assert.Equal("Discard changes to Plan?", cut.Find("[role=dialog] .question").TextContent);
         Assert.False(File.Exists(Path.Combine(data.Root, "people.md")));
@@ -4284,7 +4284,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Plan", cut.Find(".note-title").TextContent);
         Assert.False(File.Exists(Path.Combine(data.Root, "people.md")));
 
-        await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]"));
+        await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]", false));
         await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
         cut.WaitForAssertion(() => Assert.Equal("Anna", cut.Find(".note-title").TextContent), Wait);
@@ -4302,7 +4302,7 @@ public sealed class MainTests : IDisposable
         await Open(cut, js, "Plan");
         await js.Change(cut, "# Plan\n\nSee [[New topic]] soon\n");
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[New topic]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[New topic]]", false));
 
         cut.WaitForAssertion(() => Assert.Equal("New topic", cut.Find(".note-title").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.Equal("New topic", cut.FindComponent<NoteEditor>().Instance.Name), Wait);
@@ -4324,7 +4324,7 @@ public sealed class MainTests : IDisposable
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
         int mounts = js.Calls("ContextEditor.mount").Count;
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[a:b]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[a:b]]", false));
 
         cut.WaitForAssertion(() => Assert.Equal(
             "A note title can't contain / \\ : or control characters.", cut.Find(".main-status").TextContent), Wait);
@@ -4345,7 +4345,7 @@ public sealed class MainTests : IDisposable
         await Open(cut, js, "Plan");
         js.EditUnsavable("# Plan\n\nUnsaved\n");
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[New topic]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[New topic]]", false));
 
         cut.WaitForAssertion(() => Assert.Equal("Discard changes to Plan?", cut.Find("[role=dialog] .question").TextContent), Wait);
         Assert.False(File.Exists(Path.Combine(data.Root, "New topic.md")));
@@ -4353,7 +4353,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Plan", cut.Find(".note-title").TextContent);
         Assert.False(File.Exists(Path.Combine(data.Root, "New topic.md")));
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[New topic]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[New topic]]", false));
         cut.WaitForAssertion(() => Assert.Equal("Discard changes to Plan?", cut.Find("[role=dialog] .question").TextContent), Wait);
         await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
@@ -4442,7 +4442,7 @@ public sealed class MainTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
 
-        await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]"));
+        await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]", false));
 
         cut.WaitForAssertion(() => Assert.Contains(
             cut.FindAll(".red"), e => e.TextContent == "Can't make a page for Anna. Nothing was done."), Wait);
@@ -4465,7 +4465,7 @@ public sealed class MainTests : IDisposable
         await Open(cut, js, "Plan");
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
-        await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]"));
+        await cut.InvokeAsync(() => js.Page().OnPerson("@[Anna]", false));
 
         cut.WaitForAssertion(() => Assert.Contains(
             cut.FindAll(".red"),
@@ -4473,7 +4473,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Plan", cut.Find(".note-title").TextContent);
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
 
-        await cut.InvokeAsync(() => js.Page().OnPerson("@[AS]"));
+        await cut.InvokeAsync(() => js.Page().OnPerson("@[AS]", false));
 
         cut.WaitForAssertion(() => Assert.Equal("Anna Schmidt", cut.Find(".note-title").TextContent), Wait);
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
@@ -5040,7 +5040,7 @@ public sealed class MainTests : IDisposable
 
         WaitForDecisionsView(cut, "Decisions");
         await top.WaitAsync(Wait);
-        Assert.Single(cut.FindAll("main.current-region > section.page.decisions-panel"));
+        Assert.Single(cut.FindAll("main.current-region > .panes > .pane > section.page.decisions-panel"));
         Assert.False(cut.Find("aside.notes-region").HasAttribute("hidden"));
         Assert.False(cut.Find("aside.todos-region").HasAttribute("hidden"));
         Assert.Equal(leftCollapsed, cut.Find("aside.notes-region .sidebar-panels").HasAttribute("hidden"));
@@ -5414,8 +5414,8 @@ public sealed class MainTests : IDisposable
         await RunPalette(cut, line);
 
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".review-panel .review-range")), Wait);
-        // 695: the top bar left the main region, so the panel is its first child.
-        Assert.True(cut.Find("main.current-region").Children[0].ClassList.Contains("review-panel"));
+        // 695: the top bar left the main region, so the panel is its pane's first child (1144).
+        Assert.True(cut.Find("main.current-region > .panes > .pane").Children[0].ClassList.Contains("review-panel"));
         Assert.Equal("Week review", cut.Find(".review-panel h2").TextContent);
         Assert.Empty(cut.FindAll(".palette"));
         Assert.Empty(cut.FindAll(".main-status.red"));

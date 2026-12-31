@@ -13,6 +13,7 @@
    (Monday-first weeks with ISO week numbers, today and the shown day marked); the picked day is handed to the parent,
    which opens that day's note (saving unsaved changes first). At most one of the three popovers is open; the note's
    More actions menu (PageMenu, job 1130) closes them through ClosePopovers, and OnPopover closes that menu. *@
+@inherits ClickComponent
 @implements IDisposable
 
 <div class="top-bar" @onkeydown="Key">

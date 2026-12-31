@@ -149,14 +149,14 @@ public sealed class NoteEditorDecisionTests : IDisposable
         cut.WaitForAssertion(() => Assert.True(cut.Instance.IsReady), Wait);
         EditorInterop page = js.Page();
 
-        await cut.InvokeAsync(() => page.OnDecision("5"));
+        await cut.InvokeAsync(() => page.OnDecision("5", false));
         cut.WaitForAssertion(() => Assert.Equal([("Owner", "ab12-5")], opened), Wait);
 
-        await cut.InvokeAsync(() => page.OnDecision("9"));
+        await cut.InvokeAsync(() => page.OnDecision("9", false));
         Bar.WaitForAssertion(() => Assert.Equal("No decision #!d9.", data.StatusBar.Text), Wait);
         Assert.Equal("grey", data.StatusBar.Css);
 
-        await cut.InvokeAsync(() => page.OnDecision("ab12-3"));
+        await cut.InvokeAsync(() => page.OnDecision("ab12-3", false));
         cut.WaitForAssertion(() => Assert.Equal(["ab12-9", "ab12-3"], js.DecisionJumps()), Wait);
         Assert.Equal([("Owner", "ab12-5")], opened);
     }
@@ -306,7 +306,7 @@ public sealed class NoteEditorDecisionTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(["[[\"ab12-42\",\"ship\"]]"], js.DecisionTitles()), Wait);
         EditorInterop page = js.Page();
 
-        await cut.InvokeAsync(() => page.OnDecision("ab12-42"));
+        await cut.InvokeAsync(() => page.OnDecision("ab12-42", false));
 
         cut.WaitForAssertion(() => Assert.Equal(["ab12-42"], js.DecisionJumps()), Wait);
         Assert.Contains($"{marker} ab12-0042", File.ReadAllText(PlanPath), StringComparison.Ordinal);

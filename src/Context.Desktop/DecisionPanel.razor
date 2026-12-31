@@ -41,7 +41,7 @@
                                  Label="@Label" Sending="@writing"
                                  Refusal="@sendMessage" OnSend="SendToVerdict" />
                 }
-                <VerdictOffers Key="@view.Token" OnTaken="OnDecided" OnProblem="OfferRefused" />
+                <VerdictOffers Key="@view.Token" Guard="Guard" OnTaken="OnDecided" OnProblem="OfferRefused" />
             </BelowQuestion>
             <BeforeOptions>
                 @if (changed)
@@ -143,6 +143,10 @@
     [Parameter]
     public string Question { get; set; } = string.Empty;
 
+    /// <summary>Asked with the note's name before a write into it: why it can't run now, or <c>null</c> when it can (job 1144).</summary>
+    [Parameter]
+    public Func<string, Task<string?>>? Guard { get; set; }
+
     /// <summary>Called with the note's name after an option was written into it.</summary>
     [Parameter]
     public EventCallback<string> OnWritten { get; set; }
@@ -158,7 +162,10 @@
     [Parameter]
     public EventCallback OnClose { get; set; }
 
-    private string Label => $"Question {DesktopText.OneLine(Question)}";
+    private string Label => LabelFor(Question);
+
+    /// <summary>The page's label for a question; also the label of its pane (job 1144).</summary>
+    internal static string LabelFor(string question) => $"Question {DesktopText.OneLine(question)}";
 
     // Job 1136: Verdict has the question now, so it can't be decided here.
     private bool Blocked => view?.Standing is { Blocks: true };
@@ -275,6 +282,12 @@
         }
 
         BeginWrite();
+        if (await HeldBack(note.Name) is { } held)
+        {
+            decideMessage = held;
+            return;
+        }
+
         ActionResult result = await Actions.DecideQuestion(note, shown.Prefix, shown.Number, option, input.Reason);
         await EndDecide(result, note.Name);
     }
@@ -287,6 +300,12 @@
         }
 
         BeginWrite();
+        if (await HeldBack(note.Name) is { } held)
+        {
+            decideMessage = held;
+            return;
+        }
+
         ActionResult result = await Actions.DecideQuestion(note, shown.Prefix, shown.Number, null, reason);
         await EndDecide(result, note.Name);
     }
@@ -299,6 +318,12 @@
         }
 
         BeginWrite();
+        if (await HeldBack(note.Name) is { } held)
+        {
+            addMessage = held;
+            return;
+        }
+
         ActionResult result = await Actions.AddQuestionOption(
             note, shown.Prefix, shown.Number, typed.Title, typed.Pros, typed.Cons, typed.Reason);
         writing = false;
@@ -349,6 +374,23 @@
         addMessage = null;
         decideMessage = null;
         sendMessage = null;
+    }
+
+    // Why the write into the note can't run now (its unsaved text in an editor); null when it can.
+    private async Task<string?> HeldBack(string name)
+    {
+        if (Guard is null || await Guard(name) is not { } held)
+        {
+            return null;
+        }
+
+        writing = false;
+        if (reloadAfterWrite && !Disposed)
+        {
+            await Load();
+        }
+
+        return DesktopText.OneLine(held);
     }
 
     private async Task EndDecide(ActionResult result, string name)

@@ -7,7 +7,7 @@ namespace Context;
 /// types can't be public component parameters) and re-renders whenever the state changes. Components call
 /// <see cref="Actions"/> only from event handlers.
 /// </summary>
-public abstract class StateComponent : ComponentBase, IDisposable
+public abstract class StateComponent : ClickComponent, IDisposable
 {
     [Inject]
     internal DesktopState State { get; set; } = null!;

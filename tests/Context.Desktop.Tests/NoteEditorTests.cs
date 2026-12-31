@@ -369,7 +369,7 @@ public sealed class NoteEditorTests : IDisposable
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<NoteEditor> cut = await Render("Plan");
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[Ghost]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[Ghost]]", false));
 
         IElement status = Bar.Find(".main-status");
         Assert.Equal("No note named Ghost.", status.TextContent);
@@ -393,7 +393,7 @@ public sealed class NoteEditorTests : IDisposable
             .Add(e => e.OnOpenNote, (string name) => opened.Add(name)));
         cut.WaitForAssertion(() => Assert.Single(js.Calls("ContextEditor.mount")), Wait);
 
-        await cut.InvokeAsync(() => js.Page().OnLink(raw));
+        await cut.InvokeAsync(() => js.Page().OnLink(raw, false));
 
         if (raw == "[[Other|alias]]")
         {
@@ -421,7 +421,7 @@ public sealed class NoteEditorTests : IDisposable
             .Add(e => e.OnTag, (string t) => tags.Add(t)));
         cut.WaitForAssertion(() => Assert.Single(js.Calls("ContextEditor.mount")), Wait);
 
-        await cut.InvokeAsync(() => js.Page().OnTag(raw));
+        await cut.InvokeAsync(() => js.Page().OnTag(raw, false));
 
         Assert.Equal([tag], tags);
     }
@@ -441,7 +441,7 @@ public sealed class NoteEditorTests : IDisposable
             .Add(e => e.OnPerson, (string name) => people.Add(name)));
         cut.WaitForAssertion(() => Assert.Single(js.Calls("ContextEditor.mount")), Wait);
 
-        await cut.InvokeAsync(() => js.Page().OnPerson(raw));
+        await cut.InvokeAsync(() => js.Page().OnPerson(raw, false));
 
         Assert.Equal(person is null ? [] : [person], people);
         Assert.False(File.Exists(Path.Combine(data.Root, "people.md")));

@@ -67,6 +67,33 @@ public sealed class VerdictOffersTests : IDisposable
         Assert.Equal(Plan.Replace("?d ab12-42 Which one?", shown, StringComparison.Ordinal), Note());
     }
 
+    // 1144 AC-12: the note is open with unsaved text in a pane: the offer is not written and the page says why.
+    [Fact]
+    public async Task Write_HeldBack_SaysWhy_WritesNothing()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteDecision(data.VerdictFolder!, VerdictFiles.Decision("A"));
+        List<string> guarded = [];
+        IRenderedComponent<DecisionsPanel> cut = await Page();
+        cut.Render(p => p.Add(c => c.Guard, (string name) =>
+        {
+            guarded.Add(name);
+            return Task.FromResult<string?>($"Save {name} first.");
+        }));
+        Offers(cut, 1);
+
+        await StaleClick.ClickAsync(cut, "button.verdict-take");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-paragraph")), Wait);
+        await Confirm(cut);
+
+        cut.WaitForAssertion(() => Assert.Contains("Save Plan first.", cut.Markup, StringComparison.Ordinal), Wait);
+        Assert.Equal(["Plan"], guarded);
+        Assert.Empty(written);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(Plan, Note());
+        Offers(cut, 1);
+    }
+
     // AC-8: Dismiss takes the offer away and changes no note and nothing of Verdict's.
     [Fact]
     public async Task Dismiss_ChangesNoNote()

@@ -1,0 +1,1 @@
+In the split view a page such as the Journal or Settings now opens in one pane and the other keeps its note. Cmd+click (Ctrl+click on Windows) opens a note or page in the other pane, and opens a split when there is none.

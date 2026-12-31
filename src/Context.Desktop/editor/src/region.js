@@ -1,22 +1,21 @@
-// The middle column's scroll place (job 804): Main keeps it when the Decisions view opens over a note and gives it back
-// when the view closes. Each of these functions takes an element inside the column (or the column itself,
-// .current-region). The editor's pickers stay between the column's side edges (job 1076, pickerLeft).
+// The scroll place of the middle column (job 804), or of one pane while the view is split (job 1144): Main keeps it when
+// the Decisions view opens over a note and gives it back when the view closes. Each of these functions takes an element
+// inside the scroller (or the scroller itself). The editor's pickers stay between the scroller's side edges (job 1076,
+// pickerLeft).
 
-// The .current-region around el (or el itself), or null when there is none.
+// What scrolls around el (or el itself): its split pane (.note-pane), else the column (.current-region); null when there
+// is neither.
 export function regionOf(el) {
   if (!el || typeof el !== "object") {
     return null;
   }
   if (typeof el.closest === "function") {
-    const found = el.closest(".current-region");
-    if (found) {
-      return found;
-    }
+    return el.closest(".note-pane") || el.closest(".current-region") || null;
   }
   return null;
 }
 
-/** The scroll top of the .current-region around el, in CSS pixels; 0 when there is none. */
+/** The scroll top of the scroller around el, in CSS pixels; 0 when there is none. */
 export function regionScrollTop(el) {
   const region = regionOf(el);
   if (!region) {
@@ -26,7 +25,7 @@ export function regionScrollTop(el) {
   return typeof top === "number" && Number.isFinite(top) && top >= 0 ? top : 0;
 }
 
-/** Sets the scroll top of the .current-region around el; a non-finite or negative top, or no region, does nothing. */
+/** Sets the scroll top of the scroller around el; a non-finite or negative top, or no region, does nothing. */
 export function setRegionScrollTop(el, top) {
   if (typeof top !== "number" || !Number.isFinite(top) || top < 0) {
     return;

@@ -1,0 +1,166 @@
+using Microsoft.AspNetCore.Components;
+
+namespace Context;
+
+/// <summary>The pages that take the note's place in a pane; <see cref="None"/> shows the note.</summary>
+internal enum Page
+{
+    None,
+    Triage,
+    People,
+    Tags,
+    Settings,
+    Appointment,
+    Board,
+    Search,
+    MailDigest,
+    Journal,
+    Done,
+    Todos,
+    Glossary,
+    Decisions,
+    Decide,
+    OnThisDay,
+}
+
+/// <summary>
+/// What one pane shows besides its note (job 1144): its page, the panels above the note, and what the steps back to a
+/// view need. Main has one for the active pane and one for the other; without a split only the first is shown.
+/// </summary>
+internal sealed class PaneView
+{
+    public Page Page { get; set; }
+
+    /// <summary>The page the journal was opened over; closing the journal returns to it.</summary>
+    public Page JournalReturn { get; set; }
+
+    public bool ReviewShown { get; set; }
+
+    public string? TagShown { get; set; }
+
+    public (string Key, string Value)? FindShown { get; set; }
+
+    public bool SimilarShown { get; set; }
+
+    /// <summary>The text the Search page was asked for, while <see cref="Page.Search"/> is shown.</summary>
+    public string? SearchShown { get; set; }
+
+    /// <summary>The text the Search page searched last, for the pane's label; null: <see cref="SearchShown"/>.</summary>
+    public string? SearchTitle { get; set; }
+
+    /// <summary>Bumped each time the search panel is asked for, so asking again for the same text starts it over.</summary>
+    public int SearchRequest { get; set; }
+
+    /// <summary>The note whose row Back to search focuses on the shown Search page (null: its input).</summary>
+    public string? SearchFocus { get; set; }
+
+    /// <summary>While set, the note came from the Search page with this query: Back to search shows it again (job 285).</summary>
+    public (string Note, string Text)? SearchBack { get; set; }
+
+    /// <summary>
+    /// The Decisions view's tag (blank: every note) while <see cref="Page.Decisions"/> or a question's page over it is
+    /// shown; null on a question's page that was opened without the view behind it.
+    /// </summary>
+    public string? DecisionsShown { get; set; }
+
+    /// <summary>
+    /// Job 804: the note the Decisions view was opened over (its trail entry; null: none) and the pane's scroll top then
+    /// (null: not known, the view was opened over another page). Close and Back show it again.
+    /// </summary>
+    public (NoteTrail.Target? Note, double? Scroll) DecisionsOrigin { get; set; }
+
+    /// <summary>
+    /// The note last opened from the Decisions view, with the view's tag and origin: Back from it shows the view again.
+    /// Any other open, a step or another page ends it.
+    /// </summary>
+    public (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? DecisionsBack { get; set; }
+
+    /// <summary>Job 1125: the label of the open question (1234, ab12-1234) while <see cref="Page.Decide"/> is shown.</summary>
+    public string? QuestionShown { get; set; }
+
+    /// <summary>The board's tag (normalized) while <see cref="Page.Board"/> is shown (job 242).</summary>
+    public string? BoardShown { get; set; }
+
+    /// <summary>The appointment page's title (raw) and day while <see cref="Page.Appointment"/> is shown.</summary>
+    public (string Title, DateOnly Day)? AppointmentShown { get; set; }
+
+    /// <summary>Job 380: the filter typed after /glossary, and a new number per request so the panel resets its field.</summary>
+    public string GlossaryShown { get; set; } = string.Empty;
+
+    public int GlossaryRequest { get; set; }
+
+    /// <summary>The scroll top the pane gets after the next render (its note's editor stayed mounted).</summary>
+    public double? RegionScroll { get; set; }
+
+    public NoteEditor? Editor { get; set; }
+
+    public JournalPanel? Journal { get; set; }
+
+    /// <summary>The pane's own element, its scroller while the view is split.</summary>
+    public ElementReference Element { get; set; }
+
+    /// <summary>Whether a page or a panel shows, so the pane has content without a note.</summary>
+    public bool Covered =>
+        Page != Page.None || ReviewShown || TagShown is not null || FindShown is not null || SimilarShown;
+
+    /// <summary>The shown tag, find, review or similar panel counts only while the journal doesn't hide it.</summary>
+    public bool PanelsShown => Page != Page.Journal;
+
+    /// <summary>The title of the page (or, with none, of the topmost panel), as its heading says; null: only the note.</summary>
+    public string? Title => Page switch
+    {
+        Page.Triage => "Inbox triage",
+        Page.People => "People",
+        Page.Tags => "Tags",
+        Page.Settings => "Settings",
+        Page.Appointment => AppointmentPanel.HeadingFor(AppointmentShown?.Title ?? string.Empty),
+        Page.Board => BoardPanel.HeadingFor(BoardShown ?? string.Empty),
+        Page.Search => SearchPanel.HeadingFor(SearchTitle ?? SearchShown ?? string.Empty),
+        Page.MailDigest => "Mail digest",
+        Page.Journal => "Journal",
+        Page.Done => "Done log",
+        Page.Todos => "Todos",
+        Page.Glossary => "Glossary",
+        Page.Decisions => DecisionsPanel.HeadingFor(DecisionsShown ?? string.Empty),
+        Page.Decide => DecisionPanel.LabelFor(QuestionShown ?? string.Empty),
+        Page.OnThisDay => "On this day",
+        _ when ReviewShown => "Week review",
+        _ when TagShown is { } tag => TagPanel.HeadingFor(tag),
+        _ when FindShown is { } find => FindPanel.HeadingFor(find.Key, find.Value),
+        _ when SimilarShown => "Similar notes",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Whether this pane's page is the one <paramref name="view"/> has or returns to as <paramref name="page"/>: most
+    /// pages exist once; a board, an appointment and a question only count with the same subject.
+    /// </summary>
+    public bool Shows(Page page, PaneView view) => page != Page.None && Page == page && page switch
+    {
+        Page.Board => string.Equals(BoardShown, view.BoardShown, StringComparison.Ordinal),
+        Page.Appointment => AppointmentShown == view.AppointmentShown,
+        Page.Decide => string.Equals(QuestionShown, view.QuestionShown, StringComparison.Ordinal),
+        _ => true,
+    };
+
+    /// <summary>Takes over the tag or text the same page has in <paramref name="view"/>, which gives the page up.</summary>
+    public void TakeSubject(PaneView view)
+    {
+        switch (Page)
+        {
+            case Page.Decisions when view.DecisionsShown is { } tag:
+                DecisionsShown = tag;
+                break;
+            case Page.Search when view.SearchShown is { } text && !string.Equals(text, SearchShown, StringComparison.Ordinal):
+                SearchShown = text;
+                SearchTitle = null;
+                SearchFocus = null;
+                SearchRequest++;
+                break;
+            case Page.Glossary when !string.Equals(GlossaryShown, view.GlossaryShown, StringComparison.Ordinal):
+                GlossaryShown = view.GlossaryShown;
+                GlossaryRequest++;
+                break;
+        }
+    }
+}

@@ -38,7 +38,7 @@ public sealed class HeadingLinkTests : IDisposable
             .Add(e => e.OnOpenHeading, ((string Name, string Heading) link) => headings.Add(link))
             .Add(e => e.OnOpenNote, (string name) => opened.Add(name)));
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[plan#Next goals]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[plan#Next goals]]", false));
 
         Assert.Equal([("Plan", "Next goals")], headings);
         Assert.Empty(opened);
@@ -59,7 +59,7 @@ public sealed class HeadingLinkTests : IDisposable
             .Add(e => e.OnOpenHeading, ((string Name, string Heading) link) => headings.Add(link))
             .Add(e => e.OnOpenNote, (string name) => opened.Add(name)));
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[C# notes]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[C# notes]]", false));
 
         Assert.Equal(["C# notes"], opened);
         Assert.Empty(headings);
@@ -103,7 +103,7 @@ public sealed class HeadingLinkTests : IDisposable
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<NoteEditor> cut = await Render("Plan", _ => { });
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[Ghost#Goals]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[Ghost#Goals]]", false));
 
         Assert.Equal("No note named Ghost#Goals.", data.StatusBar.Text);
         Assert.Equal("grey", data.StatusBar.Css);
@@ -127,7 +127,7 @@ public sealed class HeadingLinkTests : IDisposable
             .Add(e => e.OnOpenHeading, ((string Name, string Heading) link) => headings.Add(link))
             .Add(e => e.OnOpenNote, (string name) => opened.Add(name)));
 
-        await cut.InvokeAsync(() => js.Page().OnLink(raw));
+        await cut.InvokeAsync(() => js.Page().OnLink(raw, false));
 
         Assert.Equal([target], created);
         Assert.Empty(opened);
@@ -150,8 +150,8 @@ public sealed class HeadingLinkTests : IDisposable
             .Add(e => e.OnCreateNote, (string t) => created.Add(t))
             .Add(e => e.OnOpenNote, (string name) => opened.Add(name)));
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[#next goals]]"));
-        await cut.InvokeAsync(() => js.Page().OnLink("[[Other]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[#next goals]]", false));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[Other]]", false));
 
         Assert.Empty(created);
         Assert.Equal([1], js.Jumps());
@@ -175,7 +175,7 @@ public sealed class HeadingLinkTests : IDisposable
         await js.Change(cut, "unsaved\n");
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("span.dirty-dot")), Wait);
 
-        await cut.InvokeAsync(() => js.Page().OnLink(raw));
+        await cut.InvokeAsync(() => js.Page().OnLink(raw, false));
 
         Assert.Equal([1], js.Jumps());
         Assert.Single(js.Calls("ContextEditor.mount"));
@@ -194,7 +194,7 @@ public sealed class HeadingLinkTests : IDisposable
         js.SetHeadings(PlanHeadings);
         IRenderedComponent<NoteEditor> cut = await Render("Plan", _ => { });
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[#Nope]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[#Nope]]", false));
 
         Assert.Equal("Plan has no heading Nope.", data.StatusBar.Text);
         Assert.Empty(js.Jumps());
@@ -213,7 +213,7 @@ public sealed class HeadingLinkTests : IDisposable
         await js.Change(cut, "Edited [[Plan#Next goals]]\n");
         int mounts = js.Calls("ContextEditor.mount").Count;
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[Plan#Next goals]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[Plan#Next goals]]", false));
 
         cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
         cut.WaitForAssertion(() => Assert.Equal([1], js.Jumps()), Wait);
@@ -233,7 +233,7 @@ public sealed class HeadingLinkTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Other");
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[Plan#Goals]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[Plan#Goals]]", false));
 
         cut.WaitForAssertion(() => Assert.Equal("Plan has no heading Goals.", cut.Find(".main-status").TextContent), Wait);
         Assert.Equal("Plan", cut.Find(".note-title").TextContent);
@@ -253,7 +253,7 @@ public sealed class HeadingLinkTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Other");
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[a/b/c#Goals]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[a/b/c#Goals]]", false));
 
         cut.WaitForAssertion(() => Assert.Equal("a/b/c has no heading Goals.", cut.Find(".main-status").TextContent), Wait);
         Assert.Equal("c", cut.Find(".note-title").TextContent);
@@ -272,10 +272,10 @@ public sealed class HeadingLinkTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Other");
         int mounts = js.Calls("ContextEditor.mount").Count;
-        await cut.InvokeAsync(() => js.Page().OnLink("[[Plan#Next goals]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[Plan#Next goals]]", false));
         cut.WaitForAssertion(() => Assert.Equal([1], js.Jumps()), Wait);
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[Other]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[Other]]", false));
 
         cut.WaitForAssertion(() => Assert.Equal(mounts + 2, js.Calls("ContextEditor.mount").Count), Wait);
         cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
@@ -324,7 +324,7 @@ public sealed class HeadingLinkTests : IDisposable
         await js.Change(cut, "unsaved\n");
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("span.dirty-dot")), Wait);
 
-        await cut.InvokeAsync(() => js.Page().OnLink(raw));
+        await cut.InvokeAsync(() => js.Page().OnLink(raw, false));
 
         Assert.Equal([0d], js.RegionScrolls());
         Assert.Empty(js.Jumps());
@@ -342,9 +342,9 @@ public sealed class HeadingLinkTests : IDisposable
         js.SetHeadings("""[{"level":2,"text":"Intro"},{"level":2,"text":"2026-10-22"}]""");
         IRenderedComponent<NoteEditor> cut = await Render(Meeting, _ => { });
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[#2026-10-22]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[#2026-10-22]]", false));
         Assert.Equal([1], js.Jumps());
-        await cut.InvokeAsync(() => js.Page().OnLink("[[#2026-10-23]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[#2026-10-23]]", false));
 
         Assert.Equal(Meeting + " has no heading 2026-10-23.", data.StatusBar.Text);
         Assert.Equal([1], js.Jumps());
@@ -360,7 +360,7 @@ public sealed class HeadingLinkTests : IDisposable
         js.SetHeadings("[]");
         IRenderedComponent<NoteEditor> cut = await Render("Plan", _ => { });
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[#Plan]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[#Plan]]", false));
 
         Assert.Equal("Plan has no heading Plan.", data.StatusBar.Text);
         Assert.Empty(js.RegionScrolls());
@@ -388,7 +388,7 @@ public sealed class HeadingLinkTests : IDisposable
         Assert.Equal($"See {link}\n", js.MountedText());
         int scrolls = js.RegionScrolls().Count;
 
-        await cut.InvokeAsync(() => js.Page().OnLink(link));
+        await cut.InvokeAsync(() => js.Page().OnLink(link, false));
 
         cut.WaitForAssertion(() => Assert.Equal(Meeting, js.MountedName()), Wait);
         cut.WaitForAssertion(() => Assert.True(js.RegionScrolls().Count > scrolls), Wait);

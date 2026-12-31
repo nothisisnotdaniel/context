@@ -297,9 +297,10 @@ public sealed class SplitViewTests : IDisposable
         Assert.Equal(5, Volatile.Read(ref saves));
     }
 
-    // AC-10: a page covers both panes; closing it shows the same two notes, active pane and divider.
+    // AC-10, 1144: a page opens in the active pane, the other pane keeps its note; closing it keeps the split and shows
+    // the same two notes, active pane and divider.
     [Fact]
-    public async Task Page_CoversBothPanes_ClosingKeepsSplit()
+    public async Task Page_OpensInTheActivePane_ClosingKeepsSplit()
     {
         (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha", "Beta");
         await SplitAsync(cut, js, "Beta");
@@ -308,12 +309,12 @@ public sealed class SplitViewTests : IDisposable
         int mounts = js.Calls("ContextEditor.mount").Count;
 
         await RunPalette(cut, "/settings");
-        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".settings-panel")), Wait);
-        Assert.True(cut.Find(".note-area").HasAttribute("hidden"));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".note-pane.active > .settings-panel")), Wait);
+        Assert.Equal([false, true], cut.FindAll(".note-pane > .pane-note").Select(note => note.HasAttribute("hidden")));
 
         await StaleClick.ClickAsync(cut, ".settings-panel button.close");
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".settings-panel")), Wait);
-        Assert.False(cut.Find(".note-area").HasAttribute("hidden"));
+        Assert.All(cut.FindAll(".note-pane > .pane-note"), note => Assert.False(note.HasAttribute("hidden")));
         AssertPanes(cut, ("Alpha", false), ("Beta", true));
         Assert.Equal("45", cut.Find(".pane-divider").GetAttribute("aria-valuenow"));
         Assert.Equal(mounts, js.Calls("ContextEditor.mount").Count);

@@ -3747,18 +3747,25 @@ export function opensChip(event) {
   return event.key === "Enter" && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
 }
 
+// True for a click with Cmd held on macOS, Ctrl elsewhere: a web link opens in the browser, anything else that opens in
+// the app opens in the split view's other pane.
+function opensOther(event) {
+  return !!event && (onMac ? event.metaKey : event.ctrlKey) === true;
+}
+
 // Tells .NET to open a tag, note link or mention chip; true when node is one. Clicks and Enter share it.
-function openChip(node, dotnet) {
+// other (job 1144): the click held Cmd (Ctrl outside macOS), so the note or page belongs in the split view's other pane.
+function openChip(node, dotnet, other) {
   if (node.type === schema.nodes.tag) {
-    dotnet.invokeMethodAsync("OnTag", node.attrs.raw).catch(() => {});
+    dotnet.invokeMethodAsync("OnTag", node.attrs.raw, other).catch(() => {});
     return true;
   }
   if (node.type === schema.nodes.noteLink) {
-    dotnet.invokeMethodAsync("OnLink", node.attrs.raw).catch(() => {});
+    dotnet.invokeMethodAsync("OnLink", node.attrs.raw, other).catch(() => {});
     return true;
   }
   if (node.type === schema.nodes.mention) {
-    dotnet.invokeMethodAsync("OnPerson", node.attrs.raw).catch(() => {});
+    dotnet.invokeMethodAsync("OnPerson", node.attrs.raw, other).catch(() => {});
     return true;
   }
   return false;
@@ -3775,7 +3782,7 @@ function chipEnter(dotnet, repeated) {
       return false;
     }
     if (dispatch && !(repeated && repeated())) {
-      openChip(selection.node, dotnet);
+      openChip(selection.node, dotnet, false);
     }
     return true;
   };
@@ -4078,15 +4085,15 @@ export function chipKeyJson(markdown, key, nodeSelected, outline, repeat) {
 
 /**
  * Test hook (job 644): what a click on the first chip at or after the ⟦ caret of markdown (the node right after the
- * caret when there is none) tells .NET, as the view's handleClickOn does: { opened, calls: [[method, raw]] } as JSON.
- * DOM-free.
+ * caret when there is none) tells .NET, as the view's handleClickOn does: { opened, calls: [[method, raw, other]] } as
+ * JSON. event (optional) is the click's, for its modifier keys. DOM-free.
  */
-export function clickedChipJson(markdown) {
+export function clickedChipJson(markdown, event) {
   const state = markedState(markdown).state;
   const at = chipFrom(state.doc, state.selection.from);
   const node = state.doc.nodeAt(at === -1 ? state.selection.from : at);
   const dotnet = recordingDotnet();
-  const opened = node !== null && openChip(node, dotnet);
+  const opened = node !== null && openChip(node, dotnet, opensOther(event));
   return JSON.stringify({ opened, calls: dotnet.calls });
 }
 
@@ -4472,8 +4479,8 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
         dotnet.invokeMethodAsync("OnChanged").catch(() => {});
       }
     },
-    handleClickOn(view, pos, node) {
-      return openChip(node, dotnet);
+    handleClickOn(view, pos, node, nodePos, event) {
+      return openChip(node, dotnet, opensOther(event));
     },
     handleClick(view, pos, event) {
       const target = event && event.target;
@@ -4481,12 +4488,11 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       if (ref !== null) {
         const reference = parseReference(ref.getAttribute("data-decision"));
         if (reference !== null) {
-          dotnet.invokeMethodAsync("OnDecision", reference).catch(() => {});
+          dotnet.invokeMethodAsync("OnDecision", reference, opensOther(event)).catch(() => {});
           return true;
         }
       }
-      const mod = !!event && (onMac ? event.metaKey : event.ctrlKey);
-      const link = linkClick(view.state.doc, pos, mod);
+      const link = linkClick(view.state.doc, pos, opensOther(event));
       if (link === null) {
         return false;
       }
@@ -4546,7 +4552,7 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
         }
         if (opensChip(event)) {
           event.preventDefault();
-          openChip(node, dotnet);
+          openChip(node, dotnet, false);
         }
         return true;
       },

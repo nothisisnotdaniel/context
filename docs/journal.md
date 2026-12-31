@@ -6,7 +6,8 @@ Read this before you change the journal page, `Journal` in Core or the journal's
 
 **Journal (job 476, backlog #476):** palette `/journal` (argument ignored), or the top bar's Journal button
 (`button.journal-page-open`, job 703, the same `ShowJournal`), shows `JournalPanel`
-(`section.page.journal-panel`, `Page.Journal`, `main.current-region.journal-region`) over the current page;
+(`section.page.journal-panel`, `Page.Journal`, `main.current-region.journal-region`) over the current page (in a split
+view only in the active pane, and the watcher follows that pane's scrolling, [split-view.md](split-view.md));
 Close (and any other page, tag, find, decisions, similar or review) returns to the page it was opened over
 (`journalReturn`). It lists the days with content, newest first from today: per day an `h3` `yyyy-MM-dd`, the
 daily note's button `button.journal-open` named after the note (`aria-label` `Open <name>`), its body
@@ -29,7 +30,8 @@ on; the click's batches move the focus to the first day they bring (its `h3`, `t
 when they pause again, or to Close when the journal ends or fails first.
 `DesktopState.OpenJournal` binds `JournalFiles` (the notes, `calendar/` and feed cache directories, each a
 `JournalDirectory` held for the journal's life) so every read comes from the directories the journal opened; a
-click opens the note through `JournalNoteLink` (bound again on open; `Can't read <name>.` in the journal when that
+click opens the note in the Journal's pane, a click with Cmd (Ctrl outside macOS) in the other pane while the Journal
+stays, through `JournalNoteLink` (bound again on open; `Can't read <name>.` in the journal when that
 fails), and the editor, history, links, rename, move and delete then use that link's `NoteReference`
 (`Main.StoredTarget`).
 The folder listing (`JournalDirectory.Listing.RecordEntry`, also behind the `NoteFileEdit` listing) leaves out a file

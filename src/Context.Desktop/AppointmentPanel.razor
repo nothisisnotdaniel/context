@@ -201,7 +201,10 @@
     [Parameter]
     public EventCallback OnClose { get; set; }
 
-    private string Heading => DesktopText.OneLine(Title.Length == 0 ? "(no title)" : Title);
+    private string Heading => HeadingFor(Title);
+
+    /// <summary>The page's heading; Main's pane is labelled with it (job 1144), as with the other pages' here.</summary>
+    internal static string HeadingFor(string title) => DesktopText.OneLine(title.Length == 0 ? "(no title)" : title);
 
     protected override Task OnParametersSetAsync()
     {

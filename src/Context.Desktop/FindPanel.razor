@@ -59,7 +59,10 @@
     [Parameter]
     public EventCallback OnClose { get; set; }
 
-    private string Heading => $"{DesktopText.OneLine(Key)}:: {DesktopText.OneLine(Value)}";
+    private string Heading => HeadingFor(Key, Value);
+
+    /// <summary>The panel's heading; also the label of its pane (job 1144).</summary>
+    internal static string HeadingFor(string key, string value) => $"{DesktopText.OneLine(key)}:: {DesktopText.OneLine(value)}";
 
     protected override Task OnParametersSetAsync()
     {

@@ -116,8 +116,9 @@ literal, as in Core's `NoteLinkParser` (docs/tags.md). `noteLinkRule` skips an e
 `]]`, keeps `raw` as written (so the note is written back byte for byte) and stores the decoded target
 (`unescapeNoteLink`): `[[Plan \[draft\]]]` is one `noteLink` to `Plan [draft]`, `[[a\b]]` targets `a\b`, and
 `[[Plan [draft]]]` and `[[a\]]` are no link. `escapeNoteLinkName` mirrors `NoteLinkText.Escape`; the typed-link input
-rule in `view.js` uses the same escapes. A click passes `raw` to `OnLink`, which parses it with `NoteLinkParser.Parse`,
-so it opens `Plan [draft]`. The briefing's To review list, a meeting's topic `(from ...)` and carry-over `From ...:`
+rule in `view.js` uses the same escapes. A click passes `raw` and whether Cmd (Ctrl outside
+macOS) was held (`opensOther`, [split-view.md](split-view.md)) to `OnLink`, which parses it with
+`NoteLinkParser.Parse`, so it opens `Plan [draft]`. The briefing's To review list, a meeting's topic `(from ...)` and carry-over `From ...:`
 write names with brackets this way (`NoteLinkText.Format`). Test hook: `noteLinkTargetsJson(markdown)` gives
 `{ links: [{ raw, target }], lossless }`.
 

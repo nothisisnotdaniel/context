@@ -108,7 +108,11 @@
 
     private string Shown => DesktopText.OneLine(TagParser.Format(BoardView.TryNormalizeTag(Tag, out string tag) ? tag : Tag));
 
-    private string Heading => Valid ? $"Board {Shown}" : "Board";
+    private string Heading => HeadingFor(Tag);
+
+    /// <summary>The board's heading for a tag as typed; also the label of its pane (job 1144).</summary>
+    internal static string HeadingFor(string tag) =>
+        BoardView.TryNormalizeTag(tag, out string valid) ? $"Board {DesktopText.OneLine(TagParser.Format(valid))}" : "Board";
 
     // The board column before the card's, or null (none for the first column or a card without status).
     private static string? Before(BoardCard card)
