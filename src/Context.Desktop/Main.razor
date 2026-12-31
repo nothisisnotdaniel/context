@@ -140,7 +140,11 @@
                 }
                 @if (page == Page.Decisions && decisionsShown is { } decisionsTag)
                 {
-                    <DecisionsPanel Tag="@decisionsTag" OnOpen="OpenFromDecisions" OnOpenDecision="OpenDecisionFromDecisions" OnClose="CloseDecisions" />
+                    <DecisionsPanel Tag="@decisionsTag" OnOpen="OpenFromDecisions" OnOpenDecision="OpenDecisionFromDecisions" OnOpenQuestion="ShowQuestion" OnClose="CloseDecisions" />
+                }
+                @if (page == Page.Decide && questionShown is { } question)
+                {
+                    <DecisionPanel @key="question" Question="@question" OnDecided="@(name => Decided(question, name))" OnWritten="QuestionWritten" OnShowInNote="OpenDecisionFromDecisions" OnClose="BackToDecisions" />
                 }
                 @if (page != Page.Journal && similarShown)
                 {
@@ -539,8 +543,10 @@ else
     // The note names of the snapshot NoteExists last looked at.
     private DesktopSnapshot? existingFor;
     private HashSet<string> existing = new HashSet<string>(StringComparer.Ordinal);
-    // The Decisions view's tag (blank: every note) while Page.Decisions is shown.
+    // The Decisions view's tag (blank: every note) while Page.Decisions or a question's page over it is shown.
     private string? decisionsShown;
+    // Job 1125: the label of the open question (1234, ab12-1234) while Page.Decide is shown.
+    private string? questionShown;
 
     // Job 804: the note the Decisions view was opened over (its trail entry; null: none) and the middle column's
     // scroll top then (null: not known, the view was opened over another page). Close and Back show it again.
@@ -562,7 +568,7 @@ else
     private string glossaryShown = string.Empty;
     private int glossaryRequest;
     private bool similarShown;
-    private enum Page { None, Triage, People, Tags, Settings, Appointment, Board, Search, MailDigest, Journal, Done, Todos, Glossary, Decisions, OnThisDay }
+    private enum Page { None, Triage, People, Tags, Settings, Appointment, Board, Search, MailDigest, Journal, Done, Todos, Glossary, Decisions, Decide, OnThisDay }
 
     // The board's tag (normalized) while Page.Board is shown (job 242).
     private string? boardShown;
@@ -1312,13 +1318,17 @@ else
     // The decisions overview: every note's decisions, or those of a tag's notes. The icon strip's Decisions button
     // (job 488) and /decisions both come here so the two cannot drift. Job 804: it is a page of its own in place of the
     // note area (Page.Decisions); it keeps the note it was opened over and the column's scroll top, and starts at the
-    // top. Asked again while shown, it only changes the tag.
+    // top. Asked again while shown, it only changes the tag; asked on a question's page (job 1125), it goes back to it.
     private Task ShowDecisions() => ShowDecisions(string.Empty);
 
     private async Task ShowDecisions(string tag)
     {
         CloseJournal();
-        if (page != Page.Decisions)
+        if (page == Page.Decide)
+        {
+            OpenPage(Page.Decisions);
+        }
+        else if (page != Page.Decisions)
         {
             NoteTrail.Target? note = openName is { } name ? TrailEntry(name) : null;
             double? scroll = note is not null && page == Page.None ? await RegionScrollTop() : null;
@@ -1346,6 +1356,74 @@ else
         decisionsOrigin = back.Origin;
         ShowStatus(string.Empty, string.Empty);
         await SetRegionScroll(0);
+    }
+
+    // Job 1125: an open question's own page, in place of the Decisions view it was clicked in; Close and Back show the
+    // view again. Unsaved text of the open notes is saved first, as deciding writes into a note; when that fails the view
+    // stays, with the editor's red line (or, when that save left none, a red Save <name> first.).
+    private async Task ShowQuestion(string label)
+    {
+        if (StepBlocked)
+        {
+            return;
+        }
+
+        string? held = await HeadingsHeld();
+        if (disposed || page != Page.Decisions)
+        {
+            return;
+        }
+
+        if (held is not null)
+        {
+            if (Bar.Current.Css != "red")
+            {
+                ShowStatus(DesktopText.OneLine(held), "red");
+            }
+
+            return;
+        }
+
+        OpenPage(Page.Decide);
+        questionShown = label;
+        ShowStatus(string.Empty, string.Empty);
+        await SetRegionScroll(0);
+    }
+
+    // Close (and Back) on a question's page: the Decisions view again, with its tag and the note it was opened over.
+    private async Task BackToDecisions()
+    {
+        if (page != Page.Decide || StepBlocked)
+        {
+            return;
+        }
+
+        OpenPage(Page.Decisions);
+        await SetRegionScroll(0);
+    }
+
+    // After the question label was decided in note: the Decisions view, where it now stands under Decisions, and the
+    // open note as written. The page may have been left while the write ran; the line still tells about it.
+    private async Task Decided(string label, string note)
+    {
+        ShowStatus($"Question {label} is decided.", "accent");
+        if (page == Page.Decide && string.Equals(questionShown, label, StringComparison.Ordinal))
+        {
+            OpenPage(Page.Decisions);
+            await SetRegionScroll(0);
+        }
+
+        await QuestionWritten(note);
+    }
+
+    // After a question's page wrote into note: a pane that shows it and has no unsaved text reads it again.
+    private async Task QuestionWritten(string note)
+    {
+        await Reviewed(note);
+        if (string.Equals(otherName, note, StringComparison.Ordinal))
+        {
+            await ReloadOtherPane();
+        }
     }
 
     // Job 804: Close (and Back) on the Decisions view shows the note it was opened over at the scroll place it had.
@@ -1474,7 +1552,8 @@ else
     }
 
     // Triage, People, Tags, Settings, Search and Decisions (job 804) are pages: one at a time, in place of the note
-    // area. Any page, or going back to the note, ends Back to search and the Decisions view's Back (job 804).
+    // area. Any page, or going back to the note, ends Back to search and the Decisions view's Back (job 804). A
+    // question's page (job 1125) belongs to the Decisions view, whose tag and origin stay between the two.
     private void OpenPage(Page next)
     {
         CloseJournal();
@@ -1489,10 +1568,15 @@ else
             searchFocus = null;
         }
 
-        if (page == Page.Decisions && next != Page.Decisions)
+        if (page is Page.Decisions or Page.Decide && next is not (Page.Decisions or Page.Decide))
         {
             decisionsShown = null;
             decisionsOrigin = default;
+        }
+
+        if (next != Page.Decide)
+        {
+            questionShown = null;
         }
 
         searchBack = null;
@@ -2408,6 +2492,7 @@ else
             // Job 804: the Decisions view closes too; a click in it marks the note for its Back, any other open ends that.
             decisionsShown = null;
             decisionsOrigin = default;
+            questionShown = null;
             decisionsBack = pendingDecisionsBack is { } fromDecisions && string.Equals(fromDecisions.Note, name, StringComparison.Ordinal)
                 ? fromDecisions
                 : null;
@@ -2469,12 +2554,17 @@ else
     // Job 582: Back and Forward (the top bar's buttons, the mouse's side buttons) step through the notes opened in this
     // session, skipping notes that no longer exist; unsaved changes are saved first, or the discard dialog asks.
     // Job 804: while the Decisions view is shown, Back closes it (back to the note it was opened over); from a note
-    // opened from the view, Back shows the view again.
+    // opened from the view, and from a question's page (job 1125), Back shows the view again.
     private Task GoBack()
     {
         if (StepBlocked)
         {
             return Task.CompletedTask;
+        }
+
+        if (page == Page.Decide)
+        {
+            return BackToDecisions();
         }
 
         if (page == Page.Decisions)
@@ -2490,9 +2580,9 @@ else
         return Step(trail.BackTarget(NoteExists));
     }
 
-    // Back is enabled while it does something: the Decisions view is shown, the open note came from it, or the trail
-    // has an earlier note.
-    private bool CanGoBack => page == Page.Decisions || DecisionsBackShown is not null || trail.BackTarget(NoteExists) is not null;
+    // Back is enabled while it does something: the Decisions view or a question's page is shown, the open note came from
+    // the view, or the trail has an earlier note.
+    private bool CanGoBack => page is Page.Decisions or Page.Decide || DecisionsBackShown is not null || trail.BackTarget(NoteExists) is not null;
 
     // The open note's Decisions view Back, while that note shows with no page over it.
     private (string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? DecisionsBackShown =>
@@ -3066,6 +3156,7 @@ else
         pendingDecisionsReturn = false;
         decisionsShown = null;
         decisionsOrigin = default;
+        questionShown = null;
         openScrollTop = null;
         similarShown = false;
         renaming = false;
@@ -3829,7 +3920,8 @@ else
         await ReloadOtherPane();
     }
 
-    // After a review date was moved or removed: the open, clean note shows what was written, as after a triage action.
+    // After a review date was moved or removed, or a question's page wrote into a note (job 1125): the open, clean note
+    // shows what was written, as after a triage action.
     private async Task Reviewed(string note)
     {
         if (openName is { } name && editor is not null && !openSensitive

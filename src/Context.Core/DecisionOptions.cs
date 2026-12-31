@@ -65,10 +65,47 @@ internal sealed record DecisionOptions
         List<DecisionOptions> found = new(lines.Count);
         foreach (int line in lines)
         {
-            found.Add(ReadOne(shapes, runs, line - 1));
+            found.Add(ReadOne(shapes, runs, line - 1).Options);
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// The options of the question whose marker is on the 1-based <paramref name="line"/>, as <see cref="Read"/> gives
+    /// them, with each one's whole raw text and where one more goes (job 1125).
+    /// </summary>
+    internal static DecisionOptionPlaces Locate(string markdown, int line)
+    {
+        List<Shape> shapes = Shapes(markdown);
+        (DecisionOptions options, List<Builder> built, int first) = ReadOne(shapes, RunEnds(shapes), line - 1);
+        List<string> texts = [];
+        foreach (Builder option in built.Where(b => b.Kept))
+        {
+            IEnumerable<string> parts = shapes.Skip(option.Line).Take(option.TextEnd - option.Line)
+                .Select(s => s.Line[s.Content..].Trim())
+                .Where(p => p.Length > 0);
+            texts.Add(string.Join(' ', parts));
+        }
+
+        // One more option copies the last one's indent and list marker, or those of the list's first item when none of
+        // its items is an option; without a list it is nested in a listed question and starts at the margin otherwise.
+        string prefix = "- ";
+        if (built.Count > 0)
+        {
+            prefix = PrefixOf(shapes[built[^1].Line]);
+        }
+        else if (first >= 0)
+        {
+            prefix = PrefixOf(shapes[first]);
+        }
+        else if (shapes[line - 1].Kind == ShapeKind.Item)
+        {
+            string own = PrefixOf(shapes[line - 1]);
+            prefix = own[..^2] + "  " + own[^2..];
+        }
+
+        return new DecisionOptionPlaces(options, texts, built.Count, built.Count > 0 ? built[^1].End : null, prefix);
     }
 
     /// <summary>The options as JSON for the index, or <c>null</c> when there is nothing to keep.</summary>
@@ -143,7 +180,11 @@ internal sealed record DecisionOptions
     private static List<string> Texts(JsonElement array) =>
         array.EnumerateArray().Select(t => t.GetString() ?? string.Empty).ToList();
 
-    private static DecisionOptions ReadOne(List<Shape> shapes, int[] runs, int question)
+    // An item line's indent and list marker with its space, without a BOM.
+    private static string PrefixOf(Shape item) => item.Line[..item.Content].TrimStart('\uFEFF');
+
+    // The options, every option item found (those without any text too) and the list's first top-level item (-1: none).
+    private static (DecisionOptions Options, List<Builder> Built, int First) ReadOne(List<Shape> shapes, int[] runs, int question)
     {
         // Only a list item's own nested list belongs to it; an unlisted question takes the list that comes next.
         int least = shapes[question].Kind == ShapeKind.Item ? shapes[question].Indent + 2 : 0;
@@ -160,6 +201,7 @@ internal sealed record DecisionOptions
 
         List<Builder> options = [];
         bool more = false;
+        int first = -1;
         // The indent of the current option and of its first level of sub-items (-1 before the first).
         int top = -1;
         int sub = -1;
@@ -172,6 +214,11 @@ internal sealed record DecisionOptions
             {
                 text = null;
                 i = runs[i] - 1;
+                if (shape.Kind == ShapeKind.InFence)
+                {
+                    option?.Reach(i);
+                }
+
                 continue;
             }
 
@@ -189,6 +236,7 @@ internal sealed record DecisionOptions
                         text.Add(shape.Line.AsSpan(shape.Content));
                     }
 
+                    option?.Reach(i, ReferenceEquals(text, option.Text));
                     continue;
                 }
 
@@ -198,6 +246,7 @@ internal sealed record DecisionOptions
                 }
 
                 text = null;
+                option?.Reach(i);
                 continue;
             }
 
@@ -209,6 +258,7 @@ internal sealed record DecisionOptions
             text = null;
             if (top < 0 || shape.Indent < top + 2)
             {
+                first = first < 0 ? i : first;
                 top = shape.Indent;
                 sub = -1;
                 option = null;
@@ -223,13 +273,14 @@ internal sealed record DecisionOptions
                     break;
                 }
 
-                option = new Builder();
+                option = new Builder(i);
                 options.Add(option);
                 text = option.Text;
                 text.Add(shape.Line.AsSpan(shape.Content));
                 continue;
             }
 
+            option?.Reach(i);
             if (sub < 0 || shape.Indent < sub + 2)
             {
                 sub = shape.Indent;
@@ -250,11 +301,12 @@ internal sealed record DecisionOptions
             DecisionOption done = built.Done();
             if (done.Text.Length > 0 || done.Pros.Count > 0 || done.Cons.Count > 0)
             {
+                built.Kept = true;
                 read.Add(done);
             }
         }
 
-        return read.Count == 0 && !more ? None : new DecisionOptions(read, more);
+        return (read.Count == 0 && !more ? None : new DecisionOptions(read, more), options, first);
     }
 
     // For each line, the index after the run of lines of its kind: many nested questions share the lines below them, and
@@ -420,9 +472,35 @@ internal sealed record DecisionOptions
         private readonly List<Point> cons = [];
         private bool dropped;
 
+        public Builder(int line)
+        {
+            Line = line;
+            TextEnd = line + 1;
+            End = line + 1;
+        }
+
+        /// <summary>The 0-based line of its item.</summary>
+        public int Line { get; }
+
+        /// <summary>The index after the last line of its text.</summary>
+        public int TextEnd { get; private set; }
+
+        /// <summary>The index after its last line that is not blank, whatever stands below its item included.</summary>
+        public int End { get; private set; }
+
+        /// <summary>Whether it is one of the options read: one with no text at all is not.</summary>
+        public bool Kept { get; set; }
+
         public Point Text { get; } = new();
 
         public bool More => dropped || Text.Cut || pros.Any(p => p.Cut) || cons.Any(p => p.Cut);
+
+        // The line belongs to this option, and to its text when text is true.
+        public void Reach(int line, bool text = false)
+        {
+            End = line + 1;
+            TextEnd = text ? line + 1 : TextEnd;
+        }
 
         // The text to fill of one more pro or con, or null when there are enough.
         public Point? AddPoint(bool pro)
@@ -442,4 +520,35 @@ internal sealed record DecisionOptions
         public DecisionOption Done() =>
             new(Text.Done(), pros.Select(p => p.Done()).ToList(), cons.Select(c => c.Done()).ToList());
     }
+}
+
+/// <summary>A question's options in its note (job 1125, <see cref="DecisionOptions.Locate"/>): what an edit needs to know.</summary>
+internal sealed record DecisionOptionPlaces
+{
+    public DecisionOptionPlaces(DecisionOptions options, IReadOnlyList<string> texts, int items, int? end, string prefix)
+    {
+        Options = options;
+        Texts = texts;
+        Items = items;
+        End = end;
+        Prefix = prefix;
+    }
+
+    /// <summary>Returns only the type name: the texts are raw note text.</summary>
+    public override string ToString() => nameof(DecisionOptionPlaces);
+
+    /// <summary>The options as read.</summary>
+    public DecisionOptions Options { get; }
+
+    /// <summary>The raw text of each option, never cut, its lines joined with one space.</summary>
+    public IReadOnlyList<string> Texts { get; }
+
+    /// <summary>How many items count towards the limit, those without any text included.</summary>
+    public int Items { get; }
+
+    /// <summary>The 0-based index after the last line of the last option, or <c>null</c> without options.</summary>
+    public int? End { get; }
+
+    /// <summary>The indent and list marker one more option starts with (<c>- </c>).</summary>
+    public string Prefix { get; }
 }

@@ -24,6 +24,14 @@ the strong-name signing, the hang timeout or a timing test.
   otherwise add the SDK's ILLink package to the restore, which the lock files don't hold. On GitHub Actions (`CI=true`) every restore runs locked
   (`RestoreLockedMode`), so a lock file that doesn't match fails CI and the release; locally restores update them.
   A package change has to commit the updated lock files (run `dotnet restore`). `PackageLockTests.cs` checks them.
+- **Package source (job 1125):** `nuget.config` has two sources, nuget.org and `github` (GitHub Packages), and its
+  `packageSourceMapping` lets `Verdict.DecisionUi` come only from `github` and every other package only from nuget.org.
+  GitHub Packages needs a token for reading too. It comes from the environment variable
+  `NuGetPackageSourceCredentials_github` (`Username=<name>;Password=<token>`) and is in no file: on a developer's machine
+  a `read:packages` token (README, Building Context), in both workflows `github.token` with `packages: read`, in the
+  `env:` of the restore steps only. A command that runs the repository's code after it uses `--no-restore` or
+  `--no-build`. One setup step by hand: the package's settings, `Manage Actions access`, must give the Context
+  repository read access.
 - **Security pin (job 591):** NuGetAudit stays on at its default level and no advisory is suppressed
   (`PackageLockTests` fails on any `NuGetAudit*` setting or `NU1903` in a warning list). `Context.Desktop.Tests`
   pins `Microsoft.Extensions.Validation` 10.0.16 directly (GHSA-rqwp-67g9-2w53: bunit 2.13.3 brings 10.0.13);
@@ -93,7 +101,8 @@ the strong-name signing, the hang timeout or a timing test.
 
 - **CI:** `.github/workflows/ci.yml` (GitHub Actions, `ubuntu-latest`) runs on every push to `develop` and `main`
   and on every pull request (also after an edit of its title or text, `types` `edited`, since a release's version is in
-  the title): `dotnet restore --force`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`,
+  the title): `dotnet restore --force` (the one step with the package credential, see Package source),
+  `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`,
   at the repo root. `--force` (job 535) re-checks the lock files even when an `obj/` is left over; `CiWorkflowTests`
   fails on any `dotnet restore` line in `ci.yml` or `release.yml` without it.
   Read-only token, no secrets, actions pinned to commit SHAs; `CiWorkflowTests.cs` checks the file as text.
@@ -149,8 +158,8 @@ the strong-name signing, the hang timeout or a timing test.
   per group, so a newer push cancels an older pending run (for example a queued release-PR run): re-run the cancelled
   run. The Version step and the three `Check version` steps refuse a version, tag or target that holds a line feed or
   carriage return before anything is written to `$GITHUB_ENV`/`$GITHUB_OUTPUT`. The root `nuget.config` has
-  `<clear />`, the one source `nuget.org` and a `packageSourceMapping` of `*` to it (a second source needs its own
-  patterns). Steps of `release`: check out, set up .NET, Version, `dotnet test -c Release`,
+  `<clear />` and maps every package to one of its two sources (Package source, above). Steps of `release`: check out,
+  set up .NET, Version, `Restore` (`dotnet restore --force`), `dotnet test -c Release --no-restore`,
   `dotnet pack src/Context -c Release -p:Version="$VERSION"`, smoke check, `Publish Linux tools`, `Smoke check the
   Linux tool` (job 838, see What ships), `Write checksums` (job 935, see What ships), create the GitHub release (notes
   start with the output of `.github/scripts/release-notes.sh <macos>`, written to `$RUNNER_TEMP/release-notes.md`: how to
@@ -359,7 +368,7 @@ the strong-name signing, the hang timeout or a timing test.
     and higher prereleases stay. With immutable releases on, GitHub may refuse the delete; the step then only warns.
   - **Rules:** actions pinned to commit SHAs (the same two as `ci.yml`, tag in the trailing comment); no `${{ }}`
     inside a `run:` script: PR fields, refs and the token reach the shell only through `env:` and the runner's own
-    variables. `github.token` is the only credential of every other step than the signing step (the create, publish and prune steps, the Windows `Pack` and the two uploads). The new scripts (also `.github/scripts/gh-retry.sh`) are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts came from another app of the suite (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, the original only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
+    variables. `github.token` is the only credential of every other step than the signing step (the create, publish and prune steps, the Windows `Pack` and the two uploads as `GH_TOKEN`; only the restore steps get it as `NuGetPackageSourceCredentials_github`, job 1125). The new scripts (also `.github/scripts/gh-retry.sh`) are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts came from another app of the suite (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, the original only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
     only through the small YAML reader `tests/Context.Tests/WorkflowYaml.cs` (block mappings and sequences, plain and
     quoted scalars, `|` and `>` blocks, comments; anything else throws), so reformatting the YAML does not break the
     tests, and it runs the scripts with `bash` (also the Version, `Check version` and create steps, the Windows `Pack`

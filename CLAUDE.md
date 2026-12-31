@@ -51,7 +51,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   compares them), so change both together. `Microsoft.WindowsAppSDK.InteractiveExperiences` 1.8.260708001 (Microsoft
   licence; the Windows title bar), `Context.Desktop`'s Windows target `net10.0-windows10.0.19041.0` only (the desktop
   builds `net10.0` too, for macOS and every test), self-contained and unpackaged (see
-  [docs/release.md](docs/release.md)). Editor bundle: `src/Context.Desktop/editor/` is an npm project (exact versions in
+  [docs/release.md](docs/release.md)). `Verdict.DecisionUi` 0.2.0 (FSL-1.1-ALv2, from GitHub Packages; the screen of
+  an open question, record 750), `Context.Desktop` only: restoring it needs a `read:packages` token in the environment
+  ([README.md](README.md), Building Context); changes to that screen are made in Verdict. Editor bundle: `src/Context.Desktop/editor/` is an npm project (exact versions in
   `package.json`, `package-lock.json`; ProseMirror + prosemirror-markdown/markdown-it, esbuild; licenses in
   `THIRD-PARTY-LICENSES.txt`, update it when a package changes). After changing `editor/src/*`, run
   `cd src/Context.Desktop/editor && npm install && npm run build` (Node from `brew install node`) and commit the
@@ -109,7 +111,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   (`CreateNoteFromTemplate`), `ImportGraph`
   (`LogseqImport`), `WriteBackup` (`GraphBackup`), `SaveBackupFolder` and `SaveBackupTime` (`SettingsStore`,
   job 1079), `RestoreBackup` (`GraphRestore`), `RemoveFolderPaths` and `CloseFolder` (called by it, job 1088),
-  `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`,
+  `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), `Decide` and `AddOption` (`DecisionAnswer`, the note texts
+  of an open question's page, job 1125), the day's end (`CloseDay`, `RefreshStandup`,
   `MoveTodos`, `MoveDue`), and for sensitive notes `Seal`, `AddRecipient`,
   `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`, and for graphs (job 666) `GraphRegistry`'s `Register`,
   `Unregister` and `SaveChoice`) appear only in `DesktopActions.cs` (exemptions: `GraphStart.cs`'s one

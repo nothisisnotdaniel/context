@@ -264,7 +264,7 @@ public sealed class NoteEditorDecisionTests : IDisposable
         data.AutoSave.Elapse();
 
         Bar.WaitForAssertion(() => Assert.Equal(
-            "Saved. ab12-42 is already decided, so it is !d again. Write a new question to change it.", data.StatusBar.Text), Wait);
+            "Saved. ab12-42 is already decided, so it is !d again. Decisions can't be reopened; ask a new question instead.", data.StatusBar.Text), Wait);
         Assert.Equal("accent", data.StatusBar.Css);
         string saved = $"# Plan\n{Line}\n\n!d ab12-42 ship?\n";
         Assert.Equal(saved, File.ReadAllText(PlanPath));
@@ -286,7 +286,7 @@ public sealed class NoteEditorDecisionTests : IDisposable
         data.AutoSave.Elapse();
 
         Bar.WaitForAssertion(() => Assert.Equal(
-            "Saved. ab12-42 is already decided, so it is !d again. Write a new question to change it.", data.StatusBar.Text), Wait);
+            "Saved. ab12-42 is already decided, so it is !d again. Decisions can't be reopened; ask a new question instead.", data.StatusBar.Text), Wait);
         Assert.Equal([("{\"set\":[],\"decide\":[[0,\"ab12-42\"]],\"folder\":null}", saved)], js.DecisionEdits());
         Assert.Equal((saved, written), (File.ReadAllText(PlanPath), File.GetLastWriteTimeUtc(PlanPath)));
     }

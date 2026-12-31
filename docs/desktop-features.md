@@ -253,8 +253,9 @@ parameter jumps once after mount, like `Heading`. The picker, the copy buttons a
 colour from the theme variables and have `:focus-visible` rings.
 
 **Open questions** (job 1110): a save that turned a decided `?d` back into `!d` says `Saved. ab12-42 is already decided,
-so it is !d again. Write a new question to change it.` in the status bar, also when only the marker had changed and
-nothing was written. Pros and cons: a list that starts a bullet (`- + x`, `- - x`) has the attribute `side` (`pro` or
+so it is !d again. Decisions can't be reopened; ask a new question instead.` in the status bar, also when only the
+marker had changed and nothing was written. The page where a question is decided is `DecisionPanel`
+([desktop-pages.md](desktop-pages.md)). Pros and cons: a list that starts a bullet (`- + x`, `- - x`) has the attribute `side` (`pro` or
 `con`) in `schema.js`, which keeps the `+` when the note is written. A `+` list anywhere else is still written with `-`.
 The ones below an option of a `?d` or `!d` paragraph (`optionPoints` in `view.js`, the places `DecisionOptions` reads)
 get the class `option-point` and show a plus or minus sign in place of the bullets; any other `- - x` looks like a

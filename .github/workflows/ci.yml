@@ -12,6 +12,9 @@
 # - The token is read-only, and the commands are fixed text: no repository credentials and no event
 #   fields reach the shell. The one event field a script gets is the pull request title, as the
 #   environment variable PR_TITLE; the script only matches it and never prints it.
+# - The Restore step alone gets the token, as the credential of the package source github
+#   (nuget.config): Verdict.DecisionUi comes from GitHub Packages, which needs packages: read. Build and
+#   Test, which run the repository's code, never restore and never see it.
 # - Actions are pinned to full commit SHAs (the tag each one had is in the trailing comment), so a
 #   moved tag cannot run new code.
 name: CI
@@ -30,6 +33,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   changes:
@@ -69,6 +73,8 @@ jobs:
           dotnet-version: "10.0.x"
 
       - name: Restore
+        env:
+          NuGetPackageSourceCredentials_github: Username=github-actions;Password=${{ github.token }}
         run: dotnet restore --force
 
       - name: Build

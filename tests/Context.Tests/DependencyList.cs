@@ -184,6 +184,12 @@ internal static partial class DependencyList
             {
                 string name = reference.Attribute("Include")?.Value ?? "";
                 string version = reference.Attribute("Version")?.Value ?? "";
+                if (version.StartsWith('[') && version.EndsWith(']') && !version.Contains(','))
+                {
+                    // An exact version, "[1.2.3]" (job 1125): the row names the version without the brackets.
+                    version = version[1..^1];
+                }
+
                 if (Find(nuget, NuGetSection, name, version) is null)
                 {
                     problems.Add(Csproj + " " + name + " " + version + " (" + relative + ") has no NuGet row");

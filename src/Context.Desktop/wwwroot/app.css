@@ -1635,6 +1635,64 @@ input[type="password"]:disabled {
     padding-left: 24px;
 }
 
+/* Job 1125: Verdict's decision screen (the package's decision.css, linked before this file) in Context's colours. Every
+   colour token is set here, on the screen itself and not on :root: the package's own dark block follows the system, and
+   Cream gives the middle column variables of its own. The two shadows are set again for the same reason. */
+.decision-screen {
+    --bg-surface: var(--background);
+    --bg-surface-subtle: var(--panel);
+    --bg-surface-hover: var(--selected-row);
+    --bg-input: var(--background);
+    --bg-nav-hover: var(--selected-row);
+    --border-subtle: var(--line);
+    --border-default: var(--line);
+    --border-strong: var(--grey);
+    --border-focus: var(--accent-strong);
+    --text-primary: var(--text);
+    --text-secondary: var(--text);
+    --text-muted: var(--grey);
+    --text-on-accent: var(--on-accent);
+    --accent-primary: var(--accent-strong);
+    --accent-primary-hover: color-mix(in srgb, var(--accent-strong) 88%, var(--text));
+    --accent-ring: color-mix(in srgb, var(--accent-strong) 30%, transparent);
+    --error-fg: var(--red);
+    --status-waiting-fg: var(--yellow);
+    --status-decided-bg: color-mix(in srgb, var(--code-attr) 10%, var(--background));
+    --status-decided-fg: var(--code-attr);
+    --status-decided-border: color-mix(in srgb, var(--code-attr) 35%, var(--background));
+    --pro-fg: var(--code-attr);
+    --pro-bg: color-mix(in srgb, var(--code-attr) 10%, var(--background));
+    --con-fg: var(--yellow);
+    --con-bg: color-mix(in srgb, var(--yellow) 10%, var(--background));
+    --shadow-color: color-mix(in srgb, var(--text) 6%, transparent);
+    --shadow-card: 0 1px 2px var(--shadow-color);
+    --shadow-btn: 0 1px 2px var(--shadow-color);
+    margin-top: 12px;
+}
+
+/* The global h2 is a small uppercase heading; the package's text fields expect content-box, and a long option title may
+   not widen its column. */
+.decision-screen h2 {
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+.decision-screen .input,
+.decision-screen .textarea {
+    width: 100%;
+}
+
+.decision-screen .option-card {
+    min-width: 0;
+}
+
+/* What was typed for a question that is no longer open. */
+.question-typed dd {
+    margin: 0 0 8px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
 /* Job 349: the #!d picker under the cursor (role listbox; the selected row in accent, the no-match row grey), the log's
    Copy reference button and the grey clash line with its Dismiss button. Theme colours only. */
 .decision-picker,

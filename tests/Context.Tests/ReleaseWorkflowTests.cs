@@ -25,7 +25,14 @@ public sealed partial class ReleaseWorkflowTests
         + " && github.event.pull_request.head.ref == 'develop'"
         + " && github.event.pull_request.head.repo.full_name == github.repository)";
 
-    private const string TestCommand = "dotnet test -c Release";
+    private const string TestCommand = "dotnet test -c Release --no-restore";
+
+    // 1125 AC-18: the restore steps and their package credential, which no other step gets.
+    private const string RestoreStep = "Restore";
+    private const string DesktopRestoreCommand = "dotnet restore src/Context.Desktop --force -p:SelfContained=true";
+    private const string PackageCredential =
+        "NuGetPackageSourceCredentials_github=Username=github-actions;Password=${{ github.token }}";
+
     private const string PackCommand = "dotnet pack src/Context -c Release -p:Version=\"$VERSION\"";
     private const string ReleaseCommand =
         "gh release create \"$TAG\" \"nupkg/Context.$VERSION.nupkg\""
@@ -116,7 +123,7 @@ public sealed partial class ReleaseWorkflowTests
     private const string ReleaseTarget = "0123456789abcdef0123456789abcdef01234567";
 
     private const string PublishCommand =
-        "dotnet publish src/Context.Desktop -c Release --self-contained -p:Version=\"$VERSION\"";
+        "dotnet publish src/Context.Desktop -c Release --self-contained --no-restore -p:Version=\"$VERSION\"";
 
     private const string VersionOutput = "${{ needs.release.outputs.version }}";
     private const string TagOutput = "${{ needs.release.outputs.tag }}";
@@ -124,7 +131,7 @@ public sealed partial class ReleaseWorkflowTests
 
     private static readonly string[] StepNames =
     [
-        "Check out", "Set up .NET", "Version", "Test", "Pack", "Smoke check the packed tool",
+        "Check out", "Set up .NET", "Version", RestoreStep, "Test", "Pack", "Smoke check the packed tool",
         LinuxPublishStep, LinuxSmokeStep, ChecksumStep, "Create GitHub release",
     ];
 
@@ -135,13 +142,13 @@ public sealed partial class ReleaseWorkflowTests
 
     private static readonly string[] MacStepNames =
     [
-        "Check out", "Check version", "Set up .NET", "Publish", MacVpkStep, MacPartsStep, AdHocStep, SigningStep,
-        MacPackStep, "Upload",
+        "Check out", "Check version", "Set up .NET", RestoreStep, "Publish", MacVpkStep, MacPartsStep, AdHocStep,
+        SigningStep, MacPackStep, "Upload",
     ];
 
     private static readonly string[] WindowsStepNames =
     [
-        "Check out", "Check version", "Set up .NET", "Install vpk", "Publish", "Pack", "Upload",
+        "Check out", "Check version", "Set up .NET", "Install vpk", RestoreStep, "Publish", "Pack", "Upload",
     ];
 
     private static readonly string[] JobNames = ["release", "desktop-macos", "desktop-windows", "publish"];
@@ -184,9 +191,10 @@ public sealed partial class ReleaseWorkflowTests
 
     // 146 AC-1, AC-2: the exact list of secret-bearing steps, of vars. uses and of GH_TOKEN uses. The five secrets
     // reach only the env: of the signing step (which has no token), the switch only the job-level env: of release
-    // and desktop-macos, and github.token the same six steps as before.
+    // and desktop-macos, and github.token the same six steps as before (as GH_TOKEN)
+    // and, since 1125, the three restore steps (as the package credential).
     [Fact]
-    public void Workflow_ScopesSecretsToTheSigningStep_TheSwitchToTwoJobs_AndTheTokenToSixSteps()
+    public void Workflow_ScopesSecretsToTheSigningStep_TheSwitchToTwoJobs_AndTheTokenToNineSteps()
     {
         string workflow = ReadWorkflow();
         YamlNode root = WorkflowYaml.Parse(workflow);
@@ -203,9 +211,12 @@ public sealed partial class ReleaseWorkflowTests
                 .Select(entry => job + "/" + Scalar(step["name"]) + ": " + entry.Key + "=" + Scalar(entry.Value))))];
         List<string> expected =
         [
+            "release/" + RestoreStep + ": " + PackageCredential,
             "release/Create GitHub release: GH_TOKEN=${{ github.token }}",
+            "desktop-macos/" + RestoreStep + ": " + PackageCredential,
             .. SigningSecrets.Select(name => "desktop-macos/" + SigningStep + ": " + name + "=${{ secrets." + name + " }}"),
             "desktop-macos/Upload: GH_TOKEN=${{ github.token }}",
+            "desktop-windows/" + RestoreStep + ": " + PackageCredential,
             "desktop-windows/Pack: GH_TOKEN=${{ github.token }}",
             "desktop-windows/Upload: GH_TOKEN=${{ github.token }}",
             "publish/Publish GitHub release: GH_TOKEN=${{ github.token }}",
@@ -235,7 +246,8 @@ public sealed partial class ReleaseWorkflowTests
         Assert.Equal(5, Regex.Matches(workflow, @"secrets\.").Count);
         Assert.Equal(2, Regex.Matches(workflow, @"vars\.").Count);
         Assert.Equal(2, Regex.Matches(workflow, Regex.Escape(SigningVariable)).Count);
-        Assert.Equal(6, Regex.Matches(workflow, Regex.Escape("${{ github.token }}")).Count);
+        Assert.Equal(9, Regex.Matches(workflow, Regex.Escape("${{ github.token }}")).Count);
+        Assert.Equal(3, Regex.Matches(workflow, "NuGetPackageSourceCredentials_github:").Count);
         Assert.DoesNotContain("GITHUB_TOKEN", workflow, StringComparison.Ordinal);
 
         // Every step if: reads the switch from the job's env:, and only the two bundle steps have one.
@@ -285,8 +297,8 @@ public sealed partial class ReleaseWorkflowTests
 
     // 146 AC-10: the Windows job is byte-for-byte what it was before signing came to the macOS job (272 changed it
     // on purpose: timeout, line-break check, gh-based delta download; 284 added vpk's --icon; 521 the upload's
-    // retry through gh-retry.sh; 583 the publish's -f net10.0-windows10.0.19041.0), and nothing in the workflow
-    // signs a Windows build.
+    // retry through gh-retry.sh; 583 the publish's -f net10.0-windows10.0.19041.0; 1125 the Restore step and the
+    // publish's --no-restore), and nothing in the workflow signs a Windows build.
     [Fact]
     public void WindowsJob_IsUnchanged_AndNothingSignsForWindows()
     {
@@ -297,7 +309,7 @@ public sealed partial class ReleaseWorkflowTests
         string job = workflow[start..end];
 
         Assert.Equal(
-            "23D5CBBA50E665B4876CB196D8371964ACF5CDD14958DA96529A135A9F3C2A08",
+            "DCB8C12DC92F2E09D7D9BC852DC38DD29A167A45C019065B489F538C84396C2F",
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(job))));
         Assert.All(AllRunScripts(workflow), script =>
         {
@@ -368,11 +380,11 @@ public sealed partial class ReleaseWorkflowTests
         string workflow = ReadWorkflow();
         string copy = change switch
         {
-            "write-all" => ReplaceOnce(workflow, "permissions:\n  contents: write\n", "permissions: write-all\n"),
+            "write-all" => ReplaceOnce(workflow, "permissions:\n  contents: write\n  packages: read\n", "permissions: write-all\n"),
             "more permissions" => ReplaceOnce(
                 workflow,
-                "permissions:\n  contents: write\n",
-                "permissions:\n  contents: write\n  id-token: write\n"),
+                "permissions:\n  contents: write\n  packages: read\n",
+                "permissions:\n  contents: write\n  packages: read\n  id-token: write\n"),
             "tag-pinned checkout" => ReplaceNth(workflow, CheckoutAction + " # v4.4.0", "actions/checkout@v4", 0),
             "tag-pinned checkout in a desktop job" =>
                 ReplaceNth(workflow, CheckoutAction + " # v4.4.0", "actions/checkout@v4", 2),
@@ -597,9 +609,10 @@ public sealed partial class ReleaseWorkflowTests
         Assert.DoesNotContain("vpk download", workflow, StringComparison.Ordinal);
     }
 
-    // 272 AC-10: restore sees only nuget.org, and every package (Velopack and the vpk tool included) maps to it.
+    // 272 AC-10, 1125 AC-18: restore sees only nuget.org and github, and every package (Velopack and the vpk tool
+    // included) maps to nuget.org, except Verdict.DecisionUi, which maps to github alone. No credential is in the file.
     [Fact]
-    public void NugetConfig_ClearsSources_AndMapsEveryPackageToNugetOrg()
+    public void NugetConfig_ClearsSources_AndMapsOnlyDecisionUiToGithub()
     {
         XDocument config = XDocument.Load(Path.Combine(RepoRoot, "nuget.config"));
         XElement root = Assert.IsType<XElement>(config.Root);
@@ -607,20 +620,19 @@ public sealed partial class ReleaseWorkflowTests
         Assert.Equal(["packageSources", "packageSourceMapping"], root.Elements().Select(element => element.Name.LocalName));
 
         XElement sources = root.Element("packageSources")!;
-        Assert.Equal(["clear", "add"], sources.Elements().Select(element => element.Name.LocalName));
-        XElement add = sources.Element("add")!;
-        Assert.Equal(["key=nuget.org", "value=https://api.nuget.org/v3/index.json"], add.Attributes().Select(a => a.Name + "=" + a.Value));
+        Assert.Equal(["clear", "add", "add"], sources.Elements().Select(element => element.Name.LocalName));
+        Assert.Equal(
+            [
+                "key=nuget.org value=https://api.nuget.org/v3/index.json",
+                "key=github value=https://nuget.pkg.github.com/nothisisnotdaniel/index.json",
+            ],
+            sources.Elements("add").Select(add => string.Join(' ', add.Attributes().Select(a => a.Name + "=" + a.Value))));
 
         XElement mapping = root.Element("packageSourceMapping")!;
-        XElement source = Assert.Single(mapping.Elements());
-        Assert.Equal("packageSource", source.Name.LocalName);
-        Assert.Equal("nuget.org", (string?)source.Attribute("key"));
-        XElement package = Assert.Single(source.Elements());
-        Assert.Equal("package", package.Name.LocalName);
-        Assert.Equal("*", (string?)package.Attribute("pattern"));
-
-        string comments = string.Join(" ", config.DescendantNodes().OfType<XComment>().Select(comment => comment.Value));
-        Assert.Contains("A second source must get its own patterns", Regex.Replace(comments, @"\s+", " "), StringComparison.Ordinal);
+        Assert.Equal(
+            ["packageSource nuget.org: package *", "packageSource github: package Verdict.DecisionUi"],
+            mapping.Elements().Select(source => source.Name.LocalName + " " + (string?)source.Attribute("key") + ": "
+                + string.Join(' ', source.Elements().Select(package => package.Name.LocalName + " " + (string?)package.Attribute("pattern")))));
     }
 
     // AC-2: the version is set first, the tests run on the normal build, then the pack takes the version.
@@ -646,14 +658,14 @@ public sealed partial class ReleaseWorkflowTests
     {
         List<string> scripts = RunScripts(ReadWorkflow());
 
-        // 838, 935: the Linux publish, its smoke check and Write checksums are the release job's sixth to eighth
-        // run: scripts.
-        Assert.Equal(8, scripts.Count);
+        // 838, 935: the Linux publish, its smoke check and Write checksums are the release job's seventh to ninth
+        // run: scripts. 1125: Restore is one more in each job that builds.
+        Assert.Equal(9, scripts.Count);
         Assert.All(scripts, script => Assert.DoesNotContain("${{", script, StringComparison.Ordinal));
 
         // 133 AC-1, 135 AC-4: the same for every run: script of the two desktop jobs and of publish.
         List<string> all = AllRunScripts(ReadWorkflow());
-        Assert.Equal(8 + 8 + 5 + 3, all.Count);
+        Assert.Equal(9 + 9 + 6 + 3, all.Count);
         Assert.All(all, script => Assert.DoesNotContain("${{", script, StringComparison.Ordinal));
         Assert.All(all, script => Assert.DoesNotContain("eval", script, StringComparison.Ordinal));
     }
@@ -1602,6 +1614,8 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData("HTTPS download from this repository's GitHub releases, which only the release workflow writes")]
     [InlineData("No token is embedded")]
     [InlineData("`github.token` is the only credential of every other step")]
+    // 1125 AC-18: the package credential.
+    [InlineData("only the restore steps get it as `NuGetPackageSourceCredentials_github`")]
     [InlineData(".github/scripts/release-notes.sh <macos>")]
     [InlineData("--clobber`, so re-running a failed desktop job works")]
     [InlineData("commit SHAs")]
@@ -4383,7 +4397,7 @@ public sealed partial class ReleaseWorkflowTests
         Assert.Equal(["closed"], Strings(pullRequest["types"]));
         Assert.Equal(["main"], Strings(pullRequest["branches"]));
 
-        Assert.Equal(["contents=write"], Pairs(root["permissions"]));
+        Assert.Equal(["contents=write", "packages=read"], Pairs(root["permissions"]));
 
         YamlMapping jobs = Map(root["jobs"]);
         Assert.Equal(JobNames, jobs.Keys);
@@ -4440,20 +4454,24 @@ public sealed partial class ReleaseWorkflowTests
             ],
             Pairs(version["env"]));
 
-        Assert.Equal(["name", "run"], Sorted(steps[3].Keys));
-        Assert.Equal(TestCommand, Scalar(steps[3]["run"]).Trim());
+        // 1125 AC-18: the restore is a step of its own, the one with the package credential.
+        Assert.Equal(["env", "name", "run"], Sorted(steps[3].Keys));
+        Assert.Equal([PackageCredential], Pairs(steps[3]["env"]));
+        Assert.Equal("dotnet restore --force", Scalar(steps[3]["run"]).Trim());
         Assert.Equal(["name", "run"], Sorted(steps[4].Keys));
-        Assert.Equal(PackCommand, Scalar(steps[4]["run"]).Trim());
+        Assert.Equal(TestCommand, Scalar(steps[4]["run"]).Trim());
         Assert.Equal(["name", "run"], Sorted(steps[5].Keys));
-        // 838 AC-1, AC-6: the Linux publish and its smoke check have no env:, token or if:.
+        Assert.Equal(PackCommand, Scalar(steps[5]["run"]).Trim());
         Assert.Equal(["name", "run"], Sorted(steps[6].Keys));
+        // 838 AC-1, AC-6: the Linux publish and its smoke check have no env:, token or if:.
         Assert.Equal(["name", "run"], Sorted(steps[7].Keys));
-        // 935 AC-4: Write checksums has no env:, token or if: either.
         Assert.Equal(["name", "run"], Sorted(steps[8].Keys));
+        // 935 AC-4: Write checksums has no env:, token or if: either.
+        Assert.Equal(["name", "run"], Sorted(steps[9].Keys));
 
         // 135 AC-1: the release is created as a draft, by the last step of this job.
-        YamlMapping release = steps[9];
-        Assert.Equal(10, steps.Count);
+        YamlMapping release = steps[10];
+        Assert.Equal(11, steps.Count);
         Assert.Equal(["env", "name", "run"], Sorted(release.Keys));
         Assert.Equal(["GH_TOKEN=${{ github.token }}"], Pairs(release["env"]));
         Assert.Equal(CreateScriptLines, Lines(Scalar(release["run"])).Where(line => !line.StartsWith('#')));
@@ -4648,6 +4666,13 @@ public sealed partial class ReleaseWorkflowTests
                 Assert.Equal(
                     Sorted(SigningSecrets.Select(secret => secret + "=${{ secrets." + secret + " }}")), Pairs(step["env"]));
             }
+            else if (Scalar(step["name"]) == RestoreStep)
+            {
+                // 1125 AC-18: the package credential, on the restore step alone.
+                Assert.Equal(["env", "name", "run"], Sorted(step.Keys));
+                Assert.Equal([PackageCredential], Pairs(step["env"]));
+                Assert.Equal(DesktopRestoreCommand, Scalar(step["run"]).Trim());
+            }
             else if (tokenSteps.Contains(Scalar(step["name"])))
             {
                 Assert.Equal(["env", "name", "run"], Sorted(step.Keys));
@@ -4706,8 +4731,8 @@ public sealed partial class ReleaseWorkflowTests
         text = ReplaceOnce(text, "\non:\n", "\non: # triggers\n\n  # every push\n");
         text = ReplaceOnce(
             text,
-            "permissions:\n  contents: write\n",
-            "permissions:   # token scope\n\n  contents: write # nothing else\n");
+            "permissions:\n  contents: write\n  packages: read\n",
+            "permissions:   # token scope\n\n  contents: write # and packages\n\n  packages: read # nothing else\n");
         text = ReplaceOnce(text, "      - name: Test\n", "\n      # an extra comment\n\n      - name: Test\n");
 
         return string.Join('\n', text.Split('\n').Select(line =>

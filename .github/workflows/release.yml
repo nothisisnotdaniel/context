@@ -92,7 +92,10 @@
 #     It shares the runner with the signing step and could change what that step uses, so it is trusted there.
 #   - The asset names are the same either way, and the release notes header
 #     (.github/scripts/release-notes.sh) says which kind of macOS build it is.
-#   - github.token is the only credential every other step has. The updater checks no signature: an update
+#   - github.token is the only credential every other step has: as GH_TOKEN where gh runs, and in the three
+#     Restore steps as the credential of the package source github (nuget.config; Verdict.DecisionUi comes from
+#     GitHub Packages, which needs packages: read). Test and both desktop Publish steps run with --no-restore,
+#     so they never need it. The updater checks no signature: an update
 #     is trusted only because it comes over HTTPS from this repository's releases, which only this workflow
 #     writes. Whoever can write a release here can run code on every installed copy. The repository URL is
 #     fixed in every installed copy: never rename, transfer or delete the repository or the account while
@@ -121,6 +124,7 @@ on:
 
 permissions:
   contents: write
+  packages: read
 
 # One run at a time across both triggers; a running job is never cancelled (see the header).
 concurrency:
@@ -237,9 +241,15 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "target=$TARGET" >> "$GITHUB_OUTPUT"
 
+      # A step of its own, so that the tests never see the package credential.
+      - name: Restore
+        env:
+          NuGetPackageSourceCredentials_github: Username=github-actions;Password=${{ github.token }}
+        run: dotnet restore --force
+
       # The tests run on the normal build (no version override): some tests pin the csproj version.
       - name: Test
-        run: dotnet test -c Release
+        run: dotnet test -c Release --no-restore
 
       # ValidateVersion in Context.csproj fails the pack unless $VERSION is SemVer.
       - name: Pack
@@ -415,10 +425,16 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      # One restore for both architectures (RuntimeIdentifiers in the csproj); SelfContained also gets the runtimes.
+      - name: Restore
+        env:
+          NuGetPackageSourceCredentials_github: Username=github-actions;Password=${{ github.token }}
+        run: dotnet restore src/Context.Desktop --force -p:SelfContained=true
+
       - name: Publish
         run: |
           for RID in osx-arm64 osx-x64; do
-            dotnet publish src/Context.Desktop -c Release --self-contained -p:Version="$VERSION" -f net10.0 -r "$RID" -o "publish/$RID"
+            dotnet publish src/Context.Desktop -c Release --self-contained --no-restore -p:Version="$VERSION" -f net10.0 -r "$RID" -o "publish/$RID"
           done
 
       # For the updater files of develop prereleases and proper releases alike. Exact version, equal to the Velopack
@@ -607,8 +623,14 @@ jobs:
       - name: Install vpk
         run: dotnet tool install --global vpk --version 1.2.161
 
+      # SelfContained also gets the runtime.
+      - name: Restore
+        env:
+          NuGetPackageSourceCredentials_github: Username=github-actions;Password=${{ github.token }}
+        run: dotnet restore src/Context.Desktop --force -p:SelfContained=true
+
       - name: Publish
-        run: dotnet publish src/Context.Desktop -c Release --self-contained -p:Version="$VERSION" -f net10.0-windows10.0.19041.0 -r win-x64 -o publish/win-x64
+        run: dotnet publish src/Context.Desktop -c Release --self-contained --no-restore -p:Version="$VERSION" -f net10.0-windows10.0.19041.0 -r win-x64 -o publish/win-x64
 
       - name: Pack
         env:
