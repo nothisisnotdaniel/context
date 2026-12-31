@@ -1,8 +1,9 @@
 namespace Context;
 
 /// <summary>
-/// Watches Verdict's <c>intake</c> and <c>context-status</c> folders (job 1136, docs/verdict.md) and refreshes
-/// <see cref="DesktopState"/> when a file there changes, so an open page shows a question's new status without a click.
+/// Watches Verdict's <c>intake</c>, <c>context-status</c> and (job 1138) <c>context-decisions</c> folders
+/// (docs/verdict.md) and refreshes <see cref="DesktopState"/> when a file there changes, so an open page shows a
+/// question's new status, or a decision that arrived, without a click.
 /// Built like <see cref="DataWatcher"/>: events are debounced into one <see cref="DesktopState.Refresh"/>, and a timer
 /// looks again for a folder that is missing (Verdict may be opened for the first time later) or whose watch broke. It
 /// only watches: it never creates, reads or writes anything in Verdict's folders.
@@ -19,7 +20,12 @@ internal sealed class VerdictWatcher : IDisposable
 
     public VerdictWatcher(string verdict, DesktopState state)
     {
-        folders = [Path.Combine(verdict, VerdictIntake.FolderName), Path.Combine(verdict, VerdictStatus.FolderName)];
+        folders =
+        [
+            Path.Combine(verdict, VerdictIntake.FolderName),
+            Path.Combine(verdict, VerdictStatus.FolderName),
+            Path.Combine(verdict, VerdictDecision.FolderName),
+        ];
         Refreshes = () => state.Refresh();
         debounce = new Timer(_ => Fire(), null, Timeout.Infinite, Timeout.Infinite);
         ticker = new Timer(_ => Look(), null, Timeout.Infinite, Timeout.Infinite);

@@ -116,8 +116,8 @@ internal static class DecisionAnswer
             : new DecisionQuestion(marker, Asked(markdown, marker), DecisionOptions.Locate(markdown, marker.Line));
     }
 
-    // The question's paragraph after its marker, its lines joined with one space.
-    private static string Asked(string markdown, ParsedDecision marker)
+    // The paragraph after its marker, its lines joined with one space.
+    internal static string Asked(string markdown, ParsedDecision marker)
     {
         List<(int Start, string Line)> lines = DecisionParser.Lines(markdown);
         int first = marker.Line - 1;
@@ -162,24 +162,46 @@ internal static class DecisionAnswer
             return (DecisionAnswerKind.TooLong, null);
         }
 
-        List<(int Start, string Line)> lines = DecisionParser.Lines(markdown);
         ParsedDecision marker = question.Marker;
-        int end = DecisionParser.ParagraphEnd(lines, marker.Line - 1);
         string asked = question.Asked;
-        string separator = asked[^1] is '?' or '!' or '.' or ':' ? " " : ": ";
         string token = markdown[(marker.MarkerIndex + DecisionParser.OpenMarker.Length)..marker.MarkerEnd];
-        string written = $"{DecisionParser.Marker}{token} {asked}{separator}{answer}{(why.Length > 0 ? ", because " + why : string.Empty)}";
-        int stop = lines[end - 1].Start + lines[end - 1].Line.Length;
-        TextEdit edit = new(marker.MarkerIndex, stop - marker.MarkerIndex, written);
+        return Rewrite(
+            markdown,
+            marker,
+            $"{DecisionParser.Marker}{token} {asked}{Separator(asked)}{answer}{(why.Length > 0 ? ", because " + why : string.Empty)}");
+    }
 
+    /// <summary>What stands between a question and its answer: a colon unless the question ends a sentence itself.</summary>
+    internal static string Separator(string asked) => asked[^1] is '?' or '!' or '.' or ':' ? " " : ": ";
+
+    /// <summary>
+    /// The question or decision <paramref name="marker"/> of <paramref name="markdown"/> as it stands there: the raw
+    /// paragraph from its marker to its last line (job 1138).
+    /// </summary>
+    internal static string Paragraph(string markdown, ParsedDecision marker)
+    {
+        List<(int Start, string Line)> lines = DecisionParser.Lines(markdown);
+        (int start, string last) = lines[DecisionParser.ParagraphEnd(lines, marker.Line - 1) - 1];
+        return markdown[marker.MarkerIndex..(start + last.Length)];
+    }
+
+    /// <summary>
+    /// Replaces the paragraph of <paramref name="marker"/>, an open question or (job 1138) a decision, with the decision
+    /// line <paramref name="written"/> under the same number. <see cref="DecisionAnswerKind.Misread"/> when the edited
+    /// note would not read as exactly that change.
+    /// </summary>
+    internal static (DecisionAnswerKind Kind, TextEdit? Edit) Rewrite(string markdown, ParsedDecision marker, string written)
+    {
+        TextEdit edit = new(marker.MarkerIndex, Paragraph(markdown, marker).Length, written);
         string edited = edit.Apply(markdown);
         IReadOnlyList<ParsedDecision> before = DecisionParser.Markers(markdown);
         IReadOnlyList<ParsedDecision> after = DecisionParser.Markers(edited);
         int at = IndexOf(before, marker);
-        bool asMeant = after.Count == before.Count
+        bool asMeant = marker.Prefix is string prefix && marker.Number is int number
+            && after.Count == before.Count
             && !after[at].Open && after[at].Line == marker.Line && Matches(after[at], prefix, number, open: false)
             && Enumerable.Range(0, before.Count).All(i => i == at || SameMarker(before[i], after[i]))
-            && SameOptions(question.Options, DecisionOptions.Read(edited, [marker.Line])[0]);
+            && SameOptions(DecisionOptions.Locate(markdown, marker.Line).Options, DecisionOptions.Read(edited, [marker.Line])[0]);
         return asMeant ? (DecisionAnswerKind.Done, edit) : (DecisionAnswerKind.Misread, null);
     }
 

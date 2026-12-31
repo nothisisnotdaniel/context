@@ -7,7 +7,8 @@
    every note text goes through OneLine first; an option's Id is its position, and what is written comes from the note's
    raw text. It reloads whenever the state changes: the choice and what was typed stay while the question and its options
    are the same; when they changed the choice goes. Job 1136: the question can be sent to the app Verdict (VerdictLine);
-   while Verdict has it, it can't be decided here, only options can still be added. Main leaves the page after a decision
+   while Verdict has it, it can't be decided here, only options can still be added. Job 1138: its decision from Verdict
+   can be brought into the note here too (VerdictOffers). Main leaves the page after a decision
    (OnDecided) and shows the open note again after every write (OnWritten). *@
 
 <section class="page decision-panel" aria-label="@Label">
@@ -40,6 +41,7 @@
                                  Label="@Label" Sending="@writing"
                                  Refusal="@sendMessage" OnSend="SendToVerdict" />
                 }
+                <VerdictOffers Key="@view.Token" OnTaken="OnDecided" />
             </BelowQuestion>
             <BeforeOptions>
                 @if (changed)

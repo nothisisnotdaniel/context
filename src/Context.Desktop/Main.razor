@@ -140,7 +140,7 @@
                 }
                 @if (page == Page.Decisions && decisionsShown is { } decisionsTag)
                 {
-                    <DecisionsPanel Tag="@decisionsTag" OnOpen="OpenFromDecisions" OnOpenDecision="OpenDecisionFromDecisions" OnOpenQuestion="ShowQuestion" OnClose="CloseDecisions" />
+                    <DecisionsPanel Tag="@decisionsTag" OnOpen="OpenFromDecisions" OnOpenDecision="OpenDecisionFromDecisions" OnOpenQuestion="ShowQuestion" OnWritten="QuestionWritten" OnClose="CloseDecisions" />
                 }
                 @if (page == Page.Decide && questionShown is { } question)
                 {

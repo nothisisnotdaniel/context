@@ -334,7 +334,9 @@ public sealed class DecisionActionsTests : IDisposable
     {
         string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), "src", "Context.Desktop", "DesktopActions.cs"));
 
-        Assert.Equal(2, CountOf(source, "state.NumberDecisions("));
+        // 1138: the third call only takes a number for a new decision from Verdict (NewVerdictNumber), before its
+        // preview; the text written then carries that number.
+        Assert.Equal(3, CountOf(source, "state.NumberDecisions("));
         // 599: a moved todo's target write numbers too. 1004: and each flagged-mail inbox line.
         Assert.Equal(8, CountOf(source, "NumberWritten("));
         // 632: the automatic day's end is gone, so EndDay and WriteStandup remain.

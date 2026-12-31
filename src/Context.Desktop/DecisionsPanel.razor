@@ -6,7 +6,8 @@
    a copy (Also in); the full paragraph unfolds below. Clicking the label or the headline opens the note at the decision,
    for a numbered open question its decision page (job 1125); the note button opens the note at the top. It reads
    only (Copy reference writes the clipboard), except that a numbered open question can be sent to the app Verdict from
-   its row (VerdictLine, job 1136), and reloads whenever the state changes. Job 804: Main shows it as a page of its
+   its row (VerdictLine, job 1136) and that the decisions which came back from Verdict are above the questions
+   (VerdictOffers, job 1138), and reloads whenever the state changes. Job 804: Main shows it as a page of its
    own in place of the note area (Page.Decisions); Close (the icon-only x of every page, as .page .close sizes it) shows
    the note it was opened over again. *@
 
@@ -38,6 +39,7 @@
     }
     else
     {
+        <VerdictOffers OnTaken="OnWritten" />
         <section class="open-questions" aria-labelledby="open-questions-heading">
             <h3 id="open-questions-heading">Open questions</h3>
             @if (view.Questions.Count == 0)
@@ -145,6 +147,10 @@
     /// <summary>Called with an open question's label (<c>1234</c>) when its label or headline is clicked (job 1125).</summary>
     [Parameter]
     public EventCallback<string> OnOpenQuestion { get; set; }
+
+    /// <summary>Called with a note's name after a decision of Verdict was written into it (job 1138).</summary>
+    [Parameter]
+    public EventCallback<string> OnWritten { get; set; }
 
     [Inject]
     private EditorInterop Interop { get; set; } = null!;

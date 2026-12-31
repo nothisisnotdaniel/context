@@ -1666,6 +1666,62 @@ input[type="password"]:disabled {
     padding: 0 8px;
 }
 
+/* Job 1138: the decisions that came back from Verdict, on the Decisions page and on a question's page, and the exact
+   paragraph in the question before one is written. */
+.verdict-offers {
+    margin: 12px 0;
+    overflow-wrap: anywhere;
+}
+
+.verdict-offers h3 {
+    font-size: 1em;
+    margin: 0 0 4px;
+}
+
+.verdict-offers p {
+    margin: 0 0 4px;
+}
+
+.verdict-offers ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.verdict-offers li {
+    border-left: 3px solid var(--accent-strong);
+    padding: 3px 0 3px 12px;
+}
+
+.verdict-offers li + li {
+    margin-top: 12px;
+}
+
+.verdict-offer-answer {
+    font-weight: 600;
+}
+
+.verdict-offer-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.dialog .verdict-paragraph {
+    background: var(--panel);
+    border-left: 3px solid var(--line);
+    margin: 0 0 12px;
+    max-height: 40vh;
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+    padding: 8px 12px;
+}
+
+.dialog .verdict-paragraph:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
 /* Job 1125: Verdict's decision screen (the package's decision.css, linked before this file) in Context's colours. Every
    colour token is set here, on the screen itself and not on :root: the package's own dark block follows the system, and
    Cream gives the middle column variables of its own. The two shadows are set again for the same reason. */

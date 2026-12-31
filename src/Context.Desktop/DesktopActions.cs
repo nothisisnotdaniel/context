@@ -1014,6 +1014,35 @@ internal sealed class DesktopActions
     /// <summary>The refusal of a note title or question number that Verdict doesn't take (job 1136).</summary>
     public const string VerdictBadNoteText = "Verdict can't take this note's title or this question's number. Nothing was sent.";
 
+    /// <summary>The refusal when a decision of Verdict, its note or its place there is not as it was shown (job 1138).</summary>
+    public const string VerdictDecisionChangedText =
+        "The decision or its note changed since this was shown. Nothing was written.";
+
+    /// <summary>The refusal when Verdict's texts would create something in the note after all (job 1138).</summary>
+    public const string VerdictDecisionMisreadText =
+        "The note would read this decision as something else, such as a tag or a link. Nothing was written.";
+
+    /// <summary>The refusal when a decision that started in Verdict gets no number (job 1138).</summary>
+    public const string VerdictNoNumberText = "This decision can't get a number now. Nothing was written.";
+
+    /// <summary>The refusal when the note for decisions that started in Verdict is sealed (job 1138).</summary>
+    public const string VerdictSealedTargetText =
+        $"The note {VerdictArrivals.NoteName} is sensitive, so this decision can't be written into it. Nothing was written.";
+
+    /// <summary>The refusal when that note ends inside a code block (job 1138).</summary>
+    public const string VerdictOpenFenceText =
+        $"The note {VerdictArrivals.NoteName} ends in a code block that is not closed. Close it first. Nothing was written.";
+
+    /// <summary>Shown, and refused with, while <c>verdict-decisions.json</c> can't be read (job 1138).</summary>
+    public const string VerdictTakenUnreadableText =
+        $"Can't read {VerdictTaken.FileName}, so no decision from Verdict can be brought into a note or dismissed.";
+
+    /// <summary>The failure when a dismissal can't be recorded (job 1138).</summary>
+    public const string VerdictTakenWriteFailedText = $"Can't write {VerdictTaken.FileName}. The decision was not dismissed.";
+
+    /// <summary>The failure when a note can't be read for a decision of Verdict (job 1138).</summary>
+    public const string VerdictTargetUnreadableText = "Can't read the note for this decision. Nothing was written.";
+
     /// <summary>
     /// Job 349: what a save did to the note's decision markers that the user should know, or <c>null</c>: markers left
     /// as typed because no numbers are left (<see cref="DecisionNumbersRanOutText"/>), questions that are decisions again
@@ -1824,6 +1853,34 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> SendQuestion(EditableNote opened, string prefix, int number) =>
         Run(() => SendQuestionNow(opened, prefix, number));
+
+    /// <summary>
+    /// Job 1138 (docs/verdict.md): works out what <paramref name="offer"/>, a decision of Verdict, would write and where,
+    /// for the question the user confirms. Changes no note; only a decision that started in Verdict reserves its new
+    /// number here, so the question can show it. The preview is <c>null</c> when it can't be written; the result's text
+    /// then says why.
+    /// </summary>
+    public async Task<(ActionResult Result, VerdictPreview? Preview)> PrepareVerdictDecision(VerdictOffer offer)
+    {
+        VerdictPreview? preview = null;
+        ActionResult result = await Run(() => PrepareVerdictNow(offer, out preview), refresh: false);
+        return (result, result.Kind == ActionKind.Done ? preview : null);
+    }
+
+    /// <summary>
+    /// Job 1138: writes exactly the paragraph of <paramref name="preview"/> into its note, only when the user
+    /// <paramref name="confirmed"/> it, and records it in <c>verdict-decisions.json</c>. Writes nothing when the note, the
+    /// file in Verdict's folder or the place in the note is not as it was shown. The note's previous bytes are kept as a
+    /// version. The result's text is the note's name when done.
+    /// </summary>
+    public Task<ActionResult> TakeVerdictDecision(VerdictPreview preview, Confirmation? confirmed) =>
+        Run(() => TakeVerdictNow(preview, confirmed));
+
+    /// <summary>
+    /// Job 1138: stops showing <paramref name="offer"/>, only in Context's own <c>verdict-decisions.json</c>; no note and
+    /// nothing in Verdict changes. A later decision is offered again.
+    /// </summary>
+    public Task<ActionResult> DismissVerdictDecision(VerdictOffer offer) => Run(() => DismissVerdictNow(offer));
 
     /// <summary>
     /// Saves <paramref name="text"/> over the note <paramref name="opened"/> came from through
@@ -5620,15 +5677,10 @@ internal sealed class DesktopActions
             return Refused(ActionReason.Invalid, VerdictQuestionNotOpenText);
         }
 
-        // Links to sealed notes are hidden like those to #private ones: their names don't leave Context either.
-        HashSet<string> closed = hidden.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
-        NameLookup names = new(listed.Select(n => n.Name).Concat(closed));
-        string Links(string text) => PrivateText.ReplaceLinks(
-            text, names, name => closed.Contains(name) || PrivateText.IsPrivateName(name, tagged));
-
         string key = DecisionParser.Label(prefix, number);
         (VerdictFit fit, byte[]? bytes) = VerdictIntake.Build(
-            question.Asked, MeetingNote.ShownTitle(note.Name), key, question.Options, Links);
+            question.Asked, MeetingNote.ShownTitle(note.Name), key, question.Options,
+            DesktopState.PrivateLinks(listed, hidden, tagged));
         if (bytes is null)
         {
             return Refused(ActionReason.Invalid, fit switch
@@ -5653,6 +5705,194 @@ internal sealed class DesktopActions
             VerdictSendKind.RecordUnreadable => Failed(ActionReason.Unreadable, VerdictRecordUnreadableText),
             _ => Failed(ActionReason.WriteFailed, VerdictWriteFailedText),
         };
+    }
+
+    // The offer as it is now when it is still the one shown, else the refusal.
+    private (VerdictInbox? Inbox, VerdictOffer? Offer, ActionResult? Refusal) CurrentVerdictOffer(VerdictOffer shown)
+    {
+        VerdictInbox? inbox;
+        try
+        {
+            inbox = state.ReadVerdictInbox();
+        }
+        catch (Exception)
+        {
+            return (null, null, Failed(ActionReason.Unreadable, VerdictTargetUnreadableText));
+        }
+
+        if (inbox is { RecordUnreadable: true })
+        {
+            return (inbox, null, Failed(ActionReason.Unreadable, VerdictTakenUnreadableText));
+        }
+
+        return inbox?.Offers.FirstOrDefault(shown.StillIs) is { } offer
+            ? (inbox, offer, null)
+            : (inbox, null, Refused(ActionReason.Changed, VerdictDecisionChangedText));
+    }
+
+    private ActionResult PrepareVerdictNow(VerdictOffer shown, out VerdictPreview? preview)
+    {
+        preview = null;
+        (VerdictInbox? inbox, VerdictOffer? offer, ActionResult? refusal) = CurrentVerdictOffer(shown);
+        if (refusal is not null || inbox?.Names is not { } names || offer is null)
+        {
+            return refusal ?? Refused(ActionReason.Changed, VerdictDecisionChangedText);
+        }
+
+        if (!offer.CanTake)
+        {
+            return Refused(ActionReason.Invalid, $"{DesktopText.VerdictOfferProblem(offer)} Nothing was written.");
+        }
+
+        string name = offer.Place?.Note ?? VerdictArrivals.NoteName;
+        EditableNote? opened;
+        try
+        {
+            opened = notes.TryFind(name, out NoteInfo? found) ? notes.ReadForEdit(found!) : null;
+            if (opened is null && offer.Kind == VerdictOfferKind.New
+                && notes.ListSensitive().Any(n => string.Equals(n.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return Refused(ActionReason.Invalid, VerdictSealedTargetText);
+            }
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.Unreadable, VerdictTargetUnreadableText);
+        }
+
+        VerdictEdit edit;
+        if (offer.Place is { } place)
+        {
+            if (opened is null || opened.Text != place.Markdown)
+            {
+                return Refused(ActionReason.Changed, VerdictDecisionChangedText);
+            }
+
+            edit = VerdictEdit.ReplaceDecision(offer, names, state.Zone);
+        }
+        else
+        {
+            string before = opened?.Text ?? VerdictEdit.NewNote;
+            if (NewVerdictNumber(before) is not { } number)
+            {
+                return Refused(ActionReason.Invalid, state.DecisionNumbersRanOut ? DecisionNumbersRanOutText : VerdictNoNumberText);
+            }
+
+            edit = VerdictEdit.AppendDecision(before, number.Folder, number.Token, offer.Decision, names, state.Zone);
+        }
+
+        if (edit.Kind != VerdictEditKind.Done)
+        {
+            return Refused(ActionReason.Invalid, edit.Kind == VerdictEditKind.OpenFence ? VerdictOpenFenceText : VerdictDecisionMisreadText);
+        }
+
+        if (System.Text.Encoding.UTF8.GetByteCount(edit.Text) > MaxNoteBytes)
+        {
+            return Refused(ActionReason.Invalid, TooLargeText(name));
+        }
+
+        preview = new VerdictPreview(offer, opened?.Name ?? name, opened, edit);
+        return new ActionResult(ActionKind.Done, ActionReason.None, preview.Note);
+    }
+
+    // The next number for a decision in the note with this text, reserved in decision-numbers.json, and the folder id when
+    // the note still needs its line. Only the note's own folder line goes along: its other markers keep what they have.
+    private (string Token, Guid? Folder)? NewVerdictNumber(string note)
+    {
+        string line = DecisionFolder.NoteGuid(note) is Guid guid ? $"{DecisionFolder.AttributeKey}:: {guid:D}\n\n" : string.Empty;
+        return state.NumberDecisions(VerdictArrivals.NoteName, $"{line}{DecisionParser.Marker} {VerdictArrivals.NoteName}") is
+            { Set: [{ New: string token }] } edits
+            ? (token, edits.Folder)
+            : null;
+    }
+
+    private ActionResult TakeVerdictNow(VerdictPreview preview, Confirmation? confirmed)
+    {
+        if (confirmed is null)
+        {
+            return Refused(ActionReason.NotConfirmed, NotConfirmedText);
+        }
+
+        (VerdictInbox? inbox, VerdictOffer? offer, ActionResult? refusal) = CurrentVerdictOffer(preview.Offer);
+        if (refusal is not null || inbox?.Arrivals is not { } arrivals || offer is null)
+        {
+            return refusal ?? Refused(ActionReason.Changed, VerdictDecisionChangedText);
+        }
+
+        VerdictEdit edit = preview.Edit;
+        EditableNote? saved = null;
+        try
+        {
+            NoteSaveResult result = NoteSaveResult.Saved;
+            if (preview.Opened is { } opened)
+            {
+                result = notes.SaveIfUnchanged(
+                    LineEndings.WithEdit(opened, edit.Edits), edit.Text, out saved, state.HistoryStore, inLines: true);
+            }
+            else
+            {
+                notes.CreateWithText(preview.Note, edit.Text);
+            }
+
+            if (result != NoteSaveResult.Saved)
+            {
+                return result == NoteSaveResult.TooLarge
+                    ? Refused(ActionReason.Invalid, TooLargeText(preview.Note))
+                    : Refused(ActionReason.Changed, VerdictDecisionChangedText);
+            }
+        }
+        catch (NoteExistsException)
+        {
+            return Refused(ActionReason.Changed, VerdictDecisionChangedText);
+        }
+        catch (JournalDirectory.Edit.RecoveryFailure recovery)
+        {
+            return RecoveryFailed($"save {preview.Note}", recovery);
+        }
+        catch (NoteHistoryException)
+        {
+            return Failed(ActionReason.WriteFailed, KeepFailedText(preview.Note));
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, NoteWriteFailedText(preview.Note));
+        }
+
+        state.RecordSavedDecisions(edit.Text);
+
+        // The note is written, so this is done also when the record can't be: the next read then knows the paragraph.
+        SaveVerdictRecord(arrivals.With(offer.Decision, edit.Written));
+        return new ActionResult(ActionKind.Done, ActionReason.None, preview.Note, saved);
+    }
+
+    private ActionResult DismissVerdictNow(VerdictOffer shown)
+    {
+        (VerdictInbox? inbox, VerdictOffer? offer, ActionResult? refusal) = CurrentVerdictOffer(shown);
+        if (refusal is not null || inbox?.Arrivals is not { } arrivals || offer is null)
+        {
+            return refusal ?? Refused(ActionReason.Changed, VerdictDecisionChangedText);
+        }
+
+        return SaveVerdictRecord(arrivals.With(offer.Decision, null))
+            ? new ActionResult(ActionKind.Done, ActionReason.None, string.Empty)
+            : Failed(ActionReason.WriteFailed, VerdictTakenWriteFailedText);
+    }
+
+    /// <summary>Test hook (job 1138): runs just before <c>verdict-decisions.json</c> is written, so a test can make that fail.</summary>
+    internal Action? BeforeVerdictRecord { get; set; }
+
+    private bool SaveVerdictRecord(IReadOnlyList<VerdictTakenDecision> decisions)
+    {
+        try
+        {
+            BeforeVerdictRecord?.Invoke();
+            state.VerdictTakenDecisions.Save(decisions);
+            return true;
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private ActionResult SaveNoteNow(EditableNote opened, string text, bool auto = false, (string Id, byte[] Bytes)? restore = null)

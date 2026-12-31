@@ -49,6 +49,59 @@ internal static class DesktopText
     };
 
     /// <summary>
+    /// Why a decision of Verdict can't be brought into its note (job 1138); empty when it can. The question's number and
+    /// the note's name are the only texts in it that aren't fixed.
+    /// </summary>
+    public static string VerdictOfferProblem(VerdictOffer offer)
+    {
+        string note = offer.Place is { } place ? OneLine(place.Note) : string.Empty;
+        return offer.Kind switch
+        {
+            VerdictOfferKind.Changed => $"The question in {note} is not the one decided in Verdict any more.",
+            VerdictOfferKind.Removed when offer.Key is null => "The decision this one replaces is in no note any more.",
+            VerdictOfferKind.Removed => "This question is in no note any more.",
+            VerdictOfferKind.DecidedHere => $"This question was already decided in {note}.",
+            VerdictOfferKind.Edited => $"The decision in {note} was edited since it came from Verdict.",
+            _ => string.Empty,
+        };
+    }
+
+    /// <summary>
+    /// The one line for the files of Verdict that can't be used (job 1138), with their number and the reasons, never a
+    /// text of a file; empty when there are none.
+    /// </summary>
+    public static string VerdictRefusedText(IReadOnlyDictionary<VerdictRefusal, int> refused)
+    {
+        if (refused.ContainsKey(VerdictRefusal.LinkedFolder))
+        {
+            return "Verdict's folder for decisions is a link, so nothing is read from it.";
+        }
+
+        int count = refused.Values.Sum();
+        string reasons = string.Join(", ", refused.OrderBy(r => r.Key).Select(r =>
+            $"{r.Value.ToString(CultureInfo.InvariantCulture)} {VerdictRefusalText(r.Key)}"));
+        return count switch
+        {
+            0 => string.Empty,
+            1 => $"1 file from Verdict can't be used: {reasons}.",
+            _ => $"{count.ToString(CultureInfo.InvariantCulture)} files from Verdict can't be used: {reasons}.",
+        };
+    }
+
+    private static string VerdictRefusalText(VerdictRefusal reason) => reason switch
+    {
+        VerdictRefusal.Unreadable => "not readable",
+        VerdictRefusal.NotAFile => "not a regular file",
+        VerdictRefusal.TooLarge => "too large",
+        VerdictRefusal.Damaged => "damaged",
+        VerdictRefusal.OtherVersion => "of a version Context doesn't know",
+        VerdictRefusal.WrongName => "with a wrong name",
+        VerdictRefusal.TooMany => "more than Context reads at once",
+        VerdictRefusal.UnknownQuestion => "for a question Context doesn't know",
+        _ => "not usable",
+    };
+
+    /// <summary>
     /// A note's name for the note editor (job 235): <see cref="OneLine"/>, which already shows every bidi embedding,
     /// override or isolate control (U+202A to U+202E, U+2066 to U+2069, all Format characters) as one
     /// <see cref="SafeText.Placeholder"/>; the bidi check here stays as a second guard, so a name can't reorder the text

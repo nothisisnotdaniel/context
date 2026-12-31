@@ -1,0 +1,191 @@
+@inherits StateComponent
+@* Job 1138 (docs/verdict.md): the decisions that came back from the app Verdict, on the Decisions page all of them and on
+   a question's page only its own (Key). It shows nothing until there is something to show, and reads again whenever the
+   state changes, which a new file in Verdict's folder starts too. "Bring into note…" asks first, with the note and the
+   exact paragraph, and only the dialog's button changes a note; Dismiss changes only Context's own record. All texts of
+   Verdict are shown inert, as they would be written (VerdictDecisionText), and encoded. *@
+
+@if (problem is not null || Shown.Count > 0 || Notice.Length > 0)
+{
+    <section class="verdict-offers" aria-label="From Verdict">
+        <h3>From Verdict</h3>
+        @if (problem is { } text)
+        {
+            <p class="red verdict-offer-problem" role="alert">@text</p>
+        }
+        @if (Notice.Length > 0)
+        {
+            <p class="@(inbox is { RecordUnreadable: true } ? "red" : "grey") verdict-notice" role="status">@Notice</p>
+        }
+        @if (Shown.Count > 0)
+        {
+            <ul>
+                @foreach (VerdictOffer offer in Shown.Take(DecisionsPanel.MaxRows))
+                {
+                    string question = Question(offer);
+                    string reason = DesktopText.VerdictOfferProblem(offer);
+                    <li @key="offer.Decision.Hash">
+                        <p class="verdict-offer-question">@if (offer.Key is string key)
+                            {
+                                <span class="grey">Question @DesktopText.OneLine(key): </span>
+                            }@question</p>
+                        <p class="verdict-offer-answer">@DesktopText.OneLine(VerdictDecisionText.Answer(offer.Decision))</p>
+                        @if (offer.Kind == VerdictOfferKind.Replace)
+                        {
+                            <p class="grey verdict-offer-replaces">Replaces the decision taken earlier.</p>
+                        }
+                        @if (reason.Length > 0)
+                        {
+                            <p class="yellow verdict-offer-reason">@reason</p>
+                        }
+                        <div class="verdict-offer-buttons">
+                            @if (offer.CanTake)
+                            {
+                                <button type="button" class="verdict-take" aria-label="Bring into note: @question" disabled="@busy" @onclick="() => Ask(offer)">Bring into note…</button>
+                            }
+                            <button type="button" class="verdict-dismiss" aria-label="Dismiss: @question" disabled="@busy" @onclick="() => Dismiss(offer)">Dismiss</button>
+                        </div>
+                    </li>
+                }
+            </ul>
+            @if (Shown.Count > DecisionsPanel.MaxRows)
+            {
+                <p class="grey more">@($"{CurrentView.Outside} {Shown.Count - DecisionsPanel.MaxRows} more")</p>
+            }
+        }
+    </section>
+}
+@if (asked is { } preview)
+{
+    <ConfirmDialog Question="@DialogQuestion(preview)" ConfirmLabel="Write into note" Busy="@busy" OnConfirm="Take" OnCancel="CloseDialog">
+        <p class="verdict-paragraph" tabindex="0" aria-label="Text to write">@DesktopText.OneLine(preview.Edit.Paragraph)</p>
+        @if (preview.Opened is null)
+        {
+            <p class="grey verdict-new-note">The note is new and gets its title too.</p>
+        }
+        @if (preview.Edit.Edits.Count > 1)
+        {
+            <p class="grey verdict-folder-line">The note also gets its decision-folder line, as with every first number.</p>
+        }
+    </ConfirmDialog>
+}
+
+@code {
+    private VerdictInbox? inbox;
+    private VerdictPreview? asked;
+    private string? problem;
+    private bool busy;
+    private int request;
+
+    /// <summary>The marker token of the one question to show (<c>ab12-1234</c>), or <c>null</c> for all decisions.</summary>
+    [Parameter]
+    public string? Key { get; set; }
+
+    /// <summary>Called with the note's name after a decision was written into it.</summary>
+    [Parameter]
+    public EventCallback<string> OnTaken { get; set; }
+
+    private List<VerdictOffer> Shown =>
+        inbox?.Offers.Where(o => Key is null || o.Key == Key || o.Token == Key).ToList() ?? [];
+
+    // The files that can't be used belong to no question, so they show on the Decisions page only.
+    private string Notice => inbox switch
+    {
+        { RecordUnreadable: true } => DesktopActions.VerdictTakenUnreadableText,
+        { } read when Key is null => DesktopText.VerdictRefusedText(read.Refused),
+        _ => string.Empty,
+    };
+
+    private static string Question(VerdictOffer offer) => DesktopText.OneLine(VerdictDecisionText.Question(offer.Decision));
+
+    private static string DialogQuestion(VerdictPreview preview) => preview.Offer.Kind switch
+    {
+        VerdictOfferKind.New => $"Add this decision to {preview.Note}?",
+        VerdictOfferKind.Replace => $"Replace the decision in {preview.Note} with this?",
+        _ => $"Decide the question in {preview.Note} with this?",
+    };
+
+    protected override Task OnInitializedAsync() => Load();
+
+    protected override async Task OnStateChangedAsync()
+    {
+        await Load();
+        RenderLoaded();
+    }
+
+    // An older request's result is dropped.
+    private async Task Load()
+    {
+        int mine = ++request;
+        VerdictInbox? read = await State.VerdictDecisions();
+        if (mine == request && !Disposed)
+        {
+            inbox = read;
+        }
+    }
+
+    private async Task Ask(VerdictOffer offer)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        problem = null;
+        (ActionResult result, VerdictPreview? preview) = await Actions.PrepareVerdictDecision(offer);
+        busy = false;
+        asked = preview;
+        await Tell(result);
+    }
+
+    private void CloseDialog() => asked = null;
+
+    private async Task Take(Confirmation confirmed)
+    {
+        if (busy || asked is not { } preview)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result = await Actions.TakeVerdictDecision(preview, confirmed);
+        busy = false;
+        asked = null;
+        await Tell(result);
+        if (result.Kind == ActionKind.Done)
+        {
+            Bar.Show($"The decision is in {DesktopText.OneLine(result.Text)}.", "accent");
+            await OnTaken.InvokeAsync(result.Text);
+        }
+    }
+
+    private async Task Dismiss(VerdictOffer offer)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        problem = null;
+        ActionResult result = await Actions.DismissVerdictDecision(offer);
+        busy = false;
+        await Tell(result);
+    }
+
+    // Shows why nothing was done, over what is there now.
+    private async Task Tell(ActionResult result)
+    {
+        if (result.Kind == ActionKind.Done)
+        {
+            return;
+        }
+
+        problem = DesktopText.OneLine(result.Text);
+        if (!Disposed)
+        {
+            await Load();
+        }
+    }
+}

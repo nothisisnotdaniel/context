@@ -92,6 +92,12 @@ internal static class VerdictIntake
     // One send at a time in this app: each reads the record, writes it and then writes its file.
     private static readonly Lock Sending = new();
 
+    /// <summary>
+    /// One text as it is sent: <paramref name="links"/> replaces the links that must not leave Context, then one trimmed
+    /// line. Job 1138 cleans a question the same way before it compares it with the one that came back.
+    /// </summary>
+    public static string Line(string text, Func<string, string> links) => TodoPicker.OneLine(links(text)).Trim();
+
     /// <summary>True for a question's full marker token (<c>ab12-1234</c>) that can be part of a file name.</summary>
     public static bool IsKey(string key) =>
         key.Length is > 0 and <= MaxKeyLength && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
@@ -156,7 +162,7 @@ internal static class VerdictIntake
         byte[] bytes = Serialize(asked, title, key, cleaned);
         return bytes.Length > MaxBytes ? (VerdictFit.TooLarge, null) : (VerdictFit.Fits, bytes);
 
-        string Line(string text) => TodoPicker.OneLine(links(text)).Trim();
+        string Line(string text) => VerdictIntake.Line(text, links);
     }
 
     /// <summary>True while the file of <paramref name="key"/> waits in the intake folder. Never throws.</summary>

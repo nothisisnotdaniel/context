@@ -1,15 +1,15 @@
-# Send an open question to Verdict
+# Questions and decisions between Context and Verdict
 
-Job 1136. An open question (`?d`) that needs other people can be sent to the app Verdict, where it becomes a draft;
-Context then shows how it stands there. Both apps are on the same computer and only exchange files, so Verdict need not
-be running. Desktop only: the command line has nothing of it. Bringing a decision back into the note is a job of its own
-(record 752); until then a question decided in Verdict stays `?d` and can be decided by hand.
+Jobs 1136 and 1138. An open question (`?d`) that needs other people can be sent to the app Verdict, where it becomes a
+draft; Context then shows how it stands there. Both apps are on the same computer and only exchange files, so Verdict
+need not be running. Desktop only: the command line has nothing of it. What was decided comes back into the note after a
+click (see "Decisions that come back"); until then the question stays `?d` and can also be decided by hand.
 
-The code: `VerdictIntake.cs` (the file sent), `VerdictStatus.cs` (what Verdict says, and `VerdictStanding`, the rule over
-all of it) and `VerdictSent.cs` (the last sends) in Core; `DesktopState.VerdictFolder`, `VerdictStandings` and
-`VerdictStandingOf`, `DesktopActions.SendQuestion`, `VerdictWatcher.cs` and `VerdictLine.razor` in the desktop app.
-`Program.cs` sets the folder, `<ApplicationData>/Verdict`; `null` leaves the feature out. Tests always pass a folder in
-their own temp folder, never the real one.
+The code of the sending side: `VerdictIntake.cs` (the file sent), `VerdictStatus.cs` (what Verdict says, and
+`VerdictStanding`, the rule over all of it) and `VerdictSent.cs` (the last sends) in Core; `DesktopState.VerdictFolder`,
+`VerdictStandings` and `VerdictStandingOf`, `DesktopActions.SendQuestion`, `VerdictWatcher.cs` and `VerdictLine.razor`
+in the desktop app. `Program.cs` sets the folder, `<ApplicationData>/Verdict`; `null` leaves the feature out. Tests
+always pass a folder in their own temp folder, never the real one.
 
 ## What is sent
 
@@ -25,9 +25,9 @@ first and refuses the whole question, never sending a part: 65536 bytes, 10 opti
 Context itself cut (`DecisionOptions.More`) is refused too.
 
 `DesktopActions.SendQuestion` makes every check on the note as it is on disk now, whatever the page showed. It refuses,
-each time with its own fixed text, when the note is sealed, `#private` or under a private note (record 751, with the rule
-of record 744: a note above it that can't be read counts as private), changed, gone or unreadable, when the question is
-no longer open, and when Verdict already has it. The note is never changed.
+each time with its own fixed text, when the note is sealed, `#private` or under a private note (record 751, with the
+rule of record 744: a note above it that can't be read counts as private), changed, gone or unreadable, when the
+question is no longer open, and when Verdict already has it. The note is never changed.
 
 The file is first written as `context-<key>.tmp` (owner only), then moved without overwriting. Verdict's folder and
 `intake` must exist and be real folders that only the owner can open; Context creates no folder and changes no mode.
@@ -68,8 +68,76 @@ the focus goes to the status, since the button is gone. While Verdict has the qu
 writes. `Add option` still works, with `Verdict doesn't get options added now.` Changing `?d` to `!d` by hand in the
 editor is not blocked.
 
-`VerdictWatcher` watches `intake` and `context-status` and refreshes the state when a `.json` there changes; a timer
-looks for folders that appear later. The page keeps the choice and what was typed when only the status changes.
+`VerdictWatcher` watches `intake`, `context-status` and `context-decisions` and refreshes the state when a `.json` there
+changes; a timer looks for folders that appear later. The page keeps the choice and what was typed when only the status
+changes.
+
+## Decisions that come back
+
+Job 1138, record 752. Verdict writes each decision as a file into `<Verdict>/context-decisions`; Context offers it and
+changes a note only after the user confirmed the exact text. No released Verdict app writes that folder yet: until one
+does, nothing arrives.
+
+The code: `VerdictDecision.cs` (the strict read), `VerdictNames.cs` (the deciders' names), `VerdictArrivals.cs` (which
+decisions to offer, and for which paragraph), `VerdictDecisionText.cs` (the paragraph), `VerdictEdit.cs` (the change to
+the note's text) and `VerdictTaken.cs` (what was taken or dismissed) in Core; `DesktopState.VerdictDecisions`,
+`DesktopActions.PrepareVerdictDecision`, `TakeVerdictDecision` and `DismissVerdictDecision`, and `VerdictOffers.razor`
+in the desktop app.
+
+### The files
+
+`<request>.json` for the first round, `<request>@<round>.json` from the second one. The files are untrusted and never
+written, renamed or deleted. A linked `context-decisions` is refused as a whole. A file is refused when it is not a
+regular file, over 1 MiB, damaged, of another version than 1, or not named like its `id` and `round`; so is a decision
+whose question is in no note and was never sent from here. Only the 1000 files written last and 32 MiB in all are read.
+The page shows the refused ones as one line with a count and fixed reasons, never a text of a file. Reading never
+throws.
+
+A decider's name comes from `peers.json` (at most 1 MiB, only cards whose check fits), and in a decision that was asked
+in Context the asker's own name from `settings.json` (at most 64 KiB). Without a usable name the id is shown, one over 9
+characters as its first 4, `..` and its last 4.
+
+### What is offered
+
+`VerdictArrivals` groups the decisions of one question, and of one chain of rounds and `supersedes`. Of each group only
+the newest is offered, and only while it was neither taken nor dismissed and has another answer than the one taken:
+
+| Kind | When | Can be written |
+|---|---|---|
+| `Answer` | the question is open and its text is the one that was decided | yes, `?d` becomes `!d` |
+| `Replace` | an earlier decision was taken and its paragraph is as Context wrote it | yes, under the same number |
+| `New` | it started in Verdict | yes, into the note `Decisions` |
+| `Changed` | the question's text, cleaned as it is sent, is another one | no |
+| `Removed` | the question or the earlier paragraph is in no note any more | no |
+| `DecidedHere` | the question was decided by hand | no |
+| `Edited` | the paragraph taken earlier was edited since | no |
+
+`VerdictOffers` shows them in the section `From Verdict`: all of them above the open questions of the Decisions page,
+and its own on a question's page. Each has `Dismiss`, which only writes Context's own record; a later decision is
+offered again. `Bring into note…` opens a question with the note's name and the whole paragraph.
+
+### What is written
+
+One line: `!d ab12-42 <question><sep><answer>. Decided by Ana (because cheap to run), Ben, Cem (for Postgres, because
+known) on 2026-12-30. Verdict request Zk3x_9aQ, round 2.` The question of a note stays as the note has it. Everything
+that comes from Verdict goes through `VerdictDecisionText.Inert`: control and invisible characters are replaced, and
+characters that could start a tag, person, link, marker, attribute, URL, HTML or formatting become ones that look alike
+(`＃`, `＠`, `(`). As a second guard `CreatesNothing` compares what the app's parsers find in the edited note with what
+they find when each text is a plain word; a difference refuses the write. An answer and a question that started in
+Verdict are cut at 500 characters, a reason at 200 and a name at 100, each with `…`; after 20 deciders comes
+`and <n> more`.
+
+The note `Decisions` is a plain note, made with `# Decisions` when missing. A new entry goes to its end with the next
+number; the number is reserved when the question opens, so Cancel leaves a gap. A sealed note of that name, or one that
+ends in an open code block, refuses the write.
+
+`TakeVerdictDecision` reads the file, the record and the note again and writes nothing when one of them is not as it was
+shown. The old text is kept as a history version, and every byte outside the paragraph stays.
+
+`<root>/verdict-decisions.json` (owner only) records what was taken or dismissed: ids, numbers, times and hashes, no
+text; at most 1000 decisions and 1 MiB, a save drops the oldest. While it can't be read nothing can be taken or
+dismissed, and it is left as it is. It is written after the note. When that fails, the next read knows the paragraph by
+the request at its end and doesn't offer the decision again. It is in the [backup](backup.md).
 
 ## Limit
 
