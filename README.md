@@ -15,7 +15,8 @@ the first time you open it.
 
 ### 1. Download one file
 
-`<version>` stands for the version number, such as `1.2.3`.
+`<version>` stands for the version number, such as `1.2.3`. On a Mac, if your Downloads folder already holds an older
+`Context.app`, move it out before you download, so the new app keeps that name.
 
 - **Mac with an Apple chip:** `Context-<version>-osx-arm64.zip`
 - **Mac with an Intel chip:** `Context-<version>-osx-x64.zip`
@@ -34,7 +35,8 @@ drag the file into the window.
 - **Windows**, in PowerShell: `Get-FileHash <file>`
 
 The two values must be the same; capital or small letters don't matter (`Get-FileHash` prints capitals). If they
-differ, don't open the file. A match shows that you have the file GitHub holds, not who built it.
+differ, delete the file and any `Context.app` unzipped from it, and open neither. A match shows that you have the file
+GitHub holds, not who built it.
 
 ### 3. Open it the first time
 
@@ -43,7 +45,8 @@ Do this only for a file you downloaded from the release link above. You only nee
 **Mac**
 
 1. Unzip the file, if Safari hasn't done it already.
-2. Open `Context.app`. macOS blocks it.
+2. Open `Context.app`. macOS blocks it. Close the message without choosing `Move to Trash` (on recent macOS, click
+   `Done`).
 3. Open System Settings > Privacy & Security and click `Open Anyway`.
 
 The other way: open Terminal, go to the folder that holds `Context.app` (for your Downloads folder, type
@@ -53,12 +56,14 @@ The other way: open Terminal, go to the folder that holds `Context.app` (for you
 xattr -dr com.apple.quarantine Context.app
 ```
 
+Then open `Context.app`. Keep it in your Applications folder: only a copy there updates itself.
+
 **Windows**
 
 1. Run `ContextDesktop-win-Setup.exe`.
 2. On the SmartScreen warning, click `More info`, then `Run anyway`.
 
-If you took the Portable file, unzip it and start the app inside. If the same warning appears, use the same two clicks.
+If you took the Portable file, unzip it and open `Context.exe`. If the same warning appears, use the same two clicks.
 
 ## Command line
 
