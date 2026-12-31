@@ -102,6 +102,26 @@ public sealed class PageMenuScriptTests
         Assert.Equal(("270px", "64px", "264px"), Placed(engine));
     }
 
+    // A fixed box shrinks to the room right of its left edge: the menu is measured at 0, so one wider than its minimum
+    // still ends at the pill after the window narrows.
+    [Fact]
+    public void Place_MeasuresTheMenuWhereItHasRoom()
+    {
+        Engine engine = Load();
+        engine.Execute("""
+            Object.defineProperty(menu, 'offsetWidth', {
+                get: () => Math.min(300, Math.max(200, window.innerWidth - parseFloat(menu.style.left || '0')))
+            });
+            pillAt(900, 90);
+            ContextPageMenu.place(pill, menu, 'm');
+            window.innerWidth = 480;
+            pillAt(470, 90);
+            fire('resize');
+            """);
+
+        Assert.Equal("170px", Placed(engine).Left);
+    }
+
     // The sidebars fold or open after the window's resize event, which moves the pill: the header's own size change places
     // the menu again, until it is released.
     [Fact]

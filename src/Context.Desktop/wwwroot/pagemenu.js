@@ -19,6 +19,8 @@
         const pill = button.getBoundingClientRect();
         const bottom = floor();
         const top = Math.max(EDGE, Math.min(pill.bottom + GAP, bottom - MIN_HEIGHT));
+        // A fixed box shrinks to the room right of its left edge, so it is measured at 0, not where it was last placed.
+        menu.style.left = '0px';
         const width = menu.offsetWidth;
         const left = Math.max(EDGE, Math.min(pill.right, window.innerWidth - EDGE) - width);
         menu.style.top = `${top}px`;

@@ -996,4 +996,5 @@ when it can't be replaced where it is, else `Updates itself from the develop|sta
 `UpdateStatus.Changed` and has no button and no dialog. `wwwroot/index.html` (CSP meta tag,
 `img-src 'self' blob: data:` (`blob:` for attachment images, `data:` for Mermaid diagrams, job 912), `frame-src 'self'`
 for the Mermaid frame (job 263), only `journal.js`, `keys.js` (job 948), `pagemenu.js` (job 1130), `editor/editor.js`,
-`titlebar/titlebar.js` and `_framework/blazor.webview.js`, in that order), `wwwroot/app.css` and `wwwroot/editor/editor.css`.
+`titlebar/titlebar.js` and `_framework/blazor.webview.js`, in that order), `wwwroot/app.css` and
+`wwwroot/editor/editor.css`.
