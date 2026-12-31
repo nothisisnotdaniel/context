@@ -1222,7 +1222,14 @@ public sealed class SplitPageTests : IDisposable
         }
         else if (panel is ".triage-panel" or ".mail-digest-panel" or ".search-panel")
         {
-            cut.WaitForAssertion(() => Assert.Contains(data.JsCalls(), i => i.Identifier == "Blazor._internal.domWrapper.focus"), Wait);
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(panel)), Wait);
+            string own = panel switch
+            {
+                ".triage-panel" => ElementRefs.Id<TriagePanel, Main>(cut, "panel"),
+                ".mail-digest-panel" => ElementRefs.Id<MailDigestPanel, Main>(cut, "panel"),
+                _ => ElementRefs.Id<SearchPanel, Main>(cut, "input"),
+            };
+            cut.WaitForAssertion(() => Assert.True(FocusCount(own) > 0), Wait);
             await SavedAsync(cut);
             Assert.Equal(0, LayoutFocusCount(cut));
         }
@@ -2278,9 +2285,12 @@ public sealed class SplitPageTests : IDisposable
     // How often the layout, or the named note's editor, was given the focus so far.
     private int LayoutFocusCount(IRenderedComponent<Main> cut)
     {
-        string id = ElementRefs.Id<Main, Main>(cut, "layout");
-        return data.JsCalls().Count(i => i.Identifier == "Blazor._internal.domWrapper.focus" && i.Arguments[0] is ElementReference r && r.Id == id);
+        return FocusCount(ElementRefs.Id<Main, Main>(cut, "layout"));
     }
+
+    // How often the element with this id was given the focus so far.
+    private int FocusCount(string id) =>
+        data.JsCalls().Count(i => i.Identifier == "Blazor._internal.domWrapper.focus" && i.Arguments[0] is ElementReference r && r.Id == id);
 
     private static int EditorFocusCount(EditorJs js, string name)
     {
