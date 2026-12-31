@@ -284,17 +284,50 @@ public sealed class NoteHistoryActionsTests : IDisposable
     {
         const string Next = " Copy back what you need; delete a kept file only once you have it.";
         Assert.Equal(" Recovered files are kept at /notes/.a.tmp." + Next,
-            DesktopActions.RecoveryLocationText(["/notes/.a.tmp", "/notes/.a.tmp"]));
-        Assert.Equal(" Recovered files are kept at /notes/a.md, /notes/.a.tmp. A recovered file may differ from the original."
-            + Next,
-            DesktopActions.RecoveryLocationText(["/notes/a.md", "/notes/.a.tmp"], changed: true));
+            DesktopActions.RecoveryLocationText(new(["/notes/.a.tmp", "/notes/.a.tmp"])));
         Assert.Equal(" Recovered files are kept at /notes/.a.tmp. Open Recovery paths for the exact locations." + Next,
-            DesktopActions.RecoveryLocationText(["/notes/.a.tmp", "/notes/b\n.tmp", "/notes/\u202Egpj.tmp", "/notes/\u2066d.tmp"]));
+            DesktopActions.RecoveryLocationText(
+                new(["/notes/.a.tmp", "/notes/b\n.tmp", "/notes/\u202Egpj.tmp", "/notes/\u2066d.tmp"])));
         Assert.Equal(" Recovered files are kept. Open Recovery paths for the exact locations." + Next,
-            DesktopActions.RecoveryLocationText(["/notes/c\n.tmp", "/notes/\u202Egpj.tmp"]));
+            DesktopActions.RecoveryLocationText(new(["/notes/c\n.tmp", "/notes/\u202Egpj.tmp"])));
         Assert.Equal(" No recovery location could be verified. Look for hidden .tmp files next to the note, in its history "
             + "and attachments folders and at the top of the notes folder, and keep them until you have copied what you need.",
-            DesktopActions.RecoveryLocationText([]));
+            DesktopActions.RecoveryLocationText(RecoveryPathList.Empty));
+    }
+
+    // 1148 AC-4, AC-12, AC-13: the sentence names the file that may differ, or points to its mark when its path is coded,
+    // and never calls an unchecked file recovered or readable.
+    [Fact]
+    public void RecoveryLocationText_ChangedAndNotChecked()
+    {
+        const string Next = " Copy back what you need; delete a kept file only once you have it.";
+        const string NotChecked =
+            " Some files couldn't be checked. Open Recovery paths to see them, and look at each one before you delete it.";
+        Assert.Equal(" Recovered files are kept at /notes/a.md, /notes/.a.tmp. May differ from the original: /notes/.a.tmp."
+            + " Compare before deleting." + Next,
+            DesktopActions.RecoveryLocationText(new(["/notes/a.md", "/notes/.a.tmp"], null, ["/notes/.a.tmp"])));
+        Assert.Equal(" Recovered files are kept at /notes/a.md. Open Recovery paths for the exact locations."
+            + " Recovery paths marks each file that may differ from the original. Compare before deleting." + Next,
+            DesktopActions.RecoveryLocationText(new(["/notes/a.md", "/notes/b\n.tmp"], null, ["/notes/b\n.tmp"])));
+        Assert.Equal(" Recovered files are kept at /notes/a.md." + Next + NotChecked,
+            DesktopActions.RecoveryLocationText(new(["/notes/a.md"], ["/notes/.b.tmp"])));
+        Assert.Equal(NotChecked, DesktopActions.RecoveryLocationText(new([], ["/notes/.b.tmp"])));
+        Assert.DoesNotContain("recovered", NotChecked, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("readable", NotChecked, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // 1148 AC-12: a mark with only unchecked files left points to Recovery paths and calls none of them readable.
+    [Fact]
+    public void PlainHistoryLeftText_OnlyNotChecked_PointsToRecoveryPaths()
+    {
+        ActionResult result = new(ActionKind.Done, ActionReason.PlainHistoryLeft, "Plan") { NotCheckedFiles = ["/notes/.b.tmp"] };
+
+        string text = DesktopActions.PlainHistoryLeftText(result);
+
+        Assert.Contains("Some files couldn't be checked. Open Recovery paths to see them", text);
+        Assert.DoesNotContain("/notes/.b.tmp", text);
+        Assert.DoesNotContain("Readable recovery files", text);
+        Assert.Equal(["/notes/.b.tmp"], result.RecoveryPaths.NotChecked);
     }
 
     // AC-9: a version that isn't UTF-8 fails the mark; no sealed version is left and the plain ones stay byte for byte.

@@ -44,24 +44,61 @@ public sealed class StatusBarTests
         Assert.DoesNotContain('\n', bar.Text);
     }
 
-    // A recovery warning keeps its paths, is one line of text, and a plain Show ends it.
+    // 1148 AC-1: a recovery warning keeps its paths, is one line of text, empties the ordinary line, and stays until
+    // it is closed.
     [Fact]
-    public void ShowRecovery_KeepsThePathsUntilTheNextMessage()
+    public void ShowRecovery_KeepsThePathsUntilClosed()
     {
         StatusBar bar = new(new FakeUndoPause());
+        bar.Show("Saving…", "grey");
 
-        long id = bar.ShowRecovery("History left:\nat two places", "red", ["a.md", "b.md"]);
+        long id = bar.ShowRecovery("History left:\nat two places", "red", new RecoveryPathList(["a.md", "b.md"], ["c.md"]));
 
-        Assert.Equal(id, bar.Current.Id);
-        Assert.True(bar.Current.Recovery);
-        Assert.Equal(["a.md", "b.md"], bar.Current.RecoveryPaths);
-        Assert.Equal(DesktopText.OneLine("History left:\nat two places"), bar.Text);
-        Assert.Equal("red", bar.Css);
+        Assert.Equal(string.Empty, bar.Text);
+        StatusBar.Warning warning = Assert.Single(bar.Shown.Warnings);
+        Assert.Equal(id, warning.Id);
+        Assert.Equal(["a.md", "b.md"], warning.Paths.Verified);
+        Assert.Equal(["c.md"], warning.Paths.NotChecked);
+        Assert.Equal(DesktopText.OneLine("History left:\nat two places"), warning.Text);
+        Assert.Equal("red", warning.Css);
 
         bar.Show("Saved.", "accent");
 
-        Assert.False(bar.Current.Recovery);
-        Assert.Empty(bar.Current.RecoveryPaths);
+        Assert.Same(warning, Assert.Single(bar.Shown.Warnings));
+        Assert.Equal("Saved.", bar.Text);
+
+        bar.CloseWarning(id);
+
+        Assert.Empty(bar.Shown.Warnings);
+        Assert.Equal("Saved.", bar.Text);
+    }
+
+    // 1148 AC-1, AC-6: no message method touches the warnings, not even with a warning's id; they are newest first, and
+    // closing one leaves the others and the ordinary message.
+    [Fact]
+    public void Warnings_OnlyCloseWarningRemovesOne()
+    {
+        StatusBar bar = new(new FakeUndoPause());
+        long first = bar.ShowRecovery("First", "red", RecoveryPathList.Empty);
+        long second = bar.ShowRecovery("Second", "red", RecoveryPathList.Empty);
+        long third = bar.ShowRecovery("Third", "red", RecoveryPathList.Empty);
+
+        bar.Update(first, "Saved.", "accent");
+        bar.Clear(second);
+        long message = bar.Show("Saving…", "grey");
+        StatusBar.Message before = bar.Current;
+        bar.Update(message, "Saved.", "accent");
+        bar.Clear(message);
+        bar.Restore(bar.Current.Id, before);
+
+        Assert.Equal([third, second, first], bar.Shown.Warnings.Select(w => w.Id));
+
+        bar.Show("Copied.", "accent");
+        bar.CloseWarning(second);
+        bar.CloseWarning(second);
+
+        Assert.Equal(["Third", "First"], bar.Shown.Warnings.Select(w => w.Text));
+        Assert.Equal("Copied.", bar.Text);
     }
 
     // AC-2: Clear with the current id empties the bar.

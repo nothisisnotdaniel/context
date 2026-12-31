@@ -733,7 +733,7 @@ internal sealed class DesktopState
             }
             catch (Exception)
             {
-                // Any failure captures nothing, so the confirmed delete fails closed with its red line.
+                // Any failure captures nothing, so nothing is deleted: Main shows the red line instead of the question.
                 return null;
             }
         });

@@ -1353,6 +1353,16 @@ public sealed class JournalEditorIntegrityTests : IDisposable
             Path.GetFileName(Path.GetDirectoryName(copy)));
         Assert.Equal(large, File.ReadAllBytes(copy));
         Assert.Contains(copy, result.Text);
+        if (mode == "folder unavailable")
+        {
+            // 1148 AC-14: the first copy, which could not be reopened, stays on disk and is listed as not checked.
+            string first = Assert.Single(result.NotCheckedFiles,
+                path => Path.GetFileName(Path.GetDirectoryName(path)) == ".attachments");
+            Assert.True(File.Exists(first));
+            Assert.DoesNotContain(first, result.RecoveryFiles);
+            Assert.DoesNotContain(first, result.Text);
+            Assert.Contains("Some files couldn't be checked.", result.Text);
+        }
         Assert.False(File.Exists(photo));
         Assert.Equal(Body, File.ReadAllText(note.Path));
         Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
@@ -1368,6 +1378,43 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         Assert.Contains("An earlier history recovery is still pending.", pending.Text);
         Assert.Equal([copy], pending.RecoveryFiles);
         Assert.Equal(large, File.ReadAllBytes(copy));
+    }
+
+    // 1148 AC-4, AC-11: a recovery file found on disk is checked up to exactly 64 MB; a larger one is listed as not checked
+    // without being read. The operation that found either still refuses.
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task PendingRecoveryFile_AtThe64MegabyteLimit(int extra, bool isChecked)
+    {
+        (NoteInfo note, string id) = Prepare(data, Body, "Earlier", 6);
+        string history = Path.GetDirectoryName(VersionPath(note, id))!;
+        string owner = EditableNote.Hash(System.Text.Encoding.UTF8.GetBytes(
+            Path.GetRelativePath(data.Root, history).Replace(Path.DirectorySeparatorChar, '/')));
+        string file = Path.Combine(history, $".recovery-{owner}-{Guid.NewGuid():N}.tmp");
+        long length = 64L * 1024 * 1024 + extra;
+        using (FileStream sparse = new(file, FileMode.CreateNew, FileAccess.Write))
+        {
+            sparse.SetLength(length);
+        }
+        await data.RefreshAsync().WaitAsync(Wait);
+        using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
+        List<string> read = [];
+        directory.BeforeRecoveryRead = path => read.Add(Path.GetFileName(path));
+        using BoundNote link = new(note, directory);
+        Assert.True(await link.Bind().WaitAsync(Wait));
+
+        ActionResult result = await data.Actions!.MoveNote(link.Target, "Destination").WaitAsync(Wait);
+
+        Assert.Equal(ActionKind.Failed, result.Kind);
+        Assert.Contains("An earlier history recovery is still pending.", result.Text);
+        string name = Path.GetFileName(file);
+        Assert.Equal(isChecked ? [name] : [], read.Distinct());
+        Assert.Equal(isChecked ? [name] : [], result.RecoveryFiles.Select(path => Path.GetFileName(path)));
+        Assert.Equal(isChecked ? [] : [name], result.NotCheckedFiles.Select(path => Path.GetFileName(path)));
+        Assert.DoesNotContain("No recovery location could be verified", result.Text);
+        Assert.Equal(length, new FileInfo(file).Length);
+        Assert.Equal(Body, File.ReadAllText(note.Path));
     }
 
     // Job 878: a note delete reads no attachment, so this source reads each discarded attachment within its limit first,
@@ -1618,7 +1665,11 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         Assert.StartsWith(".recovery-", Path.GetFileName(original), StringComparison.Ordinal);
         Assert.EndsWith(".tmp", original, StringComparison.Ordinal);
         Assert.Equal(Path.GetFileName(Path.GetDirectoryName(version)), Path.GetFileName(Path.GetDirectoryName(original)));
-        Assert.Contains("A recovered file may differ from the original.", result.Text);
+        // 1148 AC-4: the sentence names exactly the file that holds the later bytes.
+        string differing = Assert.Single(result.ChangedFiles);
+        Assert.Equal("Larlier", File.ReadAllText(differing));
+        Assert.Contains(differing, result.RecoveryFiles);
+        Assert.Contains($"May differ from the original: {differing}. Compare before deleting.", result.Text);
         Assert.Equal(Body, File.ReadAllText(note.Path));
     }
 

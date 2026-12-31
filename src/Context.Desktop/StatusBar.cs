@@ -1,10 +1,12 @@
 namespace Context;
 
 /// <summary>
-/// The one feedback message of the desktop window (job 455), shown by <see cref="StatusBarView"/> in the status bar
-/// along the bottom: the result of a save, share, move, copy, setting change or failed action. Each
+/// The feedback of the desktop window (job 455), shown by <see cref="StatusBarView"/> in the status bar along the
+/// bottom. The ordinary message is the result of a save, share, move, copy, setting change or failed action. Each
 /// <see cref="Show(string, string)"/> replaces what is shown and returns the message's id; <see cref="Clear"/> with
 /// that id empties the bar only while the message is still the one shown, so one panel never clears another's message.
+/// Job 1148: recovery warnings (<see cref="ShowRecovery"/>) are a list of their own. No message touches it; a warning
+/// stays until <see cref="CloseWarning"/>.
 /// Job 1077: next to the message it holds at most one <see cref="Offer"/> to undo a Done, which another message doesn't
 /// end: only its pause, a newer Done, the undo itself or <see cref="EndOffer"/> does.
 /// Thread-safe; <see cref="Changed"/> is raised after each change, on the thread that made it, and a throwing handler
@@ -18,6 +20,9 @@ internal sealed class StatusBar
     private Message current = Message.Empty;
     private UndoOffer? offer;
 
+    // The open recovery warnings, newest first; replaced as a whole, so a list handed out never changes.
+    private IReadOnlyList<Warning> warnings = [];
+
     // The id of an undo's result while its own pause runs, else 0.
     private long held;
 
@@ -26,7 +31,7 @@ internal sealed class StatusBar
         this.pause = pause;
     }
 
-    /// <summary>Raised after the shown message, the offer or <see cref="View.Held"/> changed.</summary>
+    /// <summary>Raised after the shown message, the warnings, the offer or <see cref="View.Held"/> changed.</summary>
     public event Action? Changed;
 
     /// <summary>The text shown on one line; empty while nothing or a multi-line message is shown.</summary>
@@ -96,7 +101,7 @@ internal sealed class StatusBar
         {
             lock (gate)
             {
-                return new View(current, offer, held != 0 && current.Id == held);
+                return new View(current, warnings, offer, held != 0 && current.Id == held);
             }
         }
     }
@@ -151,13 +156,45 @@ internal sealed class StatusBar
     public long Show(string text, string css) => Set(new Message(0, DesktopText.OneLine(text), css, []));
 
     /// <summary>
-    /// Shows the recovery warning <paramref name="text"/> (through <see cref="DesktopText.OneLine"/>) in
-    /// <paramref name="css"/>: unlike a one-line message it wraps, can be focused and selected, and carries the
+    /// Adds the recovery warning <paramref name="text"/> (through <see cref="DesktopText.OneLine"/>) in
+    /// <paramref name="css"/> on top of the open ones and empties the ordinary message. Unlike a message the warning
+    /// wraps, can be focused and selected, stays until <see cref="CloseWarning"/>, and carries the
     /// <paramref name="paths"/> that <see cref="StatusBarView"/> lists under <c>Recovery paths</c> (none: no list).
     /// </summary>
-    /// <returns>The message's id, for <see cref="Clear"/>.</returns>
-    public long ShowRecovery(string text, string css, IReadOnlyList<string> paths) =>
-        Set(new Message(0, DesktopText.OneLine(text), css, []) { Recovery = true, RecoveryPaths = [.. paths] });
+    /// <returns>The warning's id, for <see cref="CloseWarning"/>; it is no message's id.</returns>
+    public long ShowRecovery(string text, string css, RecoveryPathList paths)
+    {
+        long id;
+        lock (gate)
+        {
+            next++;
+            id = next;
+            warnings = [new Warning(id, DesktopText.OneLine(text), css, paths), .. warnings];
+            current = Message.Empty;
+        }
+
+        Raise();
+        return id;
+    }
+
+    /// <summary>
+    /// Closes warning <paramref name="id"/>; the other warnings, the message and every file on disk stay as they are.
+    /// </summary>
+    public void CloseWarning(long id)
+    {
+        lock (gate)
+        {
+            Warning[] left = [.. warnings.Where(warning => warning.Id != id)];
+            if (left.Length == warnings.Count)
+            {
+                return;
+            }
+
+            warnings = left;
+        }
+
+        Raise();
+    }
 
     /// <summary>Shows one line per item (each through <see cref="DesktopText.OneLine"/>) with its colour class.</summary>
     /// <returns>The message's id, for <see cref="Clear"/>.</returns>
@@ -282,9 +319,31 @@ internal sealed class StatusBar
 
     /// <summary>What the bar shows at one moment.</summary>
     /// <param name="Message">The message (<see cref="Message.Empty"/> for none).</param>
+    /// <param name="Warnings">The open recovery warnings, newest first.</param>
     /// <param name="Offer">The Done that can be undone, or <c>null</c>.</param>
     /// <param name="Held">Whether the message is an undo's result whose pause still runs.</param>
-    internal readonly record struct View(Message Message, UndoOffer? Offer, bool Held);
+    internal readonly record struct View(
+        Message Message, IReadOnlyList<Warning> Warnings, UndoOffer? Offer, bool Held);
+
+    /// <summary>One open recovery warning.</summary>
+    internal sealed record Warning
+    {
+        public Warning(long id, string text, string css, RecoveryPathList paths)
+        {
+            Id = id;
+            Text = text;
+            Css = css;
+            Paths = paths;
+        }
+
+        public long Id { get; }
+
+        public string Text { get; }
+
+        public string Css { get; }
+
+        public RecoveryPathList Paths { get; }
+    }
 
     /// <summary>One offer to undo a Done. Its id is the id of the message that announced it.</summary>
     internal sealed record UndoOffer
@@ -328,11 +387,5 @@ internal sealed class StatusBar
         public string Css { get; }
 
         public IReadOnlyList<(string Text, string Css)> Lines { get; }
-
-        /// <summary>A recovery warning (<see cref="ShowRecovery"/>): wraps and can be focused and selected.</summary>
-        public bool Recovery { get; init; }
-
-        /// <summary>The recovery paths of a <see cref="Recovery"/> message; empty otherwise.</summary>
-        public IReadOnlyList<string> RecoveryPaths { get; init; } = [];
     }
 }
