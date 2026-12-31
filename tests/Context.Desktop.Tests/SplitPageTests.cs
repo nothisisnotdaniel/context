@@ -425,6 +425,8 @@ public sealed class SplitPageTests : IDisposable
         await ClickAsync(cut, () => cut.FindAll(".pane-close")[1]);
         await WaitForSingle(cut);
         WaitForReady(cut);
+        // A panel that loads again (Sources) is hidden meanwhile and says no "Loading…".
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(selector)), Wait);
 
         await ClickAsync(cut, selector);
 
@@ -1728,6 +1730,8 @@ public sealed class SplitPageTests : IDisposable
     private async Task WaitForSingle(IRenderedComponent<Main> cut)
     {
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".note-pane")), Wait);
+        // The window then saves that there is no split; an action a click starts meanwhile would be refused as busy.
+        cut.WaitForAssertion(() => Assert.True(cut.Instance.SplitSaved), Wait);
         await SettledAsync(cut);
         cut.WaitForAssertion(() => AssertLoaded(cut.Find("main")), Wait);
     }
