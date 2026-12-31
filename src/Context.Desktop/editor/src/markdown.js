@@ -851,29 +851,32 @@ function writtenDoc(doc) {
 
 const Ticks = /`+/g;
 
-// The fence length of each code text of texts (in order) in a link's source, up to the first one not found: the runs of
-// one length around the text, which may have one space on each side.
+// The fence length of each code text of texts (in order) in a link's source, up to the first one not found. A closing
+// fence is a whole backtick run, so each run of raw is looked at once as one: the text stands right before it, or one
+// space before it with one space on the other side too, and after a run at least as long. The text is compared only
+// when it holds no run of the fence's length (it would end there), so the work stays linear on long backtick runs.
 function sourceFences(raw, texts) {
+  const runs = [...raw.matchAll(Ticks)].map(m => ({ start: m.index, length: m[0].length }));
+  const lengthByEnd = new Map(runs.map(run => [run.start + run.length, run.length]));
   const lengths = [];
   let from = 0;
+  let next = 0;
   for (const text of texts) {
-    let length = 0;
-    for (let at = raw.indexOf(text, from); at >= 0 && length === 0; at = raw.indexOf(text, at + 1)) {
-      const end = at + text.length;
-      const pad = raw[at - 1] === " " && raw[end] === " " ? 1 : 0;
-      let ticks = 0;
-      while (raw[at - pad - 1 - ticks] === "`" && raw[end + pad + ticks] === "`") {
-        ticks++;
-      }
-      if (ticks > 0 && raw[end + pad + ticks] !== "`") {
-        length = ticks;
-        from = end + pad + ticks;
-      }
+    const inner = new Set([...text.matchAll(Ticks)].map(m => m[0].length));
+    const closes = ({ start, length }, pad) => {
+      const at = start - pad - text.length;
+      return at - pad - length >= from && lengthByEnd.get(at - pad) >= length
+        && (pad === 0 || (raw[at - 1] === " " && raw[start - 1] === " ")) && raw.startsWith(text, at);
+    };
+    while (next < runs.length && (inner.has(runs[next].length) || !(closes(runs[next], 1) || closes(runs[next], 0)))) {
+      next++;
     }
-    if (length === 0) {
+    if (next === runs.length) {
       break;
     }
-    lengths.push(length);
+    lengths.push(runs[next].length);
+    from = runs[next].start + runs[next].length;
+    next++;
   }
   return lengths;
 }

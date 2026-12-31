@@ -952,12 +952,22 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
     }
 
-    // 1122 AC-13: a long run of backslashes in the code of a link's label is read and saved in linear time (bounded by
-    // the suite's hang timeout).
+    // 1122 AC-13: a long run of backslashes in the code of a link's label is saved unchanged. This does not guard the
+    // linear time: a pattern that rescans the run is fast enough in this test engine to pass too.
     [Fact]
-    public void LoneBackticks_LongBackslashRunInLink_IsLinear()
+    public void LoneBackticks_LongBackslashRunInLink_SavedUnchanged()
     {
         string markdown = "[`" + new string('\\', 1_000_000) + " a`](u) `x`\n";
+
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+    }
+
+    // 1122 AC-13: a long backtick run beside code that is itself a backtick, in a link's label, is read and saved in
+    // linear time (a walk along the run from each of its backticks passes the engine's statement limit).
+    [Fact]
+    public void LoneBackticks_LongBacktickRunInLink_IsLinear()
+    {
+        string markdown = "[" + new string('`', 20_000) + " x `` ` ``](u)\n";
 
         Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
     }
