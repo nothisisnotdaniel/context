@@ -5243,6 +5243,156 @@ public sealed class MainTests : IDisposable
         Assert.StartsWith("No note open.", cut.Find(".current-region p.no-note").TextContent, StringComparison.Ordinal);
     }
 
+    // ---- 1125: the page of one open question, opened from its row in the Decisions view ----
+
+    // Adds the note Ask (tagged #work) with the open question ab12-9 to WriteDecisionNotes; its row stands on top.
+    private void WriteQuestionNotes()
+    {
+        WriteDecisionNotes();
+        data.WriteNote("Ask", $"# Ask\n#work\n{DesktopFixture.DecisionFolderLine}\n\n?d ab12-9 Which database?\n\n- SQLite\n- Postgres\n");
+    }
+
+    // Waits until question 9's page shows its cards, in place of the Decisions view and the note area.
+    private static void WaitForQuestion(IRenderedComponent<Main> cut)
+    {
+        cut.WaitForAssertion(() => Assert.Equal("Question 9", cut.Find(".decision-panel h2").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".decision-panel .option-card").Count), Wait);
+        Assert.Empty(cut.FindAll(".decisions-panel"));
+        Assert.True(cut.Find(".note-area").HasAttribute("hidden"));
+    }
+
+    // 1125 AC-6: label and headline open the question's page; Close and Back show the view again with its tag, and Back
+    // there still shows the note the view was opened over.
+    [Theory]
+    [InlineData(".question-rows .decision-number button", ".decision-panel button.close")]
+    [InlineData(".question-rows .text button", "button.note-back")]
+    public async Task Question_OpensPage_CloseAndBack_ReturnToViewWithTag(string open, string close)
+    {
+        WriteQuestionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await RunPalette(cut, "/decisions #work");
+        WaitForDecisionsView(cut, "Decisions: #work");
+
+        await ClickSettled(cut, open);
+
+        WaitForQuestion(cut);
+        Assert.False(cut.Find("button.note-back").HasAttribute("disabled"));
+
+        await ClickSettled(cut, close);
+
+        WaitForDecisionsView(cut, "Decisions: #work");
+        Assert.Empty(cut.FindAll(".decision-panel"));
+
+        await ClickSettled(cut, "button.note-back");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".decisions-panel")), Wait);
+        Assert.False(cut.Find(".note-area").HasAttribute("hidden"));
+        Assert.Equal("Plan", cut.Find(".note-title").GetAttribute("title"));
+    }
+
+    // 1125 AC-6: Show in note opens the note at the question.
+    [Fact]
+    public async Task Question_ShowInNote_JumpsToTheQuestion()
+    {
+        WriteQuestionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        js.HasDecision("ab12-9");
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        int mounts = js.Calls("ContextEditor.mount").Count;
+        await ClickSettled(cut, "button.decisions-open");
+        WaitForDecisionsView(cut, "Decisions");
+        await ClickSettled(cut, ".question-rows .decision-number button");
+        WaitForQuestion(cut);
+
+        await ClickSettled(cut, "button.show-in-note");
+
+        WaitForShownNote(cut, js, "Ask", mounts + 1);
+        cut.WaitForAssertion(() => Assert.Equal(["ab12-9"], js.DecisionJumps()), Wait);
+        Assert.Empty(cut.FindAll(".decision-panel"));
+    }
+
+    // 1125 AC-9, AC-15: the open note's unsaved text is saved before the page opens; after the decision the view shows
+    // the row under Decisions with question and answer, the status line names the number, and the open note's editor has
+    // the new text and is clean.
+    [Fact]
+    public async Task Question_Decided_ViewStatusAndOpenNoteShowIt()
+    {
+        WriteQuestionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Ask");
+        string path = Path.Combine(data.Root, "Ask.md");
+        await ClickSettled(cut, "button.decisions-open");
+        WaitForDecisionsView(cut, "Decisions");
+        string typed = File.ReadAllText(path) + "\nTyped\n";
+        js.Edit(typed);
+
+        await ClickSettled(cut, ".question-rows .decision-number button");
+
+        WaitForQuestion(cut);
+        Assert.Equal(typed, File.ReadAllText(path));
+        await StaleClick.ChangeAsync(cut, "input.option-radio[value='0']", new ChangeEventArgs { Value = "on" });
+        await ClickSettled(cut, "button.give-verdict");
+
+        WaitForDecisionsView(cut, "Decisions");
+        cut.WaitForAssertion(() => Assert.Equal("Question 9 is decided.", data.StatusBar.Text), Wait);
+        Assert.Equal("accent", data.StatusBar.Css);
+        cut.WaitForAssertion(() => Assert.Contains(
+            "Which database? SQLite", cut.FindAll(".decision-rows .text").Select(e => e.TextContent)), Wait);
+        Assert.Empty(cut.FindAll(".question-rows > li"));
+        string decided = typed.Replace("?d ab12-9 Which database?", "!d ab12-9 Which database? SQLite", StringComparison.Ordinal);
+        Assert.Equal(decided, File.ReadAllText(path));
+        cut.WaitForAssertion(() => Assert.Equal(decided, js.MountedText()), Wait);
+        Assert.False(js.Dirty);
+    }
+
+    // 1125 AC-3, AC-15: an added option also reaches the open note's editor, and the page stays.
+    [Fact]
+    public async Task Question_OptionAdded_OpenNoteShowsIt()
+    {
+        WriteQuestionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Ask");
+        await ClickSettled(cut, "button.decisions-open");
+        WaitForDecisionsView(cut, "Decisions");
+        await ClickSettled(cut, ".question-rows .decision-number button");
+        WaitForQuestion(cut);
+        await ClickSettled(cut, "button.suggest-add-option");
+        await StaleClick.ChangeAsync(cut, "input.suggest-text", new ChangeEventArgs { Value = "DuckDB" });
+
+        await ClickSettled(cut, "button.send-suggestion");
+
+        cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".decision-panel .option-card").Count), Wait);
+        cut.WaitForAssertion(() => Assert.EndsWith("- Postgres\n- DuckDB\n", js.MountedText(), StringComparison.Ordinal), Wait);
+        Assert.False(js.Dirty);
+        Assert.Single(cut.FindAll(".decision-panel"));
+    }
+
+    // 1125 AC-15: when the open note can't be saved the page doesn't open, and the red line of that save shows.
+    [Fact]
+    public async Task Question_OpenNoteCantBeSaved_PageStaysClosed()
+    {
+        WriteQuestionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await ClickSettled(cut, "button.decisions-open");
+        WaitForDecisionsView(cut, "Decisions");
+        js.EditUnsavable("# Plan\n\nUnsaved\n");
+
+        await ClickSettled(cut, ".question-rows .decision-number button");
+
+        cut.WaitForAssertion(() => Assert.Equal(DesktopActions.TooLargeText("Plan"), data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
+        Assert.Single(cut.FindAll(".decisions-panel"));
+        Assert.Empty(cut.FindAll(".decision-panel"));
+        Assert.True(js.Dirty);
+    }
+
     // 169 AC-7: the palette lists /review with its description.
     [Fact]
     public void Palette_ListsReview()

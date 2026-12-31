@@ -114,9 +114,12 @@ their pros and cons one level deeper:
 - SQLite
 ```
 
-Open questions stand above the decisions on the desktop app's Decisions page. Change `?d` to `!d` to decide one: it keeps
-its number, so links to it still work. A decision doesn't become a question again: a decided `?d` turns back into `!d` at
-the next save, so write a new question to change it. `context decisions` lists decisions only.
+Open questions stand above the decisions on the desktop app's Decisions page. Click a question's number or text there to
+decide it on a page of its own: choose an option (`Add option` writes a new one into the note), type a reason if you
+like and click `Decide`, or click `No longer needed`. The note then says `!d` with the question, the answer and the
+reason, and the options stay below. You can also change `?d` to `!d` by hand. Either way it keeps its number, so links to
+it still work. Decisions can't be reopened: a decided `?d` turns back into `!d` at the next save, so ask a new question
+instead. `context decisions` lists decisions only.
 
 `context decisions` prints every decision of every note, newest first, one line each: the date, the number (empty
 while unnumbered), the note, the people mentioned in the paragraph (`@[Anna]`, resolved through aliases) and the
@@ -126,7 +129,7 @@ note title's leading date (`2026-11-10 Weekly sync`), else the day the note was 
 (or `#work`, `[project alpha]`) lists only the decisions of notes with that tag. Sensitive notes are never listed, and a
 text is cut at 1000 characters. In the desktop app, `/decisions` or `/decisions #work` in the command palette lists the
 same decisions with their number, note, headline and a button that shows the full text; click the number or headline
-to jump to the decision. The old `Decision:` lines are no longer read.
+to jump to the decision (an open question opens its own page). The old `Decision:` lines are no longer read.
 
 ### Similar notes
 
@@ -551,3 +554,19 @@ Use `context --graph work mcp` to serve another graph. The tools are `search_not
 `today_calendar` and `work_item` (details in [docs/mcp.md](docs/mcp.md)). Nothing is ever written. Notes or lines
 tagged `#private` are never returned, and sensitive notes are never read. Note text reaches the AI as data it may
 act on, so connect the server only to clients you trust.
+
+## Building Context
+
+You need the .NET 10 SDK. The screen where you decide a question is the package `Verdict.DecisionUi` from GitHub Packages,
+which asks for a token even to read. Create a personal access token (classic) with only the `read:packages` scope and put
+it in your environment, never in a file of this repository:
+
+```sh
+export NuGetPackageSourceCredentials_github="Username=<your GitHub name>;Password=<token>"
+dotnet build
+dotnet test
+```
+
+Every other package comes from nuget.org. In GitHub Actions the checks use the workflow's own token, for which the
+Context repository needs read access in the package's settings (`Manage Actions access`). Releases use the repository
+secret `VERDICT_PACKAGES_READ_TOKEN` (`docs/release.md`, Package source).

@@ -64,7 +64,7 @@ public sealed class CiWorkflowTests
     }
 
     // 535 AC-6: every restore forces a new restore, so a persistent obj/ can't skip the locked-mode check of
-    // packages.lock.json (#180). release.yml has no restore step today; this guards one that is added later.
+    // packages.lock.json (#180). release.yml has three restore steps since job 1125.
     [Theory]
     [InlineData("ci.yml")]
     [InlineData("release.yml")]
@@ -74,6 +74,7 @@ public sealed class CiWorkflowTests
 
         string[] restores = [.. text.Split('\n').Where(line => line.Contains("dotnet restore", StringComparison.Ordinal))];
 
+        Assert.NotEmpty(restores);
         Assert.All(restores, line => Assert.Matches(@"\bdotnet restore\b.*\s--force(\s|$)", line));
     }
 
@@ -172,14 +173,32 @@ public sealed class CiWorkflowTests
                 code.Contains("setup-node", StringComparison.OrdinalIgnoreCase)
                 || Regex.IsMatch(code, @"\b(node|npm|npx)\b", RegexOptions.IgnoreCase));
 
-    // AC-5
+    // 1125 AC-18: only the Restore step gets the package credential; no other step of the build job has an env:.
     [Fact]
-    public void Permissions_AreContentsReadOnly_AndCheckoutDropsCredentials()
+    public void PackageCredential_ReachesOnlyTheRestoreStep()
+    {
+        YamlSequence steps = (YamlSequence)JobMap("build")["steps"];
+
+        YamlMapping restore = Assert.Single(steps.Items.Select(Map), step => step.ContainsKey("env"));
+        Assert.Equal("Restore", Scalar(restore["name"]));
+        YamlMapping env = Map(restore["env"]);
+        Assert.Equal(["NuGetPackageSourceCredentials_github"], env.Keys);
+        Assert.Equal(
+            "Username=github-actions;Password=${{ github.token }}", Scalar(env["NuGetPackageSourceCredentials_github"]));
+        Assert.Single(Regex.Matches(Workflow(), @"github\.token|GITHUB_TOKEN"));
+        Assert.Single(Regex.Matches(Workflow(), "NuGetPackageSourceCredentials"));
+        Assert.False(JobMap("build").ContainsKey("env"));
+        Assert.False(Map(WorkflowYaml.Parse(Workflow())).ContainsKey("env"));
+    }
+
+    // AC-5 (1125 AC-18: packages: read joined it)
+    [Fact]
+    public void Permissions_AreReadOnly_AndCheckoutDropsCredentials()
     {
         string text = Workflow();
 
-        // Top level, one entry, and the next line is not indented (so nothing else is granted).
-        Assert.Matches(new Regex(@"^permissions:\n  contents: read\n(?![ \t]+\S)", RegexOptions.Multiline), text);
+        // Top level, two entries, and the next line is not indented (so nothing else is granted).
+        Assert.Matches(new Regex(@"^permissions:\n  contents: read\n  packages: read\n(?![ \t]+\S)", RegexOptions.Multiline), text);
         Assert.Single(Regex.Matches(text, @"permissions:"));
         // No permission value grants write access (a comment may still use the word).
         Assert.DoesNotMatch(new Regex(@"^[^#\n]*:\s*write\b", RegexOptions.Multiline), text);

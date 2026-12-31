@@ -25,7 +25,17 @@ public sealed partial class ReleaseWorkflowTests
         + " && github.event.pull_request.head.ref == 'develop'"
         + " && github.event.pull_request.head.repo.full_name == github.repository)";
 
-    private const string TestCommand = "dotnet test -c Release";
+    private const string TestCommand = "dotnet test -c Release --no-restore";
+
+    // 1125 AC-18: the restore steps and their package credential, which no other step gets.
+    private const string RestoreStep = "Restore";
+    private const string DesktopRestoreCommand = "dotnet restore src/Context.Desktop --force -p:SelfContained=true";
+    private const string PackageSecret = "VERDICT_PACKAGES_READ_TOKEN";
+    private const string PackageCredential =
+        "NuGetPackageSourceCredentials_github=Username=github-actions;Password=${{ secrets." + PackageSecret + " }}";
+    private const string MissingPackageSecret =
+        "The repository secret " + PackageSecret + " is missing or empty (docs/release.md, Package source)";
+
     private const string PackCommand = "dotnet pack src/Context -c Release -p:Version=\"$VERSION\"";
     private const string ReleaseCommand =
         "gh release create \"$TAG\" \"nupkg/Context.$VERSION.nupkg\""
@@ -116,7 +126,7 @@ public sealed partial class ReleaseWorkflowTests
     private const string ReleaseTarget = "0123456789abcdef0123456789abcdef01234567";
 
     private const string PublishCommand =
-        "dotnet publish src/Context.Desktop -c Release --self-contained -p:Version=\"$VERSION\"";
+        "dotnet publish src/Context.Desktop -c Release --self-contained --no-restore -p:Version=\"$VERSION\"";
 
     private const string VersionOutput = "${{ needs.release.outputs.version }}";
     private const string TagOutput = "${{ needs.release.outputs.tag }}";
@@ -124,7 +134,7 @@ public sealed partial class ReleaseWorkflowTests
 
     private static readonly string[] StepNames =
     [
-        "Check out", "Set up .NET", "Version", "Test", "Pack", "Smoke check the packed tool",
+        "Check out", "Set up .NET", "Version", RestoreStep, "Test", "Pack", "Smoke check the packed tool",
         LinuxPublishStep, LinuxSmokeStep, ChecksumStep, "Create GitHub release",
     ];
 
@@ -135,13 +145,13 @@ public sealed partial class ReleaseWorkflowTests
 
     private static readonly string[] MacStepNames =
     [
-        "Check out", "Check version", "Set up .NET", "Publish", MacVpkStep, MacPartsStep, AdHocStep, SigningStep,
-        MacPackStep, "Upload",
+        "Check out", "Check version", "Set up .NET", RestoreStep, "Publish", MacVpkStep, MacPartsStep, AdHocStep,
+        SigningStep, MacPackStep, "Upload",
     ];
 
     private static readonly string[] WindowsStepNames =
     [
-        "Check out", "Check version", "Set up .NET", "Install vpk", "Publish", "Pack", "Upload",
+        "Check out", "Check version", "Set up .NET", "Install vpk", RestoreStep, "Publish", "Pack", "Upload",
     ];
 
     private static readonly string[] JobNames = ["release", "desktop-macos", "desktop-windows", "publish"];
@@ -184,9 +194,10 @@ public sealed partial class ReleaseWorkflowTests
 
     // 146 AC-1, AC-2: the exact list of secret-bearing steps, of vars. uses and of GH_TOKEN uses. The five secrets
     // reach only the env: of the signing step (which has no token), the switch only the job-level env: of release
-    // and desktop-macos, and github.token the same six steps as before.
+    // and desktop-macos, and github.token the same six steps as before (as GH_TOKEN). Since 1125 the three restore
+    // steps have one secret of their own, the read-only package token, and no github.token.
     [Fact]
-    public void Workflow_ScopesSecretsToTheSigningStep_TheSwitchToTwoJobs_AndTheTokenToSixSteps()
+    public void Workflow_ScopesSecretsToTheSigningAndRestoreSteps_TheSwitchToTwoJobs_AndTheTokenToSixSteps()
     {
         string workflow = ReadWorkflow();
         YamlNode root = WorkflowYaml.Parse(workflow);
@@ -203,9 +214,12 @@ public sealed partial class ReleaseWorkflowTests
                 .Select(entry => job + "/" + Scalar(step["name"]) + ": " + entry.Key + "=" + Scalar(entry.Value))))];
         List<string> expected =
         [
+            "release/" + RestoreStep + ": " + PackageCredential,
             "release/Create GitHub release: GH_TOKEN=${{ github.token }}",
+            "desktop-macos/" + RestoreStep + ": " + PackageCredential,
             .. SigningSecrets.Select(name => "desktop-macos/" + SigningStep + ": " + name + "=${{ secrets." + name + " }}"),
             "desktop-macos/Upload: GH_TOKEN=${{ github.token }}",
+            "desktop-windows/" + RestoreStep + ": " + PackageCredential,
             "desktop-windows/Pack: GH_TOKEN=${{ github.token }}",
             "desktop-windows/Upload: GH_TOKEN=${{ github.token }}",
             "publish/Publish GitHub release: GH_TOKEN=${{ github.token }}",
@@ -232,10 +246,11 @@ public sealed partial class ReleaseWorkflowTests
         Assert.Single(Regex.Matches(workflow, @"^\s*environment:", RegexOptions.Multiline));
 
         // The file text (comments included) names secrets., vars. and the token nowhere else.
-        Assert.Equal(5, Regex.Matches(workflow, @"secrets\.").Count);
+        Assert.Equal(8, Regex.Matches(workflow, @"secrets\.").Count);
         Assert.Equal(2, Regex.Matches(workflow, @"vars\.").Count);
         Assert.Equal(2, Regex.Matches(workflow, Regex.Escape(SigningVariable)).Count);
         Assert.Equal(6, Regex.Matches(workflow, Regex.Escape("${{ github.token }}")).Count);
+        Assert.Equal(3, Regex.Matches(workflow, "NuGetPackageSourceCredentials_github:").Count);
         Assert.DoesNotContain("GITHUB_TOKEN", workflow, StringComparison.Ordinal);
 
         // Every step if: reads the switch from the job's env:, and only the two bundle steps have one.
@@ -285,8 +300,8 @@ public sealed partial class ReleaseWorkflowTests
 
     // 146 AC-10: the Windows job is byte-for-byte what it was before signing came to the macOS job (272 changed it
     // on purpose: timeout, line-break check, gh-based delta download; 284 added vpk's --icon; 521 the upload's
-    // retry through gh-retry.sh; 583 the publish's -f net10.0-windows10.0.19041.0), and nothing in the workflow
-    // signs a Windows build.
+    // retry through gh-retry.sh; 583 the publish's -f net10.0-windows10.0.19041.0; 1125 the Restore step with
+    // its secret check and the publish's --no-restore), and nothing in the workflow signs a Windows build.
     [Fact]
     public void WindowsJob_IsUnchanged_AndNothingSignsForWindows()
     {
@@ -297,7 +312,7 @@ public sealed partial class ReleaseWorkflowTests
         string job = workflow[start..end];
 
         Assert.Equal(
-            "23D5CBBA50E665B4876CB196D8371964ACF5CDD14958DA96529A135A9F3C2A08",
+            "2A2A57E86537FF710136CFEB73F8ADDC53A2162B98C39FC3D198FC75D6AC678B",
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(job))));
         Assert.All(AllRunScripts(workflow), script =>
         {
@@ -325,6 +340,8 @@ public sealed partial class ReleaseWorkflowTests
     [Theory]
     [InlineData("write-all")]
     [InlineData("more permissions")]
+    [InlineData("restore with the workflow token")]
+    [InlineData("desktop restore with the workflow token")]
     [InlineData("tag-pinned checkout")]
     [InlineData("pull_request_target")]
     [InlineData("extra trigger")]
@@ -373,6 +390,11 @@ public sealed partial class ReleaseWorkflowTests
                 workflow,
                 "permissions:\n  contents: write\n",
                 "permissions:\n  contents: write\n  id-token: write\n"),
+            // 1125: the restore steps get the read-only package token, never the token that can write.
+            "restore with the workflow token" => ReplaceNth(
+                workflow, "${{ secrets." + PackageSecret + " }}", "${{ github.token }}", 0),
+            "desktop restore with the workflow token" => ReplaceNth(
+                workflow, "${{ secrets." + PackageSecret + " }}", "${{ github.token }}", 2),
             "tag-pinned checkout" => ReplaceNth(workflow, CheckoutAction + " # v4.4.0", "actions/checkout@v4", 0),
             "tag-pinned checkout in a desktop job" =>
                 ReplaceNth(workflow, CheckoutAction + " # v4.4.0", "actions/checkout@v4", 2),
@@ -557,6 +579,9 @@ public sealed partial class ReleaseWorkflowTests
             "checks no signature",
             "HTTPS from this repository's releases, which only this workflow writes",
             "github.token is the only credential",
+            // 1125 AC-18: the read-only package token of the restore steps.
+            "VERDICT_PACKAGES_READ_TOKEN, a repository secret with a token that has only read:packages",
+            "A missing or empty secret stops the step with its name",
             "--clobber",
             // 135 AC-11: draft first, published last, and what a failed desktop job leaves behind.
             "Four jobs",
@@ -597,9 +622,10 @@ public sealed partial class ReleaseWorkflowTests
         Assert.DoesNotContain("vpk download", workflow, StringComparison.Ordinal);
     }
 
-    // 272 AC-10: restore sees only nuget.org, and every package (Velopack and the vpk tool included) maps to it.
+    // 272 AC-10, 1125 AC-18: restore sees only nuget.org and github, and every package (Velopack and the vpk tool
+    // included) maps to nuget.org, except Verdict.DecisionUi, which maps to github alone. No credential is in the file.
     [Fact]
-    public void NugetConfig_ClearsSources_AndMapsEveryPackageToNugetOrg()
+    public void NugetConfig_ClearsSources_AndMapsOnlyDecisionUiToGithub()
     {
         XDocument config = XDocument.Load(Path.Combine(RepoRoot, "nuget.config"));
         XElement root = Assert.IsType<XElement>(config.Root);
@@ -607,20 +633,19 @@ public sealed partial class ReleaseWorkflowTests
         Assert.Equal(["packageSources", "packageSourceMapping"], root.Elements().Select(element => element.Name.LocalName));
 
         XElement sources = root.Element("packageSources")!;
-        Assert.Equal(["clear", "add"], sources.Elements().Select(element => element.Name.LocalName));
-        XElement add = sources.Element("add")!;
-        Assert.Equal(["key=nuget.org", "value=https://api.nuget.org/v3/index.json"], add.Attributes().Select(a => a.Name + "=" + a.Value));
+        Assert.Equal(["clear", "add", "add"], sources.Elements().Select(element => element.Name.LocalName));
+        Assert.Equal(
+            [
+                "key=nuget.org value=https://api.nuget.org/v3/index.json",
+                "key=github value=https://nuget.pkg.github.com/nothisisnotdaniel/index.json",
+            ],
+            sources.Elements("add").Select(add => string.Join(' ', add.Attributes().Select(a => a.Name + "=" + a.Value))));
 
         XElement mapping = root.Element("packageSourceMapping")!;
-        XElement source = Assert.Single(mapping.Elements());
-        Assert.Equal("packageSource", source.Name.LocalName);
-        Assert.Equal("nuget.org", (string?)source.Attribute("key"));
-        XElement package = Assert.Single(source.Elements());
-        Assert.Equal("package", package.Name.LocalName);
-        Assert.Equal("*", (string?)package.Attribute("pattern"));
-
-        string comments = string.Join(" ", config.DescendantNodes().OfType<XComment>().Select(comment => comment.Value));
-        Assert.Contains("A second source must get its own patterns", Regex.Replace(comments, @"\s+", " "), StringComparison.Ordinal);
+        Assert.Equal(
+            ["packageSource nuget.org: package *", "packageSource github: package Verdict.DecisionUi"],
+            mapping.Elements().Select(source => source.Name.LocalName + " " + (string?)source.Attribute("key") + ": "
+                + string.Join(' ', source.Elements().Select(package => package.Name.LocalName + " " + (string?)package.Attribute("pattern")))));
     }
 
     // AC-2: the version is set first, the tests run on the normal build, then the pack takes the version.
@@ -646,14 +671,14 @@ public sealed partial class ReleaseWorkflowTests
     {
         List<string> scripts = RunScripts(ReadWorkflow());
 
-        // 838, 935: the Linux publish, its smoke check and Write checksums are the release job's sixth to eighth
-        // run: scripts.
-        Assert.Equal(8, scripts.Count);
+        // 838, 935: the Linux publish, its smoke check and Write checksums are the release job's seventh to ninth
+        // run: scripts. 1125: Restore is one more in each job that builds.
+        Assert.Equal(9, scripts.Count);
         Assert.All(scripts, script => Assert.DoesNotContain("${{", script, StringComparison.Ordinal));
 
         // 133 AC-1, 135 AC-4: the same for every run: script of the two desktop jobs and of publish.
         List<string> all = AllRunScripts(ReadWorkflow());
-        Assert.Equal(8 + 8 + 5 + 3, all.Count);
+        Assert.Equal(9 + 9 + 6 + 3, all.Count);
         Assert.All(all, script => Assert.DoesNotContain("${{", script, StringComparison.Ordinal));
         Assert.All(all, script => Assert.DoesNotContain("eval", script, StringComparison.Ordinal));
     }
@@ -984,6 +1009,84 @@ public sealed partial class ReleaseWorkflowTests
         finally
         {
             Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 1125 AC-18: the package source entry says which token each workflow uses and how to set both up.
+    [Fact]
+    public void ReleaseDoc_DescribesThePackageTokens()
+    {
+        string doc = File.ReadAllText(Path.Combine(RepoRoot, "docs", "release.md")).ReplaceLineEndings("\n");
+        int start = doc.IndexOf("\n- **Package source", StringComparison.Ordinal);
+        Assert.True(start >= 0, "docs/release.md has no '- **Package source' entry");
+        int end = doc.IndexOf("\n- **", start + 1, StringComparison.Ordinal);
+        string entry = Regex.Replace(doc[start..end], @"\s+", " ");
+
+        Assert.Contains("In `ci.yml` that is `github.token` with `packages: read`", entry, StringComparison.Ordinal);
+        Assert.Contains("`Manage Actions access`, give the Context repository the role Read", entry, StringComparison.Ordinal);
+        Assert.Contains(
+            "a classic personal access token with only the `read:packages` scope", entry, StringComparison.Ordinal);
+        Assert.Contains("store it as the repository secret `" + PackageSecret + "`", entry, StringComparison.Ordinal);
+        Assert.Contains("When the token expires", entry, StringComparison.Ordinal);
+        Assert.DoesNotContain("can also write", entry, StringComparison.Ordinal);
+    }
+
+    // 1125 AC-18: a missing or empty package secret (GitHub passes an empty text) stops each restore step before the
+    // restore, with the secret's name; with a token the restore runs. The token is never printed.
+    [Theory]
+    [InlineData("release", "dotnet restore --force")]
+    [InlineData("desktop-macos", DesktopRestoreCommand)]
+    [InlineData("desktop-windows", DesktopRestoreCommand)]
+    public async Task Restore_StopsWithoutThePackageSecret_AndNeverPrintsIt(string job, string command)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        foreach (string token in new[] { string.Empty, " \n", "secret-token-value" })
+        {
+            string folder = NewTempFolder();
+            try
+            {
+                string bin = Path.Combine(folder, "bin");
+                Directory.CreateDirectory(bin);
+                string dotnet = Path.Combine(bin, "dotnet");
+                File.WriteAllText(dotnet, "#!/bin/sh\nprintf 'dotnet %s\\n' \"$*\" >> \"$STUB_LOG\"\n");
+                File.SetUnixFileMode(
+                    dotnet, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                string script = Path.Combine(folder, "step.sh");
+                File.WriteAllText(script, JobScript(job, RestoreStep));
+                string log = Path.Combine(folder, "stub.log");
+
+                ScriptResult result = await RunBash(
+                    folder,
+                    ["--noprofile", "--norc", "-eo", "pipefail", script],
+                    new Dictionary<string, string>
+                    {
+                        ["PATH"] = bin + ":" + Environment.GetEnvironmentVariable("PATH"),
+                        ["STUB_LOG"] = log,
+                        ["NuGetPackageSourceCredentials_github"] = "Username=github-actions;Password=" + token,
+                    });
+
+                Assert.Equal(string.Empty, result.Out);
+                if (string.IsNullOrWhiteSpace(token))
+                {
+                    Assert.Equal(1, result.Code);
+                    Assert.Equal(MissingPackageSecret + "\n", result.Err);
+                    Assert.False(File.Exists(log), "the restore ran without a token");
+                }
+                else
+                {
+                    Assert.Equal(0, result.Code);
+                    Assert.Equal(string.Empty, result.Err);
+                    Assert.Equal(command + "\n", File.ReadAllText(log));
+                }
+            }
+            finally
+            {
+                Directory.Delete(folder, recursive: true);
+            }
         }
     }
 
@@ -1602,6 +1705,8 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData("HTTPS download from this repository's GitHub releases, which only the release workflow writes")]
     [InlineData("No token is embedded")]
     [InlineData("`github.token` is the only credential of every other step")]
+    // 1125 AC-18: the package credential.
+    [InlineData("the restore steps get only `VERDICT_PACKAGES_READ_TOKEN`, as `NuGetPackageSourceCredentials_github`")]
     [InlineData(".github/scripts/release-notes.sh <macos>")]
     [InlineData("--clobber`, so re-running a failed desktop job works")]
     [InlineData("commit SHAs")]
@@ -1773,6 +1878,7 @@ public sealed partial class ReleaseWorkflowTests
     }
 
     // 133 AC-3: Info.plist with the bundle keys, and every published file under Contents/MacOS.
+    // 1133 AC-1: but wwwroot, which is in Contents/Resources, with a link to it in Contents/MacOS.
     // 284 AC-8: the published Assets/Context.icns also in Contents/Resources, named by CFBundleIconFile.
     [Theory]
     [InlineData("1.2.3", "1.2.3")]
@@ -1797,7 +1903,7 @@ public sealed partial class ReleaseWorkflowTests
             Assert.Equal(["out", "publish"], result.FilesCreated.Order(StringComparer.Ordinal));
             string contents = Path.Combine(folder, "out", "Context.app", "Contents");
             Assert.Equal(["Info.plist", "MacOS", "Resources"], Entries(contents));
-            Assert.Equal(["Context.icns"], Entries(Path.Combine(contents, "Resources")));
+            Assert.Equal(["Context.icns", "wwwroot"], Entries(Path.Combine(contents, "Resources")));
             Assert.Equal(
                 File.ReadAllBytes(Path.Combine(folder, "publish", "Assets", "Context.icns")),
                 File.ReadAllBytes(Path.Combine(contents, "Resources", "Context.icns")));
@@ -1811,10 +1917,22 @@ public sealed partial class ReleaseWorkflowTests
             Assert.Equal("APPL", plist["CFBundlePackageType"]);
             Assert.Equal("Context", plist["CFBundleIconFile"]);
 
-            Assert.Equal(RelativeFiles(Path.Combine(folder, "publish")), RelativeFiles(Path.Combine(contents, "MacOS")));
+            string publish = Path.Combine(folder, "publish");
+            Assert.Equal(WwwrootLink, new FileInfo(Path.Combine(contents, "MacOS", "wwwroot")).LinkTarget);
             Assert.Equal(
-                File.ReadAllBytes(Path.Combine(folder, "publish", "wwwroot", "index.html")),
-                File.ReadAllBytes(Path.Combine(contents, "MacOS", "wwwroot", "index.html")));
+                RelativeFiles(publish).Where(file => !file.StartsWith("wwwroot/", StringComparison.Ordinal)),
+                RelativeFilesWithoutLinks(Path.Combine(contents, "MacOS")));
+            List<string> pages = RelativeFiles(Path.Combine(publish, "wwwroot"));
+            Assert.Contains("index.html", pages);
+            Assert.Contains("_content/Verdict.DecisionUi/decision.css", pages);
+            Assert.Equal(pages, RelativeFilesWithoutLinks(Path.Combine(contents, "Resources", "wwwroot")));
+            foreach (string page in pages)
+            {
+                byte[] published = File.ReadAllBytes(Path.Combine(publish, "wwwroot", page));
+                Assert.Equal(published, File.ReadAllBytes(Path.Combine(contents, "Resources", "wwwroot", page)));
+                Assert.Equal(published, File.ReadAllBytes(Path.Combine(contents, "MacOS", "wwwroot", page)));
+            }
+
             Assert.True(
                 (File.GetUnixFileMode(Path.Combine(contents, "MacOS", "Context.Desktop")) & UnixFileMode.UserExecute) != 0,
                 "the executable must stay executable");
@@ -1963,6 +2081,120 @@ public sealed partial class ReleaseWorkflowTests
             Assert.Equal("no Assets/Context.icns in the publish folder\n", result.Err);
             Assert.Equal(string.Empty, result.Out);
             Assert.Empty(Entries(Path.Combine(folder, "out")));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 1133 AC-3: codesign takes a folder below Contents/MacOS with a dot in its name for a nested bundle, so such a
+    // folder outside wwwroot is refused by its path and nothing is created.
+    [Theory]
+    [InlineData("a.b")]
+    [InlineData(".hid")]
+    [InlineData("x.")]
+    [InlineData("v1.2")]
+    [InlineData("Assets/a.b")]
+    [InlineData("Assets/deep/.hid")]
+    [InlineData("runtimes/x./native")]
+    [InlineData("other/wwwroot/a.b")]
+    public async Task MacAppScript_RefusesADottedFolderOutsideWwwroot(string dotted)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            WritePublishFolder(folder);
+            Directory.CreateDirectory(Path.Combine(folder, "publish", dotted));
+            string refused = dotted.EndsWith("/native", StringComparison.Ordinal) ? dotted[..^"/native".Length] : dotted;
+
+            SortedDictionary<string, DateTime> before = Listing(folder);
+            ScriptResult result = await RunBash(folder, [MacAppScript, "publish", "1.2.3", "out"]);
+
+            Assert.Equal(1, result.Code);
+            Assert.Contains("./" + refused + "\n", result.Err, StringComparison.Ordinal);
+            Assert.Equal(string.Empty, result.Out);
+            Assert.Equal(before, Listing(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 1133 AC-3: the same names are fine below wwwroot, in file names, and in the path of the publish folder itself.
+    [Theory]
+    [InlineData("wwwroot/a.b/file")]
+    [InlineData("wwwroot/.hid/file")]
+    [InlineData("wwwroot/x./file")]
+    [InlineData("wwwroot/deep/v1.2/file")]
+    [InlineData("a.b")]
+    [InlineData(".hid")]
+    [InlineData("x.")]
+    [InlineData("Assets/v1.2")]
+    public async Task MacAppScript_AcceptsDotsBelowWwwrootAndInFileNames(string file)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            WritePublishFolder(folder);
+            Directory.Move(Path.Combine(folder, "publish"), Path.Combine(folder, "publish.v1"));
+            string path = Path.Combine(folder, "publish.v1", file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "dotted");
+
+            ScriptResult result = await RunBash(folder, [MacAppScript, "publish.v1", "1.2.3", "out"]);
+
+            Assert.True(result.Code == 0, "macos-app.sh exit " + result.Code + ": " + result.Err);
+            Assert.Equal("dotted", File.ReadAllText(Path.Combine(folder, "out", "Context.app", "Contents", "MacOS", file)));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 1133 AC-4: a publish folder without wwwroot/index.html is refused with its own line and nothing is created.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MacAppScript_RefusesAPublishFolderWithoutTheStartPage(bool noWwwroot)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            WritePublishFolder(folder);
+            if (noWwwroot)
+            {
+                Directory.Delete(Path.Combine(folder, "publish", "wwwroot"), recursive: true);
+            }
+            else
+            {
+                File.Delete(Path.Combine(folder, "publish", "wwwroot", "index.html"));
+            }
+
+            SortedDictionary<string, DateTime> before = Listing(folder);
+            ScriptResult result = await RunBash(folder, [MacAppScript, "publish", "1.2.3", "out"]);
+
+            Assert.Equal(1, result.Code);
+            Assert.Equal("no wwwroot/index.html in the publish folder\n", result.Err);
+            Assert.Equal(string.Empty, result.Out);
+            Assert.Equal(before, Listing(folder));
         }
         finally
         {
@@ -2932,7 +3164,7 @@ public sealed partial class ReleaseWorkflowTests
             string macos = "out/Context.app/Contents/MacOS/";
             Assert.Equal(
                 [
-                    sign + macos + "Assets/Context.icns " + macos + "Context.Desktop.dll " + macos + "wwwroot/editor/editor.js " + macos + "wwwroot/index.html",
+                    sign + macos + "Assets/Context.icns " + macos + "Context.Desktop.dll",
                     sign + macos + "Context.Desktop",
                     sign + "out/Context.app",
                     "codesign --verify --deep --strict out/Context.app",
@@ -3011,7 +3243,7 @@ public sealed partial class ReleaseWorkflowTests
     // 146 AC-3, AC-4: a failed codesign call stops the script: exit 2 while signing (nothing later is signed), exit 3
     // when the verification fails.
     [Theory]
-    [InlineData("codesign --force*editor.js*", 2, 1)]
+    [InlineData("codesign --force*Context.Desktop.dll*", 2, 1)]
     [InlineData("codesign --force*/Context.Desktop", 2, 2)]
     [InlineData("codesign --force*/Context.app", 2, 3)]
     [InlineData("codesign --verify*", 3, 4)]
@@ -3365,12 +3597,12 @@ public sealed partial class ReleaseWorkflowTests
                 string app = "app/" + rid + "/Context.app";
                 string macos = app + "/Contents/MacOS/";
                 // 800 AC-7, 1099 AC-4: the bundle holds the updater before it is signed; its link is no regular file.
-                string updater = macos + "UpdateMac ";
+                string updater = " " + macos + "UpdateMac";
                 string sign = "codesign --force --timestamp --options runtime --entitlements"
                     + " .github/scripts/macos-entitlements.plist -s " + SigningIdentity + " ";
                 expected.AddRange(
                 [
-                    sign + macos + "Assets/Context.icns " + macos + "Context.Desktop.dll " + updater + macos + "wwwroot/editor/editor.js " + macos + "wwwroot/index.html",
+                    sign + macos + "Assets/Context.icns " + macos + "Context.Desktop.dll" + updater,
                     sign + macos + "Context.Desktop",
                     sign + app,
                     "codesign --verify --deep --strict " + app,
@@ -3655,7 +3887,8 @@ public sealed partial class ReleaseWorkflowTests
 
         const string PlainFiles =
             "./Info.plist ./MacOS/Assets/Context.icns ./MacOS/Context.Desktop ./MacOS/Context.Desktop.dll"
-            + " ./MacOS/wwwroot/editor/editor.js ./MacOS/wwwroot/index.html ./Resources/Context.icns ";
+            + " ./MacOS/wwwroot ./Resources/Context.icns ./Resources/wwwroot/_content/Verdict.DecisionUi/decision.css"
+            + " ./Resources/wwwroot/editor/editor.js ./Resources/wwwroot/index.html ";
         const string Work = "runner-temp/macos-update-pack.X/";
         string folder = NewTempFolder();
         try
@@ -3689,6 +3922,7 @@ public sealed partial class ReleaseWorkflowTests
                 Assert.Equal("updater of " + id + rid, File.ReadAllText(Path.Combine(contents, "MacOS", "UpdateMac")));
                 Assert.Equal("version of " + id + rid, File.ReadAllText(Path.Combine(contents, "Resources", "sq.version")));
                 Assert.Equal("../Resources/sq.version", new FileInfo(Path.Combine(contents, "MacOS", "sq.version")).LinkTarget);
+                Assert.Equal(WwwrootLink, new FileInfo(Path.Combine(contents, "MacOS", "wwwroot")).LinkTarget);
                 // What codesign would leave: shows below that the package is made from this bundle.
                 Directory.CreateDirectory(Path.Combine(contents, "_CodeSignature"));
                 File.WriteAllText(Path.Combine(contents, "_CodeSignature", "CodeResources"), "signed " + rid);
@@ -4057,6 +4291,9 @@ public sealed partial class ReleaseWorkflowTests
         string contents = Path.Combine(folder, "out", "Context.app", "Contents");
         Directory.CreateDirectory(contents);
         Directory.Move(Path.Combine(folder, "publish"), Path.Combine(contents, "MacOS"));
+        Directory.CreateDirectory(Path.Combine(contents, "Resources"));
+        Directory.Move(Path.Combine(contents, "MacOS", "wwwroot"), Path.Combine(contents, "Resources", "wwwroot"));
+        File.CreateSymbolicLink(Path.Combine(contents, "MacOS", "wwwroot"), WwwrootLink);
         File.WriteAllText(Path.Combine(contents, "Info.plist"), "<plist/>\n");
         File.WriteAllText(Path.Combine(folder, "ent.plist"), "<plist/>\n");
         Directory.CreateDirectory(Path.Combine(folder, "zips"));
@@ -4440,20 +4677,24 @@ public sealed partial class ReleaseWorkflowTests
             ],
             Pairs(version["env"]));
 
-        Assert.Equal(["name", "run"], Sorted(steps[3].Keys));
-        Assert.Equal(TestCommand, Scalar(steps[3]["run"]).Trim());
+        // 1125 AC-18: the restore is a step of its own, the one with the package credential.
+        Assert.Equal(["env", "name", "run"], Sorted(steps[3].Keys));
+        Assert.Equal([PackageCredential], Pairs(steps[3]["env"]));
+        AssertRestoreScript("dotnet restore --force", steps[3]);
         Assert.Equal(["name", "run"], Sorted(steps[4].Keys));
-        Assert.Equal(PackCommand, Scalar(steps[4]["run"]).Trim());
+        Assert.Equal(TestCommand, Scalar(steps[4]["run"]).Trim());
         Assert.Equal(["name", "run"], Sorted(steps[5].Keys));
-        // 838 AC-1, AC-6: the Linux publish and its smoke check have no env:, token or if:.
+        Assert.Equal(PackCommand, Scalar(steps[5]["run"]).Trim());
         Assert.Equal(["name", "run"], Sorted(steps[6].Keys));
+        // 838 AC-1, AC-6: the Linux publish and its smoke check have no env:, token or if:.
         Assert.Equal(["name", "run"], Sorted(steps[7].Keys));
-        // 935 AC-4: Write checksums has no env:, token or if: either.
         Assert.Equal(["name", "run"], Sorted(steps[8].Keys));
+        // 935 AC-4: Write checksums has no env:, token or if: either.
+        Assert.Equal(["name", "run"], Sorted(steps[9].Keys));
 
         // 135 AC-1: the release is created as a draft, by the last step of this job.
-        YamlMapping release = steps[9];
-        Assert.Equal(10, steps.Count);
+        YamlMapping release = steps[10];
+        Assert.Equal(11, steps.Count);
         Assert.Equal(["env", "name", "run"], Sorted(release.Keys));
         Assert.Equal(["GH_TOKEN=${{ github.token }}"], Pairs(release["env"]));
         Assert.Equal(CreateScriptLines, Lines(Scalar(release["run"])).Where(line => !line.StartsWith('#')));
@@ -4642,11 +4883,18 @@ public sealed partial class ReleaseWorkflowTests
             }
             else if (mac && Scalar(step["name"]) == SigningStep)
             {
-                // 146 AC-2: the one step with secrets: its if:, the five secrets and no token.
+                // 146 AC-2: the one step with the signing secrets: its if:, the five secrets and no token.
                 Assert.Equal(["env", "if", "name", "run"], Sorted(step.Keys));
                 Assert.Equal("env.MACOS_SIGNING == 'on'", Scalar(step["if"]));
                 Assert.Equal(
                     Sorted(SigningSecrets.Select(secret => secret + "=${{ secrets." + secret + " }}")), Pairs(step["env"]));
+            }
+            else if (Scalar(step["name"]) == RestoreStep)
+            {
+                // 1125 AC-18: the package credential, on the restore step alone.
+                Assert.Equal(["env", "name", "run"], Sorted(step.Keys));
+                Assert.Equal([PackageCredential], Pairs(step["env"]));
+                AssertRestoreScript(DesktopRestoreCommand, step);
             }
             else if (tokenSteps.Contains(Scalar(step["name"])))
             {
@@ -4663,6 +4911,23 @@ public sealed partial class ReleaseWorkflowTests
         Assert.All(
             steps.Where(step => step.ContainsKey("run")),
             step => Assert.DoesNotContain("${{", Scalar(step["run"]), StringComparison.Ordinal));
+    }
+
+    /// <summary>1125 AC-18: a restore step checks its credential, then runs only the given restore.</summary>
+    private static void AssertRestoreScript(string command, YamlMapping step)
+    {
+        Assert.Equal(
+            [
+                "case \"$NuGetPackageSourceCredentials_github\" in",
+                "*Password=*[![:space:]]*) ;;",
+                "*)",
+                "echo \"" + MissingPackageSecret + "\" >&2",
+                "exit 1",
+                ";;",
+                "esac",
+                command,
+            ],
+            Lines(Scalar(step["run"])));
     }
 
     /// <summary>
@@ -4811,7 +5076,10 @@ public sealed partial class ReleaseWorkflowTests
         return folder;
     }
 
-    /// <summary>A stand-in for a <c>dotnet publish</c> output: the executable, a library and a nested file.</summary>
+    /// <summary>What <c>Contents/MacOS/wwwroot</c> points at (1133).</summary>
+    private const string WwwrootLink = "../Resources/wwwroot";
+
+    /// <summary>A stand-in for a <c>dotnet publish</c> output: the executable, a library and nested files.</summary>
     private static void WritePublishFolder(string folder)
     {
         string publish = Path.Combine(folder, "publish");
@@ -4826,6 +5094,9 @@ public sealed partial class ReleaseWorkflowTests
         File.WriteAllText(Path.Combine(publish, "Context.Desktop.dll"), "dll");
         File.WriteAllText(Path.Combine(publish, "wwwroot", "index.html"), "<!doctype html>\n");
         File.WriteAllText(Path.Combine(publish, "wwwroot", "editor", "editor.js"), "// editor\n");
+        // 1133: a package's files, in a folder with a dot in its name.
+        Directory.CreateDirectory(Path.Combine(publish, "wwwroot", "_content", "Verdict.DecisionUi"));
+        File.WriteAllText(Path.Combine(publish, "wwwroot", "_content", "Verdict.DecisionUi", "decision.css"), "/* decision */\n");
         // 284: the bundle icon as dotnet publish copies it from src/Context.Desktop/Assets (fake bytes).
         Directory.CreateDirectory(Path.Combine(publish, "Assets"));
         File.WriteAllBytes(Path.Combine(publish, "Assets", "Context.icns"), FakeIcns);
@@ -4850,6 +5121,20 @@ public sealed partial class ReleaseWorkflowTests
         [.. Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
             .Select(path => Path.GetRelativePath(folder, path))
             .Order(StringComparer.Ordinal)];
+
+    /// <summary>The files under <paramref name="folder"/> without links and what is behind them.</summary>
+    private static List<string> RelativeFilesWithoutLinks(string folder)
+    {
+        EnumerationOptions options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = false,
+        };
+        return [.. Directory.EnumerateFiles(folder, "*", options)
+            .Select(path => Path.GetRelativePath(folder, path))
+            .Order(StringComparer.Ordinal)];
+    }
 
     /// <summary>Every file and folder under <paramref name="folder"/> with its last-write time.</summary>
     private static SortedDictionary<string, DateTime> Listing(string folder)

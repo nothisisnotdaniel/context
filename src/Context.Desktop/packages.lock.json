@@ -19,6 +19,15 @@
         "resolved": "1.2.161",
         "contentHash": "OpHNacIumnkhaaX3ZlQ/TCR4YPOJvud2/PAOoWb6o+mIrLwIVA275I5wAgt4q/1O2VrJeDwR1qFQyqzG4lUArg=="
       },
+      "Verdict.DecisionUi": {
+        "type": "Direct",
+        "requested": "[0.2.0, 0.2.0]",
+        "resolved": "0.2.0",
+        "contentHash": "kLV04WxntqjxI3Ikcl0ZwxUK/mTXNfbr1UjsyP+Hh3q6P4QecVtHycM9wx1mX03GyzOAt4WOfw7LUy8dKF0fEQ==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Components.Web": "9.0.1"
+        }
+      },
       "Anthropic": {
         "type": "Transitive",
         "resolved": "13.25.0",
@@ -399,6 +408,15 @@
         "requested": "[1.2.161, )",
         "resolved": "1.2.161",
         "contentHash": "OpHNacIumnkhaaX3ZlQ/TCR4YPOJvud2/PAOoWb6o+mIrLwIVA275I5wAgt4q/1O2VrJeDwR1qFQyqzG4lUArg=="
+      },
+      "Verdict.DecisionUi": {
+        "type": "Direct",
+        "requested": "[0.2.0, 0.2.0]",
+        "resolved": "0.2.0",
+        "contentHash": "kLV04WxntqjxI3Ikcl0ZwxUK/mTXNfbr1UjsyP+Hh3q6P4QecVtHycM9wx1mX03GyzOAt4WOfw7LUy8dKF0fEQ==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Components.Web": "9.0.1"
+        }
       },
       "Anthropic": {
         "type": "Transitive",

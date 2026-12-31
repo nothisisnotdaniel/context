@@ -105,8 +105,13 @@ public sealed partial class PackageLockTests : IDisposable
                     target.TryGetProperty(name, out JsonElement entry),
                     name + " missing for " + framework.Name + " in " + LockPath(project));
                 Assert.Equal("Direct", entry.GetProperty("type").GetString());
-                Assert.Equal("[" + version + ", )", entry.GetProperty("requested").GetString());
-                Assert.Equal(version, entry.GetProperty("resolved").GetString());
+
+                // "1.2.3" locks as "at least 1.2.3"; the exact "[1.2.3]" (job 1125) as "[1.2.3, 1.2.3]".
+                string requested = version.StartsWith('[')
+                    ? version[..^1] + ", " + version[1..]
+                    : "[" + version + ", )";
+                Assert.Equal(requested, entry.GetProperty("requested").GetString());
+                Assert.Equal(version.Trim('[', ']'), entry.GetProperty("resolved").GetString());
             }
 
             string[] direct = [.. target.EnumerateObject()

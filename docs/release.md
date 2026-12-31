@@ -24,6 +24,21 @@ the strong-name signing, the hang timeout or a timing test.
   otherwise add the SDK's ILLink package to the restore, which the lock files don't hold. On GitHub Actions (`CI=true`) every restore runs locked
   (`RestoreLockedMode`), so a lock file that doesn't match fails CI and the release; locally restores update them.
   A package change has to commit the updated lock files (run `dotnet restore`). `PackageLockTests.cs` checks them.
+- **Package source (job 1125):** `nuget.config` has two sources, nuget.org and `github` (GitHub Packages), and its
+  `packageSourceMapping` lets `Verdict.DecisionUi` come only from `github` and every other package only from nuget.org.
+  GitHub Packages needs a token for reading too. It comes from the environment variable
+  `NuGetPackageSourceCredentials_github` (`Username=<name>;Password=<token>`) and is in no file: on a developer's machine
+  a `read:packages` token (README, Building Context), in the workflows a token that can only read, in the `env:` of the
+  restore steps only (decision record 750). In `ci.yml` that is `github.token` with `packages: read`. In `release.yml`
+  `github.token` can write (`contents: write`, for the release), so its three restore steps use the repository secret
+  `VERDICT_PACKAGES_READ_TOKEN` instead; when it is missing or empty, the step stops with a message that names it.
+  A command that runs the repository's code after the restore uses `--no-restore` or `--no-build`.
+  Setup by hand:
+  - **For `ci.yml`:** in the package's settings, `Manage Actions access`, give the Context repository the role Read.
+  - **For `release.yml`:** create a classic personal access token with only the `read:packages` scope, on an account that
+    can read the package, and store it as the repository secret `VERDICT_PACKAGES_READ_TOKEN` (the Context repository's
+    Settings, Secrets and variables, Actions). When the token expires, every release fails in `Restore`: create a new
+    one before that and overwrite the secret.
 - **Security pin (job 591):** NuGetAudit stays on at its default level and no advisory is suppressed
   (`PackageLockTests` fails on any `NuGetAudit*` setting or `NU1903` in a warning list). `Context.Desktop.Tests`
   pins `Microsoft.Extensions.Validation` 10.0.16 directly (GHSA-rqwp-67g9-2w53: bunit 2.13.3 brings 10.0.13);
@@ -93,7 +108,8 @@ the strong-name signing, the hang timeout or a timing test.
 
 - **CI:** `.github/workflows/ci.yml` (GitHub Actions, `ubuntu-latest`) runs on every push to `develop` and `main`
   and on every pull request (also after an edit of its title or text, `types` `edited`, since a release's version is in
-  the title): `dotnet restore --force`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`,
+  the title): `dotnet restore --force` (the one step with the package credential, see Package source),
+  `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`,
   at the repo root. `--force` (job 535) re-checks the lock files even when an `obj/` is left over; `CiWorkflowTests`
   fails on any `dotnet restore` line in `ci.yml` or `release.yml` without it.
   Read-only token, no secrets, actions pinned to commit SHAs; `CiWorkflowTests.cs` checks the file as text.
@@ -138,7 +154,7 @@ the strong-name signing, the hang timeout or a timing test.
 
 ## Release
 
-- **Release:** `.github/workflows/release.yml` (next to `ci.yml` there is no third workflow; `contents: write`; secrets only in the macOS signing step, see Signing)
+- **Release:** `.github/workflows/release.yml` (next to `ci.yml` there is no third workflow; `contents: write`; secrets only in the macOS signing step, see Signing, and the three restore steps, see Package source)
   has two triggers: a push to `develop` and a merged `develop` -> `main` pull request titled exactly
   `release vX.Y.Z`. A pushed tag starts no release; proper releases come only from a merged release PR on main (any
   other event reaching the Version step is refused). Four jobs: `release` (`ubuntu-latest`), then `desktop-macos`
@@ -149,8 +165,8 @@ the strong-name signing, the hang timeout or a timing test.
   per group, so a newer push cancels an older pending run (for example a queued release-PR run): re-run the cancelled
   run. The Version step and the three `Check version` steps refuse a version, tag or target that holds a line feed or
   carriage return before anything is written to `$GITHUB_ENV`/`$GITHUB_OUTPUT`. The root `nuget.config` has
-  `<clear />`, the one source `nuget.org` and a `packageSourceMapping` of `*` to it (a second source needs its own
-  patterns). Steps of `release`: check out, set up .NET, Version, `dotnet test -c Release`,
+  `<clear />` and maps every package to one of its two sources (Package source, above). Steps of `release`: check out,
+  set up .NET, Version, `Restore` (`dotnet restore --force`), `dotnet test -c Release --no-restore`,
   `dotnet pack src/Context -c Release -p:Version="$VERSION"`, smoke check, `Publish Linux tools`, `Smoke check the
   Linux tool` (job 838, see What ships), `Write checksums` (job 935, see What ships), create the GitHub release (notes
   start with the output of `.github/scripts/release-notes.sh <macos>`, written to `$RUNNER_TEMP/release-notes.md`: how to
@@ -214,8 +230,8 @@ the strong-name signing, the hang timeout or a timing test.
     `sha256sum -c --ignore-missing context-<version>-SHA256SUMS` in the folder it sits in; it proves the download is
     intact, not who made it. Running them in a container: [cli.md](cli.md). (3) The desktop app for macOS:
     `Context-<version>-osx-arm64.zip` and `Context-<version>-osx-x64.zip`, each a `Context.app` built by
-    `.github/scripts/macos-app.sh <publish-dir> <version> <out-dir>` (Info.plist + all published files in
-    `Contents/MacOS/` + `Contents/Resources/Context.icns`, refusing a publish folder without `Assets/Context.icns`; it neither signs nor zips), then either ad-hoc signed (`codesign -s -`) and zipped with
+    `.github/scripts/macos-app.sh <publish-dir> <version> <out-dir>` (see Bundle layout; it neither signs nor
+    zips), then either ad-hoc signed (`codesign -s -`) and zipped with
     `ditto`, or signed with a Developer ID and notarized (see Signing); the asset names are the same either way. For
     each `<rid>` of `osx-arm64` and `osx-x64` there is also the updater's package and feed (see macOS updates): in a
     develop prerelease `Context-<rid>-<version>-develop-<rid>-full.nupkg` and `releases.develop-<rid>.json`, in a proper
@@ -265,6 +281,16 @@ the strong-name signing, the hang timeout or a timing test.
     the next start (`StartupUpdate.Closing`, `MacAppQuit`, `RunningCopies`). Copies from before this change still start
     the updater right after the download, so their last update to a newer build can still end or replace an open
     Context.
+  - **Bundle layout (macOS, job 1133):** `macos-app.sh` writes `Contents/Info.plist` and `Contents/Resources/Context.icns`,
+    and puts every published file in `Contents/MacOS/`, but `wwwroot`: that goes to `Contents/Resources/wwwroot`, and
+    `Contents/MacOS/wwwroot` is the relative link `../Resources/wwwroot`, so the app still finds its pages next to the
+    executable. The reason: `codesign` takes a folder below `Contents/MacOS` with a dot anywhere in its name for a nested
+    bundle and refuses the whole app (`bundle format unrecognized, invalid, or unsuitable`), and `wwwroot/_content`
+    has a folder per package, such as `Verdict.DecisionUi`. Below `Contents/Resources` such names are allowed. The script
+    exits 1 and creates nothing when the publish folder has no `Context.Desktop`, `Assets/Context.icns` or
+    `wwwroot/index.html`, or has a folder with a dot in its name outside `wwwroot` (it prints the path; dots in file
+    names are fine). `MacBundleLayoutTests` bundles the app's real published names in `dotnet test`, and on a Mac also
+    signs the result with the real `codesign`.
   - **macOS updates (job 1066, story #800; releases: job 1099, story #802):** a `Context.app` from a zip updates
     itself by the Windows rules: it looks for a newer build at start-up, downloads it in the background and puts it in
     place after the app closes, with no dialog and no forced restart. A develop copy follows only develop builds, a
@@ -310,9 +336,9 @@ the strong-name signing, the hang timeout or a timing test.
     scripts and step `if:`s read `env.MACOS_SIGNING`. Each job reads the variable when it starts, so change it only
     between runs (else the notes can name the other kind of build). The macOS `Check version` step fails on any other value, and
     `release-notes.sh` refuses it too. Not `on` (the default): the step `Bundle, ad-hoc sign and zip`
-    (`if: env.MACOS_SIGNING != 'on'`) runs as before and no secret is read. `on`: the step `Bundle, sign, notarize and
-    zip` (`if: env.MACOS_SIGNING == 'on'`) runs instead; it is the only place a secret appears (its `env:`, no
-    `GH_TOKEN`): `MACOS_CERTIFICATE_P12` (base64 of the Developer ID Application `.p12`),
+    (`if: env.MACOS_SIGNING != 'on'`) runs as before and no signing secret is read. `on`: the step
+    `Bundle, sign, notarize and zip` (`if: env.MACOS_SIGNING == 'on'`) runs instead; it is the only place a signing
+    secret appears (its `env:`, no `GH_TOKEN`): `MACOS_CERTIFICATE_P12` (base64 of the Developer ID Application `.p12`),
     `MACOS_CERTIFICATE_PASSWORD`, `NOTARY_KEY_P8` (the text of the App Store Connect API key file), `NOTARY_KEY_ID`,
     `NOTARY_ISSUER_ID`. The step checks that all five are set (one stderr line with the name, never a value), then
     under `umask 077` (put back before the first bundle is built, so the shipped app keeps the ad-hoc build's file
@@ -322,7 +348,8 @@ the strong-name signing, the hang timeout or a timing test.
     passes its SHA-1 hash on; a `trap` deletes the keychain and the folder on every exit. Per architecture:
     `macos-app.sh`, `macos-update-pack.sh add`, then
     `.github/scripts/macos-sign.sh <Context.app> <identity> <entitlements>` (every regular file under `Contents/MacOS`
-    except the main executable, then the main executable, then the bundle, each `codesign
+    except the main executable, then the main executable, then the bundle, whose signature also covers
+    `Contents/Resources` with the `wwwroot` files (the link to them is not followed); each `codesign
     --force --timestamp --options runtime --entitlements <file> -s <identity>`; never `--deep` for signing, identity
     `-` refused; then `codesign --verify --deep --strict`; exit 2 sign, 3 verify) with
     `.github/scripts/macos-entitlements.plist` (one key, `com.apple.security.cs.allow-jit`), then
@@ -359,7 +386,7 @@ the strong-name signing, the hang timeout or a timing test.
     and higher prereleases stay. With immutable releases on, GitHub may refuse the delete; the step then only warns.
   - **Rules:** actions pinned to commit SHAs (the same two as `ci.yml`, tag in the trailing comment); no `${{ }}`
     inside a `run:` script: PR fields, refs and the token reach the shell only through `env:` and the runner's own
-    variables. `github.token` is the only credential of every other step than the signing step (the create, publish and prune steps, the Windows `Pack` and the two uploads). The new scripts (also `.github/scripts/gh-retry.sh`) are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts came from another app of the suite (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, the original only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
+    variables. `github.token` is the only credential of every other step than the signing step and the restore steps (the create, publish and prune steps, the Windows `Pack` and the two uploads as `GH_TOKEN`); the restore steps get only `VERDICT_PACKAGES_READ_TOKEN`, as `NuGetPackageSourceCredentials_github` (job 1125). The new scripts (also `.github/scripts/gh-retry.sh`) are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts came from another app of the suite (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, the original only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
     only through the small YAML reader `tests/Context.Tests/WorkflowYaml.cs` (block mappings and sequences, plain and
     quoted scalars, `|` and `>` blocks, comments; anything else throws), so reformatting the YAML does not break the
     tests, and it runs the scripts with `bash` (also the Version, `Check version` and create steps, the Windows `Pack`

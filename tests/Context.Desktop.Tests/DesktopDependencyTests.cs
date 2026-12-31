@@ -199,20 +199,36 @@ public sealed class DesktopDependencyTests
     private static bool IsSpectre(string name) => name.StartsWith("Spectre", StringComparison.OrdinalIgnoreCase);
 
     // 136 AC-10: sensitive notes use only what .NET ships; the desktop project gets no new package. 583 adds the
-    // Windows App SDK's title bar package, for the Windows target only.
+    // Windows App SDK's title bar package, for the Windows target only. 1125 adds Verdict's decision screen, pinned to
+    // one version in the csproj and in both lock files that restore it.
     [Fact]
-    public void DesktopProject_HasExactlyItsTwoPackages()
+    public void DesktopProject_HasExactlyItsThreePackages()
     {
         XDocument desktop = XDocument.Load(Path.Combine(RepoFiles.Root(), DesktopProject));
         List<XElement> references = [.. desktop.Descendants("PackageReference")];
 
         Assert.Equal(
-            ["Photino.Blazor", "Velopack"],
+            ["Photino.Blazor", "Velopack", "Verdict.DecisionUi"],
             references
                 .Where(e => e.Parent?.Attribute("Condition") is null && e.Attribute("Condition") is null)
                 .Select(e => e.Attribute("Include")?.Value ?? string.Empty)
                 .Order(StringComparer.Ordinal)
                 .ToArray());
+        Assert.Equal(
+            "[0.2.0]",
+            Assert.Single(references, e => e.Attribute("Include")?.Value == "Verdict.DecisionUi").Attribute("Version")?.Value);
+        foreach (string file in new[] { "src/Context.Desktop/packages.lock.json", "tests/Context.Desktop.Tests/packages.lock.json" })
+        {
+            using JsonDocument locked = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoFiles.Root(), file)));
+            List<JsonElement> entries = [.. locked.RootElement.GetProperty("dependencies").EnumerateObject()
+                .SelectMany(target => target.Value.EnumerateObject())
+                .Where(p => p.Name == "Verdict.DecisionUi")
+                .Select(p => p.Value)];
+            Assert.NotEmpty(entries);
+            Assert.All(entries, e => Assert.Equal("0.2.0", e.GetProperty("resolved").GetString()));
+            Assert.All(entries, e => Assert.NotEqual(string.Empty, e.GetProperty("contentHash").GetString()));
+        }
+
         XElement windowsOnly = Assert.Single(
             references, e => e.Parent?.Attribute("Condition") is not null || e.Attribute("Condition") is not null);
         Assert.Equal("Microsoft.WindowsAppSDK.InteractiveExperiences", windowsOnly.Attribute("Include")?.Value);

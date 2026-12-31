@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Context.Tests;
@@ -34,11 +35,12 @@ public sealed class DesktopSourceTests
     // only as Actions.ProtectVersion( and Actions.UnprotectVersion(, which are let through).
     // 1077: TodoStore.Reopen, NoteTodos.Reopen and DoneLog.RemoveLastLine.
     // 1088: GraphRestore.RestoreBackup, SettingsStore.RemoveFolderPaths and PrivateFile.CloseFolder.
-    // 1092: NoteHistory.ThinByAge and SettingsStore.SaveThinByAge.
+    // 1092: NoteHistory.ThinByAge and SettingsStore.SaveThinByAge. 1125: DecisionAnswer.Decide and AddOption, the text
+    // edits of DesktopActions.DecideQuestion and AddQuestionOption.
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|ProtectVersion|UnprotectVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|SetTextAndDue|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder|ThinByAge|SaveThinByAge)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|SetTextAndDue|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder|ThinByAge|SaveThinByAge|Decide|AddOption)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -308,15 +310,108 @@ public sealed class DesktopSourceTests
         Assert.All(scripts, m => Assert.Equal(string.Empty, m.Groups[2].Value));
         Assert.Equal(6, Regex.Matches(html, "<script", RegexOptions.IgnoreCase).Count);
         Assert.Equal(
-            ["app.css", "editor/editor.css"],
+            ["_content/Verdict.DecisionUi/decision.css", "app.css", "editor/editor.css"],
             Regex.Matches(html, "<link\\s+href=\"([^\"]*)\"\\s+rel=\"stylesheet\"").Select(m => m.Groups[1].Value).ToArray());
-        Assert.Equal(2, Regex.Matches(html, "<link", RegexOptions.IgnoreCase).Count);
+        Assert.Equal(3, Regex.Matches(html, "<link", RegexOptions.IgnoreCase).Count);
 
         Assert.DoesNotContain("<style", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("style=", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotMatch("\\son[a-z]+\\s*=", html);
         Assert.DoesNotContain("http:", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("https:", html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private const string WrappedTitles = ".decision-screen .decision-title.truncate,.decision-screen .option-name.truncate";
+
+    // 1125 AC-7: the build serves the decision screen's stylesheet from the restored package, and no source of the app
+    // holds a copy of it or of the screen's markup: app.css only sets tokens and five small corrections.
+    [Fact]
+    public void DecisionScreen_ServedFromPackage_NotCopied()
+    {
+        string root = RepoFiles.Root();
+        string css = File.ReadAllText(DecisionCss());
+        Assert.Contains(".option-card", css, StringComparison.Ordinal);
+
+        List<string> files = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".razor", ".css", ".cs", ".html", ".js");
+        Assert.DoesNotContain(files, f => f.EndsWith("/decision.css", StringComparison.OrdinalIgnoreCase));
+        Assert.All(
+            files.Where(f => f.EndsWith(".razor", StringComparison.Ordinal)),
+            f => Assert.DoesNotMatch("option-card|option-radio|suggest-form|verdict-box|pro-con-", Read(root, f)));
+        Assert.Contains("<DecisionScreen ", Read(root, "src/Context.Desktop/DecisionPanel.razor"), StringComparison.Ordinal);
+        Assert.Equal(
+            [
+                ".decision-screen", ".decision-screen h2", ".decision-screen .input,.decision-screen .textarea",
+                ".decision-screen .option-card", WrappedTitles, ".decision-screen .option-title-group",
+            ],
+            CssRules(Read(root, "src/Context.Desktop/wwwroot/app.css"))
+                .Where(r => r.Selector.Contains(".decision-screen", StringComparison.Ordinal))
+                .Select(r => Regex.Replace(r.Selector.Trim(), ",\\s+", ",")));
+    }
+
+    // 1125 AC-1: the package cuts the question and the option titles to one line; app.css wraps both, so that they can be
+    // read whole. The selector has more classes than the package's rule, which must still be the one it overrides.
+    [Fact]
+    public void DecisionScreen_QuestionAndOptionTitlesWrap()
+    {
+        Assert.Contains(
+            CssRules(File.ReadAllText(DecisionCss())),
+            r => r.Selector.Trim() == ".decision-screen .truncate" && r.Body.Contains("nowrap", StringComparison.Ordinal));
+
+        string body = Assert.Single(
+            CssRules(Read(RepoFiles.Root(), "src/Context.Desktop/wwwroot/app.css")),
+            r => Regex.Replace(r.Selector.Trim(), ",\\s+", ",") == WrappedTitles).Body;
+        Assert.Matches(@"white-space:\s*normal;", body);
+        Assert.Matches(@"overflow:\s*visible;", body);
+        Assert.Matches(@"overflow-wrap:\s*anywhere;", body);
+        string group = Assert.Single(
+            CssRules(Read(RepoFiles.Root(), "src/Context.Desktop/wwwroot/app.css")),
+            r => r.Selector.Trim() == ".decision-screen .option-title-group").Body;
+        Assert.Matches(@"align-items:\s*flex-start;", group);
+    }
+
+    // 1125 AC-17: every colour token of the package's stylesheet, and the shadows made of one, is set on the screen from
+    // Context's theme variables only, so the screen follows the theme and never the system's mode on its own.
+    [Fact]
+    public void DecisionScreen_EveryColourTokenSetFromTheTheme()
+    {
+        string css = File.ReadAllText(DecisionCss());
+        Dictionary<string, string> tokens = [];
+        foreach (Match m in Regex.Matches(css, @"(--[a-z0-9-]+)\s*:\s*([^;]+);"))
+        {
+            tokens.TryAdd(m.Groups[1].Value, m.Groups[2].Value);
+        }
+
+        List<string> colours = [.. tokens
+            .Where(t => Regex.IsMatch(t.Value, @"#[0-9a-fA-F]{3,8}\b|rgb|hsl|color|var\(--shadow-color\)"))
+            .Select(t => t.Key)];
+        Assert.True(colours.Count > 20, "The package's tokens were not found.");
+        string app = Read(RepoFiles.Root(), "src/Context.Desktop/wwwroot/app.css");
+        Dictionary<string, string> set = Variables(Assert.Single(CssRules(app), r => r.Selector.Trim() == ".decision-screen").Body);
+        HashSet<string> theme = [.. Variables(ThemeBlock(app, ":root {")).Keys];
+
+        Assert.Empty(colours.Except(set.Keys));
+        Assert.All(set.Values, v => Assert.DoesNotMatch("#[0-9a-fA-F]|rgb\\(|hsl", v));
+        Assert.All(
+            set.Values.SelectMany(v => Regex.Matches(v, @"var\((--[a-z0-9-]+)\)").Select(m => m.Groups[1].Value)).Distinct(),
+            used => Assert.True(theme.Contains(used) || used == "--shadow-color", used + " is no theme variable."));
+    }
+
+    // The package's decision.css as the desktop app's build output serves it (_content/Verdict.DecisionUi/decision.css),
+    // read from the static web assets manifest next to the app, for this test run's configuration.
+    private static string DecisionCss()
+    {
+        string configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+        string manifest = Path.Combine(
+            RepoFiles.Root(), "src", "Context.Desktop", "bin", configuration, "net10.0", "Context.Desktop.staticwebassets.runtime.json");
+        Assert.True(File.Exists(manifest), manifest + " is missing.");
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(manifest));
+        JsonElement asset = document.RootElement.GetProperty("Root").GetProperty("Children").GetProperty("_content")
+            .GetProperty("Children").GetProperty("Verdict.DecisionUi").GetProperty("Children").GetProperty("decision.css").GetProperty("Asset");
+        string folder = document.RootElement.GetProperty("ContentRoots")[asset.GetProperty("ContentRootIndex").GetInt32()].GetString()!;
+        string file = Path.Combine(folder, asset.GetProperty("SubPath").GetString()!);
+        Assert.True(File.Exists(file), file + " is missing.");
+        Assert.DoesNotContain(RepoFiles.Root(), file, StringComparison.Ordinal);
+        return file;
     }
 
     // 263 AC-7: frame.html has exactly its CSP, one external script (mermaid-frame.js) and no inline code or URLs.
@@ -1041,7 +1136,7 @@ public sealed class DesktopSourceTests
             .ToArray();
         string[] expected =
         [
-            "h1", "h2", ".notes-region h2", ".todos-region h2", ".panel-bar h2", ".settings-panel h3", ".person-panel h2",
+            "h1", "h2", ".decision-screen h2", ".notes-region h2", ".todos-region h2", ".panel-bar h2", ".settings-panel h3", ".person-panel h2",
             ".decisions-panel h3", ".links-panel h2", ".review-panel h3", ".review-panel h4.review-day", ".history-bar h2", ".appointment-page h3",
             ".subpages h2", ".board-column h3", ".todos .waiting-for h3", ".todos-region .to-review h3",
             ".todos-region .last-closed h3", ".item-panel h2",
@@ -4252,6 +4347,7 @@ public sealed class DesktopSourceTests
     private static HashSet<string> Components(string root) =>
         RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".razor")
             .Select(f => Path.GetFileNameWithoutExtension(f))
+            .Append(nameof(Verdict.DecisionUi.DecisionScreen)) // 1125: from the package.
             .ToHashSet(StringComparer.Ordinal);
 
     // Every <input> that is not type="checkbox", "text", "date", "time", "search", "password" or "color" or that uses @bind,

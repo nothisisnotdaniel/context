@@ -24,6 +24,6 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [747](747-ai-cost-log-in-the-graph-folder.md) | The AI cost log is in the graph's folder and only added to | done | #826 |
 | [748](748-questions-share-the-decision-number.md) | Open questions and decisions share one number series | done | #685 |
 | [749](749-decisions-are-not-reopened-in-context.md) | A decision is not turned back into a question in Context | done | #685 |
-| [750](750-decision-screen-comes-from-verdict.md) | The decision screen is Verdict's shared component | accepted | #685 |
+| [750](750-decision-screen-comes-from-verdict.md) | The decision screen is Verdict's shared component | done | #685 |
 | [751](751-private-questions-never-go-to-verdict.md) | Questions from sealed and #private notes are never sent to Verdict | accepted | #685 |
 | [752](752-verdict-decisions-wait-for-a-click.md) | A decision from Verdict changes a note only after a click | accepted | #685 |

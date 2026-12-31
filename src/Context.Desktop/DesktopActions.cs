@@ -916,8 +916,38 @@ internal sealed class DesktopActions
     /// </summary>
     public static string DecisionReclosedText(string token, int more) =>
         more > 0
-            ? $"{token} and {more} more are already decided, so they are !d again. Write a new question to change them."
-            : $"{token} is already decided, so it is !d again. Write a new question to change it.";
+            ? $"{token} and {more} more are already decided, so they are !d again. Decisions can't be reopened; ask a new question instead."
+            : $"{token} is already decided, so it is !d again. Decisions can't be reopened; ask a new question instead.";
+
+    /// <summary>The refusal when the decision page's note is not as the page read it (job 1125).</summary>
+    public static string QuestionChangedText(string name) => $"{name} changed since this page read it. Nothing was written.";
+
+    /// <summary>The refusal when the question was decided or removed meanwhile (job 1125).</summary>
+    public const string QuestionNotOpenText = "This question is no longer open. Nothing was written.";
+
+    /// <summary>What the decision page says when Decide is clicked without a chosen option (job 1125).</summary>
+    public const string ChooseOptionText = "Choose an option first.";
+
+    /// <summary>The refusal of an option that has pros or cons but no text (job 1125).</summary>
+    public const string OptionWithoutTextText = "This option has no text, so it can't be the answer. Nothing was written.";
+
+    /// <summary>The refusal of a new option without a title (job 1125).</summary>
+    public const string OptionTitleBlankText = "Type a title for the option.";
+
+    /// <summary>The refusal of one option too many (job 1125).</summary>
+    public static readonly string TooManyOptionsText =
+        $"A question can have at most {DecisionOptions.MaxOptions} options. Nothing was written.";
+
+    /// <summary>The refusal of a new option with too many pros or cons (job 1125).</summary>
+    public static readonly string TooManyPointsText =
+        $"An option can have at most {DecisionOptions.MaxPoints} pros and {DecisionOptions.MaxPoints} cons. Nothing was written.";
+
+    /// <summary>The refusal of a typed text that is too long (job 1125).</summary>
+    public static readonly string DecisionTextTooLongText =
+        $"Each text can have at most {DecisionOptions.MaxTextLength} characters. Nothing was written.";
+
+    /// <summary>The refusal of a text the note would read as something else, such as another marker (job 1125).</summary>
+    public const string DecisionMisreadText = "The note would read this text as something else. Change it and try again. Nothing was written.";
 
     /// <summary>
     /// Job 349: what a save did to the note's decision markers that the user should know, or <c>null</c>: markers left
@@ -1698,6 +1728,25 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> MoveBoardCard(BoardCard card, string column) =>
         Run(() => MoveBoardCardNow(card, column));
+
+    /// <summary>
+    /// Job 1125: decides the open question <paramref name="prefix"/>-<paramref name="number"/> in the note as the
+    /// decision page read it (<see cref="DecisionAnswer.Decide"/>): the option at <paramref name="option"/> (0-based), or
+    /// <c>null</c> for <see cref="DecisionAnswer.NoLongerNeeded"/>. Changes only the question's paragraph and numbers no
+    /// other marker; the previous bytes are kept as a version. When the file is not as the page read it, nothing is
+    /// written (Refused/<see cref="ActionReason.Changed"/>); any other refusal is <see cref="ActionReason.Invalid"/>.
+    /// When done, the result holds the note as saved and its name as text.
+    /// </summary>
+    public Task<ActionResult> DecideQuestion(EditableNote opened, string prefix, int number, int? option, string reason) =>
+        Run(() => AnswerNow(opened, DecisionAnswer.Decide(opened.Text, prefix, number, option, reason), true));
+
+    /// <summary>
+    /// Job 1125: adds an option to that open question (<see cref="DecisionAnswer.AddOption"/>; <paramref name="pros"/>
+    /// and <paramref name="cons"/> one per line), with the same results as <see cref="DecideQuestion"/>.
+    /// </summary>
+    public Task<ActionResult> AddQuestionOption(
+        EditableNote opened, string prefix, int number, string title, string pros, string cons, string reason) =>
+        Run(() => AnswerNow(opened, DecisionAnswer.AddOption(opened.Text, prefix, number, title, pros, cons, reason), false));
 
     /// <summary>
     /// Saves <paramref name="text"/> over the note <paramref name="opened"/> came from through
@@ -5375,6 +5424,65 @@ internal sealed class DesktopActions
             BoardMoveResult.Failed => Failed(ActionReason.WriteFailed, BoardView.FailedText(note)),
             _ => Refused(ActionReason.Changed, BoardView.ChangedText(note)),
         };
+    }
+
+    // Job 1125: writes the edit of a question into its note, or gives the refusal's text. Never throws.
+    private ActionResult AnswerNow(EditableNote opened, (DecisionAnswerKind Kind, TextEdit? Edit) answer, bool decided)
+    {
+        if (IsSealedPath(opened.Path))
+        {
+            return Refused(ActionReason.Invalid, QuestionNotOpenText);
+        }
+
+        if (answer.Edit is not { } edit)
+        {
+            return Refused(ActionReason.Invalid, answer.Kind switch
+            {
+                DecisionAnswerKind.NoOption => ChooseOptionText,
+                DecisionAnswerKind.OptionWithoutText => OptionWithoutTextText,
+                DecisionAnswerKind.BlankTitle => OptionTitleBlankText,
+                DecisionAnswerKind.TooManyOptions => TooManyOptionsText,
+                DecisionAnswerKind.TooManyPoints => TooManyPointsText,
+                DecisionAnswerKind.TooLong => DecisionTextTooLongText,
+                DecisionAnswerKind.Misread => DecisionMisreadText,
+                _ => QuestionNotOpenText,
+            });
+        }
+
+        string text = edit.Apply(opened.Text);
+        if (System.Text.Encoding.UTF8.GetByteCount(text) > MaxNoteBytes)
+        {
+            return Refused(ActionReason.Invalid, TooLargeText(opened.Name));
+        }
+
+        try
+        {
+            NoteSaveResult result = notes.SaveIfUnchanged(
+                LineEndings.WithEdit(opened, edit), text, out EditableNote? saved, state.HistoryStore, inLines: true);
+            if (result == NoteSaveResult.Saved && decided)
+            {
+                state.RecordSavedDecisions(text);
+            }
+
+            return result switch
+            {
+                NoteSaveResult.Saved => new ActionResult(ActionKind.Done, ActionReason.None, opened.Name, saved),
+                NoteSaveResult.TooLarge => Refused(ActionReason.Invalid, TooLargeText(opened.Name)),
+                _ => Refused(ActionReason.Changed, QuestionChangedText(opened.Name)),
+            };
+        }
+        catch (JournalDirectory.Edit.RecoveryFailure recovery)
+        {
+            return RecoveryFailed($"save {opened.Name}", recovery);
+        }
+        catch (NoteHistoryException)
+        {
+            return Failed(ActionReason.WriteFailed, KeepFailedText(opened.Name));
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, NoteWriteFailedText(opened.Name));
+        }
     }
 
     private ActionResult SaveNoteNow(EditableNote opened, string text, bool auto = false, (string Id, byte[] Bytes)? restore = null)

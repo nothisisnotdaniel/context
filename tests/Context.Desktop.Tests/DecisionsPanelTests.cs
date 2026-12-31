@@ -200,7 +200,8 @@ public sealed class DecisionsPanelTests : IDisposable
     }
 
     // 1110 AC-3, AC-16: open questions stand above the decisions, each with its row, then its options with pros and cons
-    // named in words; its label, headline and Copy work as a decision's.
+    // named in words; Copy works as a decision's. 1125 AC-6: its label and headline open its decision page, the note button
+    // its note.
     [Fact]
     public async Task Questions_OnTop_WithOptions()
     {
@@ -211,10 +212,14 @@ public sealed class DecisionsPanelTests : IDisposable
         await data.RefreshAsync();
         data.Bunit.JSInterop.Setup<string>("ContextEditor.copyToClipboard", _ => true).SetResult("Copied");
         List<(string Name, string Decision)> jumps = [];
+        List<string> questions = [];
+        List<string> notes = [];
 
         IRenderedComponent<DecisionsPanel> cut = data.Bunit.Render<DecisionsPanel>(p => p
             .Add(c => c.Tag, string.Empty)
-            .Add(c => c.OnOpenDecision, ((string Name, string Decision) jump) => jumps.Add(jump)));
+            .Add(c => c.OnOpen, (string name) => notes.Add(name))
+            .Add(c => c.OnOpenDecision, ((string Name, string Decision) jump) => jumps.Add(jump))
+            .Add(c => c.OnOpenQuestion, (string label) => questions.Add(label)));
 
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".question-rows > li")), Wait);
         Assert.Equal(["Open questions", "Decisions"], cut.FindAll("h3").Select(h => h.TextContent));
@@ -237,10 +242,36 @@ public sealed class DecisionsPanelTests : IDisposable
         await StaleClick.ClickAsync(cut, ".question-rows .decision-number button");
         await StaleClick.ClickAsync(cut, ".question-rows .text button");
 
-        Assert.Equal([("2026-11-10 Plan", "ab12-42"), ("2026-11-10 Plan", "ab12-42")], jumps);
+        Assert.Equal(["42", "42"], questions);
+        Assert.Empty(jumps);
+        await StaleClick.ClickAsync(cut, ".question-rows button.note-button");
+        Assert.Equal(["2026-11-10 Plan"], notes);
+        await StaleClick.ClickAsync(cut, ".decision-rows .decision-number button");
+        Assert.Equal([("2026-11-10 Plan", "ab12-41")], jumps);
+        Assert.Equal(2, questions.Count);
         _ = Bar;
         await StaleClick.ClickAsync(cut, ".question-rows .decision-copy");
         Bar.WaitForAssertion(() => Assert.Contains("Copied #!d42.", Bar.Markup, StringComparison.Ordinal), Wait);
+    }
+
+    // 1125 AC-6: an unnumbered question has no decision page; its headline opens its note.
+    [Fact]
+    public async Task Questions_Unnumbered_HeadlineOpensNote()
+    {
+        data.WriteNote("Plan", "?d which database?\n");
+        await data.RefreshAsync();
+        List<string> questions = [];
+        List<string> notes = [];
+        IRenderedComponent<DecisionsPanel> cut = data.Bunit.Render<DecisionsPanel>(p => p
+            .Add(c => c.Tag, string.Empty)
+            .Add(c => c.OnOpen, (string name) => notes.Add(name))
+            .Add(c => c.OnOpenQuestion, (string label) => questions.Add(label)));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".question-rows > li")), Wait);
+
+        await StaleClick.ClickAsync(cut, ".question-rows .text button");
+
+        Assert.Equal(["Plan"], notes);
+        Assert.Empty(questions);
     }
 
     // 1110 AC-14: more than fits shows the grey line instead of the rest.
