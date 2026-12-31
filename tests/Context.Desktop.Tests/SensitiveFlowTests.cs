@@ -103,6 +103,32 @@ public sealed class SensitiveFlowTests : IDisposable
         Assert.DoesNotContain("Secret", cut.Markup, StringComparison.Ordinal);
     }
 
+    // 1130 AC-2, AC-6: a note that can't be unlocked has the More actions pill in the same place, with exactly the items
+    // it had in the top bar; on today's daily note End the day and Standup come first.
+    [Theory]
+    [InlineData("Plan")]
+    [InlineData("2026-10-29")]
+    public async Task MoreActions_LockedNote_SamePillAndItems(string name)
+    {
+        data.WriteSensitive(name, "Secret\n");
+        data.Keys.LoseMachineKey();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await NoteOpener.OpenAsync(cut, name);
+        cut.WaitForAssertion(() => Assert.Equal($"Can't unlock {name}.", cut.Find(".unreadable").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".links-panel").TextContent, StringComparison.Ordinal), Wait);
+
+        MainTests.AssertPill(cut);
+        await MainTests.OpenMenuAsync(cut);
+        string[] expected = ["rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "suggest-todos", "make-plain", "lock"];
+        Assert.Equal(
+            name == "Plan" ? expected : ["end-day", "standup", .. expected],
+            cut.FindAll(".page-menu button").Select(b => b.ClassName ?? string.Empty).ToArray());
+        await StaleClick.KeyDownAsync(cut, ".page-menu", new KeyboardEventArgs { Key = "Escape" });
+        Assert.Empty(cut.FindAll(".page-menu"));
+        Assert.Empty(js.Calls("ContextEditor.mount"));
+    }
+
     // 143 AC-6: a sensitive note that unlocks but whose page editor fails to start says so, not "Can't unlock".
     [Fact]
     public async Task Open_Sensitive_MountThrows_ShowsEditorFailedLine()

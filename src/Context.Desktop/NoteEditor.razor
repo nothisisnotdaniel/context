@@ -10,7 +10,9 @@
    (the one place the OS is asked for the key); its text lives only in the SensitiveSession and in the page's editor,
    and the editor tells its parent when the session locked or sat idle. Job 697: under the bar, a daily or meeting
    note shows its date as a small grey subtitle (Subtitle, from the name only). Job 1012: hovering a work item
-   reference (#1234, AB#1234) shows its Azure DevOps status as the reference's native tooltip, while the setting is on. *@
+   reference (#1234, AB#1234) shows its Azure DevOps status as the reference's native tooltip, while the setting is on.
+   Job 1130: the bar ends with the note's More actions pill (PageMenu), in every state of the editor; the parent hands
+   its actions to the one editor that shows it. *@
 
 <section class="note-editor" @onkeydown="e => Save(e)" @oninput="Used">
     <div class="editor-bar">
@@ -29,6 +31,8 @@
                         @onclick="ToggleCodeBlock">Code block</button>
             </div>
         }
+        <PageMenu @ref="pageMenu" PageActions="PageActions" PageActionsDisabled="PageActionsDisabled" OnPageAction="OnPageAction"
+                  OnOpen="OnMenuOpen" OnEscape="() => menuEscape = true" />
     </div>
     @if (Subtitle is { } subtitle)
     {
@@ -122,6 +126,9 @@
     private readonly SemaphoreSlim saveGate = new(1, 1);
     private CancellationTokenSource? pause;
     private bool disposed;
+    private PageMenu? pageMenu;
+    // An Escape was pressed in the More actions menu or on its pill and is on its way to this editor's own handler.
+    private bool menuEscape;
 
     // The page-title lookups of links pasted into this mount (job 244): all cancelled by a remount or when the editor
     // goes away, so a late title never reaches another text.
@@ -314,6 +321,30 @@
     /// <summary>Called on an Escape keydown the editor bundle let through (job 659: the page ends focus mode).</summary>
     [Parameter]
     public EventCallback OnEscape { get; set; }
+
+    /// <summary>
+    /// Job 1130: the note's actions for the More actions pill at the end of the bar, in menu order; empty shows no pill.
+    /// </summary>
+    [Parameter]
+    public IReadOnlyList<PageAction> PageActions { get; set; } = [];
+
+    /// <summary>True while an action runs or a form is open: the More actions pill is disabled.</summary>
+    [Parameter]
+    public bool PageActionsDisabled { get; set; }
+
+    /// <summary>Called with the id of the action chosen in the More actions menu.</summary>
+    [Parameter]
+    public EventCallback<string> OnPageAction { get; set; }
+
+    /// <summary>Called when the More actions menu opens: the page closes the top bar's popovers.</summary>
+    [Parameter]
+    public EventCallback OnMenuOpen { get; set; }
+
+    /// <summary>Gives the More actions pill the focus after the next render in which it is enabled.</summary>
+    public void FocusMenuButton() => pageMenu?.FocusMenuButton();
+
+    /// <summary>Closes an open More actions menu without moving the focus.</summary>
+    public void CloseMenu() => pageMenu?.CloseMenu();
 
     /// <summary>The key that saves at once (job 688; default Ctrl/Cmd+S), from the page's key bindings.</summary>
     [Parameter]
@@ -1869,9 +1900,17 @@
     private async Task Save(KeyboardEventArgs key)
     {
         Used();
+        bool usedByMenu = menuEscape;
+        menuEscape = false;
         // Job 659: an Escape the editor bundle left alone (it stops one it uses) tells the page, which ends focus mode.
+        // Job 1130: one from the More actions menu or its pill bubbled up to here and does not.
         if (key.Key == "Escape")
         {
+            if (usedByMenu)
+            {
+                return;
+            }
+
             await OnEscape.InvokeAsync();
             return;
         }

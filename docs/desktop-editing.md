@@ -119,8 +119,9 @@ line's), or an Undo offer or an undo's result is open (job 1077). The sidebar la
 shows the same widths and collapsed states.
 Esc in the note editor ends it (`NoteEditor.OnEscape`, raised by an Escape keydown on `.note-editor`); the bundle
 stops an Escape it uses itself (see [desktop-editor.md](desktop-editor.md)), and the palette, switcher, dialogs, the
-More actions menu, the top bar's popovers and the rename/subpage/move fields handle their own Escape outside the
-editor, so it stays on. With no note or on a page `/focus` (and the key or item) shows red
+top bar's popovers and the rename/subpage/move fields handle their own Escape outside the editor, so it stays on.
+More actions sits in the editor's bar (job 1130), so `NoteEditor` skips an Escape from its pill or menu and focus mode
+stays on there too. With no note or on a page `/focus` (and the key or item) shows red
 `Open a note to use focus mode.` (`Main.FocusNeedsNoteText`). Opening a page or closing the note ends it (checked
 after each render, so closing that page doesn't bring it back); opening another note keeps it.
 

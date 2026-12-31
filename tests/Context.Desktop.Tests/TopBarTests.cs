@@ -8,9 +8,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Context.Tests;
 
-// 200: the top bar's More actions menu, and 213: its month calendar, rendered on their own (no files; Today and
-// Selected are fixed parameters, never the clock). 492: the Search popover's live results, with FakeSearchPause and a
-// fake live search whose results the test completes; the only waits are for those results to render.
+// 213: the top bar's month calendar, rendered on its own (no files; Today and Selected are fixed parameters, never the
+// clock). 1130: the More actions menu left the top bar; its tests are in PageMenuTests. 492: the Search popover's live
+// results, with FakeSearchPause and a fake live search whose results the test completes; the only waits are for those
+// results to render.
 public sealed class TopBarTests : IDisposable
 {
     // The live search's pause continues on the thread pool before it renders; every wait passes this bounded timeout.
@@ -20,7 +21,6 @@ public sealed class TopBarTests : IDisposable
     private readonly FakeSearchPause pause = new();
     private readonly FakeLiveSearch liveSearch = new();
     private readonly List<(string Note, string Text)> openedHits = [];
-    private readonly List<string> chosen = [];
     private readonly List<DateOnly> picked = [];
     private readonly List<string> searched = [];
 
@@ -34,18 +34,8 @@ public sealed class TopBarTests : IDisposable
 
     public void Dispose() => context.Dispose();
 
-    private static IReadOnlyList<PageAction> Actions() =>
-    [
-        new PageAction("rename", "Rename"),
-        new PageAction("history", "History", false),
-        new PageAction("delete", "Delete"),
-    ];
-
-    private IRenderedComponent<TopBar> Render(IReadOnlyList<PageAction> actions, bool disabled = false) =>
+    private IRenderedComponent<TopBar> Render() =>
         context.Render<TopBar>(p => p
-            .Add(c => c.PageActions, actions)
-            .Add(c => c.PageActionsDisabled, disabled)
-            .Add(c => c.OnPageAction, EventCallback.Factory.Create<string>(this, id => chosen.Add(id)))
             .Add(c => c.OnSearch, EventCallback.Factory.Create<string>(this, text => searched.Add(text))));
 
     private IRenderedComponent<TopBar> RenderCalendar(DateOnly today, DateOnly? selected) =>
@@ -74,9 +64,6 @@ public sealed class TopBarTests : IDisposable
 
     private static void DayKey(IRenderedComponent<TopBar> cut, string key) =>
         StaleClick.Fire(() => FocusDay(cut), e => e.KeyDownAsync(new KeyboardEventArgs { Key = key }));
-
-    private static void MenuKey(IRenderedComponent<TopBar> cut, string key) =>
-        StaleClick.Fire(() => cut.Find(".page-menu"), e => e.KeyDownAsync(new KeyboardEventArgs { Key = key }));
 
     // The id of the TopBar element reference at the path (job 491: read from the field, not from the markup, which a
     // later render leaves without it).
@@ -116,20 +103,19 @@ public sealed class TopBarTests : IDisposable
     {
         int opens = 0;
         IRenderedComponent<TopBar> cut = context.Render<TopBar>(p => p
-            .Add(c => c.PageActions, Actions())
             .Add(c => c.HasOnThisDay, hasMatches)
             .Add(c => c.OnOnThisDay, EventCallback.Factory.Create(this, () => opens++)));
 
         string[] classes = cut.FindAll(".top-bar-buttons > button").Select(b => b.ClassName ?? string.Empty).ToArray();
         if (!hasMatches)
         {
-            Assert.Equal(["today-open", "journal-page-open", "capture-open", "day-pick-open", "page-menu-open"], classes);
+            Assert.Equal(["today-open", "journal-page-open", "capture-open", "day-pick-open"], classes);
             Assert.Empty(cut.FindAll("button.on-this-day-open"));
             return;
         }
 
         Assert.Equal(
-            ["today-open", "journal-page-open", "on-this-day-open", "capture-open", "day-pick-open", "page-menu-open"], classes);
+            ["today-open", "journal-page-open", "on-this-day-open", "capture-open", "day-pick-open"], classes);
         IElement button = cut.Find("button.on-this-day-open");
         Assert.Equal("button", button.GetAttribute("type"));
         Assert.Equal("On this day", button.GetAttribute("aria-label"));
@@ -140,8 +126,7 @@ public sealed class TopBarTests : IDisposable
         Assert.Equal(1, opens);
     }
 
-    // Job 806 AC-6: Split view shows only when the page allows it, after Pick a day and before More actions; a click
-    // calls OnSplit.
+    // Job 806 AC-6: Split view shows only when the page allows it, last, after Pick a day; a click calls OnSplit.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -149,18 +134,17 @@ public sealed class TopBarTests : IDisposable
     {
         int splits = 0;
         IRenderedComponent<TopBar> cut = context.Render<TopBar>(p => p
-            .Add(c => c.PageActions, Actions())
             .Add(c => c.CanSplit, canSplit)
             .Add(c => c.OnSplit, EventCallback.Factory.Create(this, () => splits++)));
 
         string[] classes = cut.FindAll(".top-bar-buttons > button").Select(b => b.ClassName ?? string.Empty).ToArray();
         if (!canSplit)
         {
-            Assert.Equal(["today-open", "journal-page-open", "capture-open", "day-pick-open", "page-menu-open"], classes);
+            Assert.Equal(["today-open", "journal-page-open", "capture-open", "day-pick-open"], classes);
             return;
         }
 
-        Assert.Equal(["today-open", "journal-page-open", "capture-open", "day-pick-open", "split-open", "page-menu-open"], classes);
+        Assert.Equal(["today-open", "journal-page-open", "capture-open", "day-pick-open", "split-open"], classes);
         IElement split = cut.Find("button.split-open");
         Assert.Equal("button", split.GetAttribute("type"));
         Assert.Equal("Split view", split.GetAttribute("aria-label"));
@@ -169,52 +153,14 @@ public sealed class TopBarTests : IDisposable
         Assert.Equal(1, splits);
     }
 
-    // AC-1: the … button is last, after Pick a day, closed; a click opens the menu.
-    [Fact]
-    public void Render_MenuButtonLast_ClickOpensMenu()
-    {
-        IRenderedComponent<TopBar> cut = Render(Actions());
-
-        IReadOnlyList<IElement> buttons = cut.FindAll(".top-bar-buttons > button");
-        Assert.Equal(
-            ["today-open", "journal-page-open", "capture-open", "day-pick-open", "page-menu-open"],
-            buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
-        IElement open = buttons[^1];
-        Assert.Equal("button", open.GetAttribute("type"));
-        Assert.Equal("More actions", open.GetAttribute("aria-label"));
-        Assert.Equal("More actions", open.GetAttribute("title"));
-        Assert.Equal("menu", open.GetAttribute("aria-haspopup"));
-        Assert.Equal("false", open.GetAttribute("aria-expanded"));
-        Assert.False(open.HasAttribute("disabled"));
-        Assert.Empty(cut.FindAll(".page-menu"));
-
-        StaleClick.Fire(() => cut.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-
-        Assert.Equal("true", cut.Find("button.page-menu-open").GetAttribute("aria-expanded"));
-        IElement menu = cut.Find("div.page-menu[role=menu]");
-        Assert.Equal("More actions", menu.GetAttribute("aria-label"));
-        IReadOnlyList<IElement> items = cut.FindAll(".page-menu button");
-        Assert.Equal(["Rename", "History", "Delete"], items.Select(b => b.TextContent).ToArray());
-        Assert.Equal(["rename", "history", "delete"], items.Select(b => b.ClassName ?? string.Empty).ToArray());
-        Assert.Equal(["menuitem", "menuitemcheckbox", "menuitem"], items.Select(b => b.GetAttribute("role") ?? string.Empty).ToArray());
-        Assert.Equal("false", items[1].GetAttribute("aria-checked"));
-        Assert.All(items, b => Assert.Equal("button", b.GetAttribute("type")));
-        Assert.All(items, b => Assert.Equal("-1", b.GetAttribute("tabindex")));
-
-        StaleClick.Fire(() => cut.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-
-        Assert.Empty(cut.FindAll(".page-menu"));
-        Assert.Equal("false", cut.Find("button.page-menu-open").GetAttribute("aria-expanded"));
-    }
-
     // 241 AC-3: labels, titles and svgs stay, and no button sets a tabindex (DOM order is Tab order). 695: the search
     // pill sits in .top-bar-search and keeps its label, its one svg and no tabindex.
     [Fact]
     public void Render_ButtonsKeepLabelsAndNoTabindex()
     {
-        IRenderedComponent<TopBar> cut = Render(Actions());
+        IRenderedComponent<TopBar> cut = Render();
 
-        string[] expected = ["Today", "Journal", "Capture", "Pick a day", "More actions"];
+        string[] expected = ["Today", "Journal", "Capture", "Pick a day"];
         IReadOnlyList<IElement> buttons = cut.FindAll(".top-bar-buttons > button");
         Assert.Equal(expected, buttons.Select(b => b.GetAttribute("aria-label") ?? string.Empty).ToArray());
         Assert.Equal(expected, buttons.Select(b => b.GetAttribute("title") ?? string.Empty).ToArray());
@@ -260,131 +206,7 @@ public sealed class TopBarTests : IDisposable
         await cut.InvokeAsync(() => cut.Find("button.journal-page-open").ClickAsync(new MouseEventArgs()));
 
         Assert.Equal(1, journals);
-        Assert.Empty(cut.FindAll(".capture-pop, .search-pop, .day-pick, .page-menu"));
-    }
-
-    // AC-7: no actions, no … button.
-    [Fact]
-    public void Render_NoActions_NoMenuButton()
-    {
-        IRenderedComponent<TopBar> cut = Render([]);
-
-        Assert.Empty(cut.FindAll("button.page-menu-open"));
-        Assert.Equal(
-            ["today-open", "journal-page-open", "capture-open", "day-pick-open"],
-            cut.FindAll(".top-bar-buttons > button").Select(b => b.ClassName ?? string.Empty).ToArray());
-    }
-
-    // AC-8: disabled while busy, and an open menu closes when the parent disables it.
-    [Fact]
-    public void Disabled_ButtonDisabled_OpenMenuHidden()
-    {
-        IRenderedComponent<TopBar> cut = Render(Actions(), disabled: true);
-        Assert.True(cut.Find("button.page-menu-open").HasAttribute("disabled"));
-
-        IRenderedComponent<TopBar> other = Render(Actions());
-        StaleClick.Fire(() => other.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-        Assert.Single(other.FindAll(".page-menu"));
-        other.Render(p => p.Add(c => c.PageActionsDisabled, true));
-
-        Assert.Empty(other.FindAll(".page-menu"));
-        Assert.True(other.Find("button.page-menu-open").HasAttribute("disabled"));
-        Assert.Equal("false", other.Find("button.page-menu-open").GetAttribute("aria-expanded"));
-        Assert.Empty(chosen);
-    }
-
-    // A menu hidden by an empty list or by disabling stays closed when the actions come back.
-    [Fact]
-    public void HiddenMenu_StaysClosed_WhenActionsReturn()
-    {
-        IRenderedComponent<TopBar> cut = Render(Actions());
-
-        StaleClick.Fire(() => cut.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-        cut.Render(p => p.Add(c => c.PageActions, []));
-        Assert.Empty(cut.FindAll("button.page-menu-open"));
-        cut.Render(p => p.Add(c => c.PageActions, Actions()));
-        Assert.Empty(cut.FindAll(".page-menu"));
-        Assert.Equal("false", cut.Find("button.page-menu-open").GetAttribute("aria-expanded"));
-
-        StaleClick.Fire(() => cut.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-        cut.Render(p => p.Add(c => c.PageActionsDisabled, true));
-        cut.Render(p => p.Add(c => c.PageActionsDisabled, false));
-        Assert.Empty(cut.FindAll(".page-menu"));
-        Assert.Empty(chosen);
-    }
-
-    // AC-9: opening focuses the first item; arrows move and wrap; Return runs the focused item and closes the menu.
-    [Fact]
-    public void Keys_ArrowsWrap_EnterRunsFocusedItem()
-    {
-        IRenderedComponent<TopBar> cut = Render(Actions());
-
-        StaleClick.Fire(() => cut.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-        string? first = Ref(cut, "items[0]");
-        string? second = Ref(cut, "items[1]");
-        string? last = Ref(cut, "items[^1]");
-        Assert.Equal(first, LastFocusId());
-
-        MenuKey(cut, "ArrowDown");
-        Assert.Equal(second, LastFocusId());
-
-        MenuKey(cut, "ArrowDown");
-        MenuKey(cut, "ArrowDown");
-        Assert.Equal(first, LastFocusId());
-
-        MenuKey(cut, "ArrowUp");
-        Assert.Equal(last, LastFocusId());
-        Assert.Empty(chosen);
-
-        MenuKey(cut, "Enter");
-
-        Assert.Equal(["delete"], chosen);
-        Assert.Empty(cut.FindAll(".page-menu"));
-        Assert.Equal("false", cut.Find("button.page-menu-open").GetAttribute("aria-expanded"));
-    }
-
-    // AC-9: Esc closes the menu, runs nothing and gives the focus back to the … button.
-    [Fact]
-    public void Keys_Escape_ClosesAndFocusesMenuButton()
-    {
-        IRenderedComponent<TopBar> cut = Render(Actions());
-        string? button = Ref(cut, "menuButton");
-
-        StaleClick.Fire(() => cut.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-        MenuKey(cut, "ArrowDown");
-        MenuKey(cut, "Escape");
-
-        Assert.Empty(cut.FindAll(".page-menu"));
-        Assert.Empty(chosen);
-        Assert.Equal(button, LastFocusId());
-    }
-
-    // OnPageAction receives the clicked item's id once; the menu closes.
-    [Fact]
-    public void Click_Item_RaisesItsIdOnce()
-    {
-        IRenderedComponent<TopBar> cut = Render(Actions());
-
-        StaleClick.Fire(() => cut.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-        StaleClick.Fire(() => cut.Find(".page-menu button.history"), e => e.ClickAsync(new MouseEventArgs()));
-
-        Assert.Equal(["history"], chosen);
-        Assert.Empty(cut.FindAll(".page-menu"));
-    }
-
-    // AC-10: the backdrop closes the menu and raises nothing.
-    [Fact]
-    public void Backdrop_ClosesWithoutRunning()
-    {
-        IRenderedComponent<TopBar> cut = Render(Actions());
-
-        StaleClick.Fire(() => cut.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-        StaleClick.Fire(() => cut.Find(".page-menu-backdrop"), e => e.ClickAsync(new MouseEventArgs()));
-
-        Assert.Empty(cut.FindAll(".page-menu"));
-        Assert.Empty(cut.FindAll(".page-menu-backdrop"));
-        Assert.Empty(chosen);
-        Assert.Equal("false", cut.Find("button.page-menu-open").GetAttribute("aria-expanded"));
+        Assert.Empty(cut.FindAll(".capture-pop, .search-pop, .day-pick"));
     }
 
     // 213 AC-1: the calendar opens with its backdrop; no input, a grid labelled with the month, the same visible header.
@@ -774,23 +596,14 @@ public sealed class TopBarTests : IDisposable
         }
     }
 
-    // AC-10 (and 213 AC-10): at most one popover: each of the menu, Capture and the calendar closes the other two.
+    // AC-10 (and 213 AC-10): at most one popover: each of Search, Capture and the calendar closes the other two.
     [Fact]
     public void Popovers_MutuallyExclusive()
     {
-        IRenderedComponent<TopBar> cut = Render(Actions());
+        IRenderedComponent<TopBar> cut = Render();
 
         StaleClick.Fire(() => cut.Find("button.capture-open"), e => e.ClickAsync(new MouseEventArgs()));
         Assert.Equal(["capture"], Open(cut));
-        StaleClick.Fire(() => cut.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-        Assert.Equal(["menu"], Open(cut));
-        StaleClick.Fire(() => cut.Find("button.day-pick-open"), e => e.ClickAsync(new MouseEventArgs()));
-        Assert.Equal(["day"], Open(cut));
-        StaleClick.Fire(() => cut.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-        Assert.Equal(["menu"], Open(cut));
-        StaleClick.Fire(() => cut.Find("button.capture-open"), e => e.ClickAsync(new MouseEventArgs()));
-        Assert.Equal(["capture"], Open(cut));
-        Assert.Equal("false", cut.Find("button.page-menu-open").GetAttribute("aria-expanded"));
         // 213 AC-10: the calendar and Capture close each other too.
         StaleClick.Fire(() => cut.Find("button.day-pick-open"), e => e.ClickAsync(new MouseEventArgs()));
         Assert.Equal(["day"], Open(cut));
@@ -798,7 +611,7 @@ public sealed class TopBarTests : IDisposable
         StaleClick.Fire(() => cut.Find("button.capture-open"), e => e.ClickAsync(new MouseEventArgs()));
         Assert.Equal(["capture"], Open(cut));
         Assert.Equal("false", cut.Find("button.day-pick-open").GetAttribute("aria-expanded"));
-        // 218 AC-7: Search closes the other three, and each of them closes Search.
+        // 218 AC-7: Search closes the other two, and each of them closes Search.
         StaleClick.Fire(() => cut.Find("button.search-open"), e => e.ClickAsync(new MouseEventArgs()));
         Assert.Equal(["search"], Open(cut));
         Assert.Equal("false", cut.Find("button.capture-open").GetAttribute("aria-expanded"));
@@ -811,13 +624,40 @@ public sealed class TopBarTests : IDisposable
         StaleClick.Fire(() => cut.Find("button.search-open"), e => e.ClickAsync(new MouseEventArgs()));
         Assert.Equal(["search"], Open(cut));
         Assert.Equal("false", cut.Find("button.day-pick-open").GetAttribute("aria-expanded"));
-        StaleClick.Fire(() => cut.Find("button.page-menu-open"), e => e.ClickAsync(new MouseEventArgs()));
-        Assert.Equal(["menu"], Open(cut));
-        StaleClick.Fire(() => cut.Find("button.search-open"), e => e.ClickAsync(new MouseEventArgs()));
-        Assert.Equal(["search"], Open(cut));
-        Assert.Equal("false", cut.Find("button.page-menu-open").GetAttribute("aria-expanded"));
-        Assert.Empty(chosen);
         Assert.Empty(searched);
+    }
+
+    // 1130 AC-9: opening Search, Capture or Pick a day from its button raises OnPopover once, closing it raises nothing;
+    // ClosePopovers closes whichever is open.
+    [Theory]
+    [InlineData("button.search-open", "search")]
+    [InlineData("button.capture-open", "capture")]
+    [InlineData("button.day-pick-open", "day")]
+    public async Task Popover_OpeningRaisesOnPopover_ClosePopoversClosesIt(string button, string name)
+    {
+        int raised = 0;
+        IRenderedComponent<TopBar> cut = context.Render<TopBar>(p => p
+            .Add(c => c.OnPopover, EventCallback.Factory.Create(this, () => raised++)));
+
+        StaleClick.Fire(() => cut.Find(button), e => e.ClickAsync(new MouseEventArgs()));
+        Assert.Equal([name], Open(cut));
+        Assert.Equal(1, raised);
+        StaleClick.Fire(() => cut.Find(button), e => e.ClickAsync(new MouseEventArgs()));
+        Assert.Empty(Open(cut));
+        Assert.Equal(1, raised);
+
+        StaleClick.Fire(() => cut.Find(button), e => e.ClickAsync(new MouseEventArgs()));
+        await cut.InvokeAsync(() => cut.Instance.ClosePopovers());
+        Assert.Empty(Open(cut));
+        Assert.Equal("false", cut.Find(button).GetAttribute("aria-expanded"));
+        Assert.Equal(2, raised);
+    }
+
+    // 1130 AC-4: the top bar has no More actions button and no menu.
+    [Fact]
+    public void Render_NoMoreActions()
+    {
+        Assert.Empty(Render().FindAll("[class*=page-menu], [aria-label='More actions']"));
     }
 
     private static IElement SearchField(IRenderedComponent<TopBar> cut) => Assert.Single(cut.FindAll(".search-pop input"));
@@ -830,7 +670,7 @@ public sealed class TopBarTests : IDisposable
     [Fact]
     public void Search_Button_IconOnly_WithSafeSvg()
     {
-        IRenderedComponent<TopBar> cut = Render(Actions());
+        IRenderedComponent<TopBar> cut = Render();
 
         IElement button = cut.Find(".top-bar-search > button.search-open");
         Assert.Equal("button", button.GetAttribute("type"));
@@ -861,7 +701,6 @@ public sealed class TopBarTests : IDisposable
     public void Pill_ShowsTheSearchKeyHint(string hint)
     {
         IRenderedComponent<TopBar> cut = context.Render<TopBar>(p => p
-            .Add(c => c.PageActions, Actions())
             .Add(c => c.SearchKeyHint, hint));
 
         Assert.Equal(
@@ -883,7 +722,6 @@ public sealed class TopBarTests : IDisposable
     public void Pill_Click_Esc_FocusesThePill()
     {
         IRenderedComponent<TopBar> cut = context.Render<TopBar>(p => p
-            .Add(c => c.PageActions, Actions())
             .Add(c => c.SearchKeyHint, "Ctrl+Shift+U"));
 
         StaleClick.Fire(() => cut.Find(".top-bar-search > button.search-open"), e => e.ClickAsync(new MouseEventArgs()));
@@ -901,7 +739,7 @@ public sealed class TopBarTests : IDisposable
     [Fact]
     public void Search_Click_OpensPopover_FocusesField_SecondClickCloses()
     {
-        IRenderedComponent<TopBar> cut = Render(Actions());
+        IRenderedComponent<TopBar> cut = Render();
 
         StaleClick.Fire(() => cut.Find("button.search-open"), e => e.ClickAsync(new MouseEventArgs()));
 
@@ -928,7 +766,7 @@ public sealed class TopBarTests : IDisposable
     [Fact]
     public void Search_Enter_RaisesTextOnce_Closes_ReopensEmpty()
     {
-        IRenderedComponent<TopBar> cut = Render(Actions());
+        IRenderedComponent<TopBar> cut = Render();
 
         StaleClick.Fire(() => cut.Find("button.search-open"), e => e.ClickAsync(new MouseEventArgs()));
         StaleClick.Fire(() => SearchField(cut), e => e.InputAsync(new ChangeEventArgs { Value = "budget" }));
@@ -952,7 +790,7 @@ public sealed class TopBarTests : IDisposable
     [Fact]
     public void Search_EnterEmpty_RaisesEmptyText()
     {
-        IRenderedComponent<TopBar> cut = Render(Actions());
+        IRenderedComponent<TopBar> cut = Render();
 
         StaleClick.Fire(() => cut.Find("button.search-open"), e => e.ClickAsync(new MouseEventArgs()));
         SearchKey(cut, "Enter");
@@ -965,7 +803,7 @@ public sealed class TopBarTests : IDisposable
     [Fact]
     public void Search_ClosedWithText_ReopensEmpty()
     {
-        IRenderedComponent<TopBar> cut = Render(Actions());
+        IRenderedComponent<TopBar> cut = Render();
 
         StaleClick.Fire(() => cut.Find("button.search-open"), e => e.ClickAsync(new MouseEventArgs()));
         StaleClick.Fire(() => SearchField(cut), e => e.InputAsync(new ChangeEventArgs { Value = "left over" }));
@@ -980,7 +818,7 @@ public sealed class TopBarTests : IDisposable
     [Fact]
     public void Search_Escape_ClosesAndFocusesSearchButton()
     {
-        IRenderedComponent<TopBar> cut = Render(Actions());
+        IRenderedComponent<TopBar> cut = Render();
         string? button = Ref(cut, "searchButton");
 
         StaleClick.Fire(() => cut.Find("button.search-open"), e => e.ClickAsync(new MouseEventArgs()));
@@ -997,7 +835,7 @@ public sealed class TopBarTests : IDisposable
     [Fact]
     public void Search_Backdrop_Closes()
     {
-        IRenderedComponent<TopBar> cut = Render(Actions());
+        IRenderedComponent<TopBar> cut = Render();
 
         StaleClick.Fire(() => cut.Find("button.search-open"), e => e.ClickAsync(new MouseEventArgs()));
         StaleClick.Fire(() => cut.Find(".search-pop-backdrop"), e => e.ClickAsync(new MouseEventArgs()));
@@ -1506,11 +1344,6 @@ public sealed class TopBarTests : IDisposable
         if (cut.FindAll(".day-pick").Count > 0)
         {
             open.Add("day");
-        }
-
-        if (cut.FindAll(".page-menu").Count > 0)
-        {
-            open.Add("menu");
         }
 
         return open.ToArray();

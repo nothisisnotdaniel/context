@@ -517,6 +517,61 @@ public sealed class NoteEditorTests : IDisposable
         Assert.True(cut.Instance.IsReady);
     }
 
+    // 1130 AC-6: the More actions pill is last in the bar whatever the editor's state: before the mount has ended, once it
+    // is mounted (right after the formatting toolbar), after a failed mount and on a note that can't be read.
+    [Theory]
+    [InlineData("mounting")]
+    [InlineData("mounted")]
+    [InlineData("failed")]
+    [InlineData("unreadable")]
+    public async Task MoreActions_PillLastInTheBar_InEveryState(string state)
+    {
+        data.WriteNote("Plan", state == "unreadable" ? new string('a', (int)NoteStore.MaxEditBytes + 1) : "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        TaskCompletionSource mountAsked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (state == "failed")
+        {
+            js.Fail("ContextEditor.mount", new JSException("boom-1130"));
+        }
+        else if (state == "mounting")
+        {
+            data.Bunit.JSInterop.SetupVoid("ContextEditor.mount", _ =>
+            {
+                mountAsked.TrySetResult();
+                return true;
+            });
+        }
+
+        await data.RefreshAsync();
+        IRenderedComponent<NoteEditor> cut = data.Bunit.Render<NoteEditor>(p => p
+            .Add(e => e.Name, "Plan")
+            .Add(e => e.PageActions, [new PageAction("rename", "Rename")]));
+        switch (state)
+        {
+            case "mounting":
+                await mountAsked.Task.WaitAsync(Wait);
+                break;
+            case "mounted":
+                cut.WaitForAssertion(() => Assert.True(cut.Instance.IsReady), Wait);
+                break;
+            case "failed":
+                cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".editor-failed")), Wait);
+                break;
+            default:
+                cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".unreadable")), Wait);
+                break;
+        }
+
+        Assert.Equal(state == "mounted", cut.Instance.IsReady);
+        IElement last = cut.Find(".editor-bar").Children[^1];
+        Assert.Equal("page-actions", last.ClassName);
+        Assert.False(Assert.Single(last.QuerySelectorAll("button.page-menu-open")).HasAttribute("disabled"));
+        if (state == "mounted")
+        {
+            Assert.Equal("format-bar", last.PreviousElementSibling?.ClassName);
+        }
+    }
+
     // 141 AC-2: the page's OnDirty(true) shows one labelled dot right after the title, not inside it.
     [Theory]
     [InlineData(false)]

@@ -108,12 +108,72 @@ public sealed class PanelBarCssTests
     }
 
     // AC-9: More actions ends above the status bar in the smallest window and scrolls by itself, since the window can't.
+    // 1130 AC-3: pagemenu.js places it, and it stays hidden until then; the rule alone keeps it 8px inside the window.
     [Fact]
     public void PageMenu_FitsTheWindowAndScrolls()
     {
         Assert.Equal("border-box", Value(".page-menu", "box-sizing"));
         Assert.Equal("auto", Value(".page-menu", "overflow-y"));
-        Assert.Equal("calc(100vh - 84px - var(--status-bar-height))", Value(".page-menu", "max-height"));
+        Assert.Equal("calc(100vh - 16px - var(--status-bar-height))", Value(".page-menu", "max-height"));
+        Assert.Equal("calc(100vw - 16px)", Value(".page-menu", "max-width"));
+        Assert.Equal("fixed", Value(".page-menu", "position"));
+        Assert.Equal("hidden", Value(".page-menu", "visibility"));
+    }
+
+    // 1130 AC-9: the open menu's bar lies above the top bar and below the dialogs; closed it stays below the top bar.
+    [Fact]
+    public void EditorBar_AboveTheTopBarOnlyWhileTheMenuIsOpen()
+    {
+        static int Layer(string selector) => int.Parse(Value(selector, "z-index")!, System.Globalization.CultureInfo.InvariantCulture);
+
+        Assert.Equal(1, Layer(".editor-bar"));
+        Assert.Equal(2, Layer(".top-bar"));
+        Assert.Equal(10, Layer(".dialog-backdrop"));
+        Assert.InRange(Layer(".editor-bar:has(.page-menu)"), 3, 9);
+        Assert.Equal("fixed", Value(".page-menu-backdrop", "position"));
+        Assert.Equal("0", Value(".page-menu-backdrop", "inset"));
+    }
+
+    // 1130 AC-11: the pill keeps its size at the right end with and without the formatting toolbar; in a narrow header
+    // the title gives way first, then the toolbar.
+    [Fact]
+    public void PageMenuPill_KeepsItsSize_TitleThenToolbarGiveWay()
+    {
+        Assert.Equal("999px", Value(".page-menu-open", "border-radius"));
+        Assert.Equal("none", Value(".page-menu-open", "flex"));
+        Assert.Equal("2px solid var(--accent-strong)", Value(".page-menu-open:focus-visible", "outline"));
+        Assert.Equal("none", Value(".page-actions", "flex"));
+        Assert.Equal("auto", Value(".page-actions", "margin-left"));
+        Assert.EndsWith(" auto", Value(".format-bar", "margin"), StringComparison.Ordinal);
+        Assert.Equal("0 1000 auto", Value(".editor-bar .note-title", "flex"));
+        Assert.Equal("0 1 auto", Value(".format-bar", "flex"));
+        Assert.Equal("0", Value(".format-bar", "min-width"));
+        Assert.Equal("hidden", Value(".format-bar", "overflow"));
+    }
+
+    // 1130 AC-11: the pill and the menu take their colours from the theme's variables and have no rule for one theme.
+    [Fact]
+    public void PageMenu_UsesThemeVariablesOnly()
+    {
+        foreach ((string selector, string property, string value) in Declarations(Css()))
+        {
+            if (!selector.Contains(".page-menu", StringComparison.Ordinal) && !selector.Contains(".page-actions", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            Assert.DoesNotContain("data-theme", selector, StringComparison.Ordinal);
+            // The shadow is the one every popover has.
+            if (property != "box-shadow")
+            {
+                Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|\b(rgb|hsl)a?\(", value);
+            }
+
+            if (property is "background" or "background-color" or "color" or "border-color")
+            {
+                Assert.True(value is "transparent" or "none" || value.StartsWith("var(--", StringComparison.Ordinal), selector + " sets " + property + ": " + value);
+            }
+        }
     }
 
     // AC-10: the search popover's hits leave room for the top bar, the count, the "more" line and the status bar.
