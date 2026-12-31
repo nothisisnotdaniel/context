@@ -1,0 +1,315 @@
+@using System.Globalization
+@using Verdict.DecisionUi
+@inherits StateComponent
+@* Job 1125: the page of one open question (Page.Decide), opened from its row on the Decisions page. Verdict's own
+   screen (the DecisionScreen of the package Verdict.DecisionUi, record 750) shows it; this panel only gives it the
+   question and hands what was chosen and typed to DesktopActions. The package cleans texts more weakly than Context, so
+   every note text goes through OneLine first; an option's Id is its position, and what is written comes from the note's
+   raw text. It reloads whenever the state changes: the choice and what was typed stay while the question and its options
+   are the same; when they changed the choice goes. Main leaves the page after a decision (OnDecided) and shows the open
+   note again after every write (OnWritten). *@
+
+<section class="page decision-panel" aria-label="@Label">
+    <div class="panel-bar">
+        <h2 class="cut" title="@Label">@Label</h2>
+        @if (view is { Kind: QuestionViewKind.Open, Note: { } noted })
+        {
+            <button type="button" class="show-in-note" title="@($"Open {DesktopText.OneLine(noted.Name)} at the question")" @onclick="ShowInNote">Show in note</button>
+        }
+        <button type="button" class="close" aria-label="Close" title="Close" @onclick="() => OnClose.InvokeAsync()"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
+    </div>
+    @if (view is null)
+    {
+        <p class="grey" role="status">Loading…</p>
+    }
+    else if (view is { Kind: QuestionViewKind.Open, Question: { } question })
+    {
+        <DecisionScreen Question="@DesktopText.OneLine(question.Marker.Text)" Options="@Cards(question)" Texts="@Texts"
+                        ChosenId="@chosen" ChosenIdChanged="Choose"
+                        AddOptionOpen="@adding" AddOptionOpenChanged="ToggleAdding"
+                        AddOptionDraft="@draft" AddOptionDraftChanged="DraftTyped"
+                        OnSendOption="WriteOption" AddOptionMessage="@addMessage"
+                        Reason="@reason" ReasonChanged="ReasonTyped"
+                        OnDecide="WriteDecision" DecideMessage="@decideMessage">
+            <BeforeOptions>
+                @if (changed)
+                {
+                    <p class="yellow question-changed" role="status">The question changed. This is how it is now; choose again.</p>
+                }
+            </BeforeOptions>
+            <BeforeDecide>
+                @if (question.Options.More)
+                {
+                    <p class="grey options-more">More in the note.</p>
+                }
+            </BeforeDecide>
+            <DecideActions>
+                <button type="button" class="btn no-longer-needed" title="Close the question without choosing an option" @onclick="CloseUnanswered">@DecisionAnswer.NoLongerNeeded</button>
+            </DecideActions>
+        </DecisionScreen>
+    }
+    else
+    {
+        @if (view.Kind is QuestionViewKind.Unreadable)
+        {
+            <p class="red question-gone" role="status">Can't read this question.</p>
+        }
+        else
+        {
+            <p class="question-gone" role="status">This question is no longer open.</p>
+        }
+        @if ((addMessage ?? decideMessage) is string message)
+        {
+            <p class="red" role="alert">@message</p>
+        }
+        @if (Typed.Count > 0)
+        {
+            @* What was typed can still be copied from here. *@
+            <dl class="question-typed">
+                @foreach ((string name, string text) in Typed)
+                {
+                    <dt class="grey">@name</dt>
+                    <dd>@text</dd>
+                }
+            </dl>
+        }
+    }
+</section>
+
+@code {
+    private static readonly DecisionTexts Texts = new()
+    {
+        Options = "Options",
+        ChooseOption = "Choose {0}",
+        Recommended = "Recommended",
+        Chosen = "Chosen",
+        Pro = "Pro:",
+        Con = "Con:",
+        AddOption = "Add option",
+        OptionTitle = "Option",
+        OptionPros = "Pros, one per line",
+        OptionCons = "Cons, one per line",
+        OptionReason = "Reason (optional)",
+        SendOption = "Add",
+        CancelOption = "Cancel",
+        DecideHeading = "Your decision",
+        Reason = "Because (optional)",
+        Decide = "Decide",
+    };
+
+    private QuestionView? view;
+
+    // The question last shown open, which a reload is compared with, also after it was not open for a while.
+    private DecisionQuestion? asked;
+    private string? chosen;
+    private string reason = string.Empty;
+    private bool adding;
+    private NewOption draft = new();
+    private string? addMessage;
+    private string? decideMessage;
+    private bool changed;
+
+    // While a write runs, a reload would compare with the question from before it: it waits for the write's end.
+    private bool writing;
+    private bool reloadAfterWrite;
+    private int request;
+
+    /// <summary>The question's reference as the Decisions page shows it (<c>1234</c> or <c>ab12-1234</c>).</summary>
+    [Parameter]
+    public string Question { get; set; } = string.Empty;
+
+    /// <summary>Called with the note's name after an option was written into it.</summary>
+    [Parameter]
+    public EventCallback<string> OnWritten { get; set; }
+
+    /// <summary>Called with the note's name after the question was decided.</summary>
+    [Parameter]
+    public EventCallback<string> OnDecided { get; set; }
+
+    /// <summary>Called with the note's name and the question's marker token there (<c>ab12-1234</c>).</summary>
+    [Parameter]
+    public EventCallback<(string Name, string Decision)> OnShowInNote { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    private string Label => $"Question {DesktopText.OneLine(Question)}";
+
+    // What was typed and is not written, each line cleaned.
+    private List<(string Name, string Text)> Typed =>
+        new (string Name, string Text)[]
+        {
+            (Texts.Reason, reason),
+            (Texts.OptionTitle, draft.Title),
+            ("Pros", draft.Pros),
+            ("Cons", draft.Cons),
+            (Texts.OptionReason, draft.Reason),
+        }
+        .Where(t => !string.IsNullOrWhiteSpace(t.Item2))
+        .Select(t => (t.Item1, string.Join('\n', t.Item2.Split('\n').Select(DesktopText.OneLine))))
+        .ToList();
+
+    // The cards: cleaned texts, the position as Id.
+    private static List<ScreenOption> Cards(DecisionQuestion question) =>
+        question.Options.Options.Select((option, index) => new ScreenOption
+        {
+            Id = index.ToString(CultureInfo.InvariantCulture),
+            Title = DesktopText.OneLine(option.Text),
+            Pros = option.Pros.Select(DesktopText.OneLine).ToList(),
+            Cons = option.Cons.Select(DesktopText.OneLine).ToList(),
+        }).ToList();
+
+    protected override Task OnInitializedAsync() => Load();
+
+    protected override async Task OnStateChangedAsync()
+    {
+        if (writing)
+        {
+            reloadAfterWrite = true;
+            return;
+        }
+
+        await Load();
+        RenderLoaded();
+    }
+
+    // Reads the question again; an older request's result, and one a write overtook, is dropped.
+    private async Task Load()
+    {
+        int mine = ++request;
+        QuestionView result = DecisionParser.TryParseReference(Question, out DecisionRef reference)
+            ? await State.OpenQuestion(reference)
+            : new QuestionView(QuestionViewKind.NotOpen);
+        if (mine == request && !Disposed)
+        {
+            Show(result);
+        }
+    }
+
+    // Shows the question as just read. The choice is a position, so it goes when the question or its options changed;
+    // what was typed always stays.
+    private void Show(QuestionView result)
+    {
+        if (result.Question is { } now)
+        {
+            if (asked is { } before && !before.SameAs(now))
+            {
+                chosen = null;
+                changed = true;
+            }
+
+            asked = now;
+        }
+
+        view = result;
+    }
+
+    private void Choose(string id)
+    {
+        chosen = id;
+        changed = false;
+        decideMessage = null;
+    }
+
+    private void ToggleAdding(bool open)
+    {
+        adding = open;
+        addMessage = null;
+    }
+
+    private void DraftTyped(NewOption typed) => draft = typed;
+
+    private void ReasonTyped(string typed) => reason = typed;
+
+    private Task ShowInNote() => view is { Note: { } note } shown ? OnShowInNote.InvokeAsync((note.Name, shown.Token)) : Task.CompletedTask;
+
+    private async Task WriteDecision(DecisionInput input)
+    {
+        if (writing || view is not { Note: { } note } shown)
+        {
+            return;
+        }
+
+        if (!int.TryParse(input.OptionId, NumberStyles.None, CultureInfo.InvariantCulture, out int option))
+        {
+            decideMessage = DesktopActions.ChooseOptionText;
+            return;
+        }
+
+        BeginWrite();
+        ActionResult result = await Actions.DecideQuestion(note, shown.Prefix, shown.Number, option, input.Reason);
+        await EndDecide(result, note.Name);
+    }
+
+    private async Task CloseUnanswered()
+    {
+        if (writing || view is not { Note: { } note } shown)
+        {
+            return;
+        }
+
+        BeginWrite();
+        ActionResult result = await Actions.DecideQuestion(note, shown.Prefix, shown.Number, null, reason);
+        await EndDecide(result, note.Name);
+    }
+
+    private async Task WriteOption(NewOption typed)
+    {
+        if (writing || view is not { Note: { } note } shown)
+        {
+            return;
+        }
+
+        BeginWrite();
+        ActionResult result = await Actions.AddQuestionOption(
+            note, shown.Prefix, shown.Number, typed.Title, typed.Pros, typed.Cons, typed.Reason);
+        writing = false;
+        if (result is { Kind: ActionKind.Done, Note: { } saved })
+        {
+            // The question as just written is the one the choice was made in: the new card came last.
+            asked = DecisionAnswer.Find(saved.Text, shown.Prefix, shown.Number);
+            view = asked is null ? new QuestionView(QuestionViewKind.NotOpen) : new QuestionView(saved, asked, shown.Prefix, shown.Number);
+            adding = false;
+            draft = new NewOption();
+            await OnWritten.InvokeAsync(note.Name);
+        }
+        else
+        {
+            addMessage = DesktopText.OneLine(result.Text);
+        }
+
+        await ReloadIfNeeded(result);
+    }
+
+    private void BeginWrite()
+    {
+        writing = true;
+        // Drops a reload still under way: it may have read the note before the write.
+        request++;
+        reloadAfterWrite = false;
+        addMessage = null;
+        decideMessage = null;
+    }
+
+    private async Task EndDecide(ActionResult result, string name)
+    {
+        writing = false;
+        if (result.Kind == ActionKind.Done)
+        {
+            await OnDecided.InvokeAsync(name);
+            return;
+        }
+
+        decideMessage = DesktopText.OneLine(result.Text);
+        await ReloadIfNeeded(result);
+    }
+
+    // After a write: the state changed meanwhile, or the note is not as this page read it.
+    private async Task ReloadIfNeeded(ActionResult result)
+    {
+        if (!Disposed && (reloadAfterWrite || result.Reason == ActionReason.Changed))
+        {
+            await Load();
+        }
+    }
+}

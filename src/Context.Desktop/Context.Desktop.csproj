@@ -24,6 +24,9 @@
     <!-- Installer and updater for the Windows build, updater for the macOS builds; the version equals the vpk tool
          version in release.yml. -->
     <PackageReference Include="Velopack" Version="1.2.161" />
+    <!-- Job 1125: Verdict's decision screen (record 750), the only package from the github source (nuget.config); the
+         exact version, so a lock file can't move to another one. -->
+    <PackageReference Include="Verdict.DecisionUi" Version="[0.2.0]" />
   </ItemGroup>
 
   <!-- Job 583: the Windows TFM only. InteractiveExperiences is the smallest Windows App SDK component package with

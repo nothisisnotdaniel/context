@@ -345,7 +345,16 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     question that is a list item; `- + x` below an option is a pro, `- - x` a con. At most 20 options, 20 pros and 20
     cons each and 500 characters per text;
     `More` says that something was left out. `DecisionsView` has `Questions` beside `Decisions`; the command line lists
-    decisions only. **Numbers that outlive the index** (`decision-numbers.json` in the data folder):
+    decisions only. **Decided in the desktop app** (job 1125; `DecisionAnswer.cs`, pure text edits): the question's
+    paragraph becomes one line, `!d <token> <question><sep><answer>[, because <reason>]`; `<sep>` is `: `, or one space
+    after a question that ends in `?`, `!`, `.` or `:`, and the answer is the option's text or `No longer needed`.
+    Marker, indent, token and Markdown stay as written, the lines of a longer question are joined with one space, and
+    every byte outside the paragraph stays: this write numbers nothing and adds no folder line. **Add option** inserts
+    `- <title>`, `  - + <pro>`, `  - - <con>` and, for a typed reason, the plain sub-item `  - Reason: <reason>` below
+    the last option, with that list's marker and indent, or starts a list right after the question. The limits above
+    apply to what is typed (a reason too), and the edited text is read again: unless it holds exactly the old options
+    plus the new one, and every other marker as before, nothing is written.
+    **Numbers that outlive the index** (`decision-numbers.json` in the data folder):
     `{"prefix","high","used","decided"}`, the counter, the numbers in use above it and the decided numbers per prefix,
     at most 8 MiB. It is written before the note, under one `TagIndex.InLedger` transaction (`DecisionLedger`) with
     `decision_counter` and `decision_numbers`, so a number is not given again after its note, `context.db` or the file

@@ -312,15 +312,10 @@ internal static class DecisionParser
         string line = lines[index].Line;
         List<string> parts = [];
         AddPart(parts, line.AsSpan(marker.End));
-        for (int i = index + 1; i < lines.Count; i++)
+        int end = ParagraphEnd(lines, index);
+        for (int i = index + 1; i < end; i++)
         {
-            string next = lines[i].Line;
-            if (IsFence(next) || Kind(next) is not LineKind.Text || MarkerOf(next) is { Listed: true } || IsListLine(next))
-            {
-                break;
-            }
-
-            AddPart(parts, next.AsSpan());
+            AddPart(parts, lines[i].Line.AsSpan());
         }
 
         string text = string.Join('\n', parts);
@@ -340,6 +335,25 @@ internal static class DecisionParser
             lineStart + marker.TokenAt,
             marker.TokenLength,
             marker.Open);
+    }
+
+    // The index after the last line of the paragraph whose marker is on line index: it runs to the line before the next
+    // blank line, heading, fence line or list-marker line.
+    internal static int ParagraphEnd(List<(int Start, string Line)> lines, int index)
+    {
+        int end = index + 1;
+        while (end < lines.Count)
+        {
+            string next = lines[end].Line;
+            if (IsFence(next) || Kind(next) is not LineKind.Text || MarkerOf(next) is { Listed: true } || IsListLine(next))
+            {
+                break;
+            }
+
+            end++;
+        }
+
+        return end;
     }
 
     private static void AddPart(List<string> parts, ReadOnlySpan<char> line)

@@ -1,6 +1,6 @@
 # 750 The decision screen is Verdict's shared component
 
-Status: accepted
+Status: done (backlog item #835, job 1125)
 From: Context #685, 2026-12-28
 
 ## Context

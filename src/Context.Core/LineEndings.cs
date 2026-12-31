@@ -144,6 +144,27 @@ internal static class LineEndings
         return written.ToString();
     }
 
+    /// <summary>
+    /// <paramref name="opened"/> with the break flags its text has after <paramref name="edit"/> (job 1125): the breaks
+    /// outside the edit keep their own endings, the ones it brings get the most common one. Saved with
+    /// <see cref="ApplyInLines"/>, a mixed note then changes nowhere else, however different the text is.
+    /// </summary>
+    public static EditableNote WithEdit(EditableNote opened, TextEdit edit)
+    {
+        if (opened.LineCrlf is not { } flags || flags.Count != Breaks(opened.Text))
+        {
+            return opened;
+        }
+
+        int before = Breaks(opened.Text[..edit.Start]);
+        int removed = Breaks(opened.Text.Substring(edit.Start, edit.Length));
+        List<bool> edited = [.. flags.Take(before), .. Enumerable.Repeat(opened.HadCrlf, Breaks(edit.Text)), .. flags.Skip(before + removed)];
+        return new EditableNote(opened.Name, opened.Path, opened.Text, opened.Version, opened.HadCrlf, opened.HadBom, edited)
+        {
+            Target = opened.Target,
+        };
+    }
+
     private static string Uniform(string plainText, bool crlf) =>
         crlf ? plainText.Replace("\n", "\r\n", StringComparison.Ordinal) : plainText;
 

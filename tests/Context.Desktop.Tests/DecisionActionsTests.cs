@@ -130,7 +130,9 @@ public sealed class DecisionActionsTests : IDisposable
 
         Assert.Equal($"{Line}\n!d ab12-0001 one\n\n!d ab12-2 two\n", File.ReadAllText(PathOf("Plan")));
         string notice = DesktopActions.DecisionNoticeText(again.Decisions)!;
-        Assert.StartsWith("ab12-1 and 1 more are already decided, so", notice, StringComparison.Ordinal);
+        Assert.Equal(
+            "ab12-1 and 1 more are already decided, so they are !d again. Decisions can't be reopened; ask a new question instead.",
+            notice);
     }
 
     // 1110 AC-7: a save refused as changed on disk records nothing as decided.

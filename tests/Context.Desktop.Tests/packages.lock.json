@@ -529,6 +529,14 @@
         "resolved": "1.2.161",
         "contentHash": "OpHNacIumnkhaaX3ZlQ/TCR4YPOJvud2/PAOoWb6o+mIrLwIVA275I5wAgt4q/1O2VrJeDwR1qFQyqzG4lUArg=="
       },
+      "Verdict.DecisionUi": {
+        "type": "Transitive",
+        "resolved": "0.2.0",
+        "contentHash": "kLV04WxntqjxI3Ikcl0ZwxUK/mTXNfbr1UjsyP+Hh3q6P4QecVtHycM9wx1mX03GyzOAt4WOfw7LUy8dKF0fEQ==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Components.Web": "9.0.1"
+        }
+      },
       "xunit.abstractions": {
         "type": "Transitive",
         "resolved": "2.0.3",
@@ -581,7 +589,8 @@
         "dependencies": {
           "Context.Core": "[1.0.0, )",
           "Photino.Blazor": "[4.0.13, )",
-          "Velopack": "[1.2.161, )"
+          "Velopack": "[1.2.161, )",
+          "Verdict.DecisionUi": "[0.2.0, 0.2.0]"
         }
       }
     }

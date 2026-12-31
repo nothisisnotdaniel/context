@@ -2761,6 +2761,45 @@ internal sealed class DesktopState
     });
 
     /// <summary>
+    /// Job 1125: the open question <paramref name="reference"/> names, read for the decision page from its note as it is
+    /// on disk now, after syncing the index; off the calling thread. Reads only and never throws: any failure gives
+    /// <see cref="QuestionViewKind.Unreadable"/>.
+    /// </summary>
+    public Task<QuestionView> OpenQuestion(DecisionRef reference) => Task.Run(() =>
+    {
+        try
+        {
+            string name;
+            string written;
+            lock (indexGate)
+            {
+                index.Sync(notes);
+                if (index.DecisionByReference(reference, index.OwnFolder) is not { Prefix: string prefix } decision)
+                {
+                    return new QuestionView(QuestionViewKind.NotOpen);
+                }
+
+                name = decision.Note;
+                written = index.DecisionFolderAliases().FirstOrDefault(a => a.Alias == prefix)?.Prefix ?? prefix;
+            }
+
+            if (!notes.TryFind(name, out NoteInfo? found))
+            {
+                return new QuestionView(QuestionViewKind.NotOpen);
+            }
+
+            EditableNote note = notes.ReadForEdit(found!);
+            return DecisionAnswer.Find(note.Text, written, reference.Number) is { } question
+                ? new QuestionView(note, question, written, reference.Number)
+                : new QuestionView(QuestionViewKind.NotOpen);
+        }
+        catch (Exception)
+        {
+            return new QuestionView(QuestionViewKind.Unreadable);
+        }
+    });
+
+    /// <summary>
     /// Job 349: the prefixes the editor draws a note's Copy reference buttons with: the folder's own prefix and, for a
     /// note whose <c>decision-folder::</c> GUID is a clashing foreign folder's, the aliases its markers with a prefix of
     /// this folder show as, by that prefix (job 1110: also an earlier one).

@@ -105,6 +105,7 @@ Direct and transitive packages from every `packages.lock.json` (all targets and 
 | SQLitePCLRaw.lib.e_sqlite3 | 2.1.13 | Apache-2.0 | runtime | [nuget.org](https://www.nuget.org/packages/SQLitePCLRaw.lib.e_sqlite3/2.1.13/License) |
 | SQLitePCLRaw.provider.e_sqlite3 | 2.1.13 | Apache-2.0 | runtime | [nuget.org](https://www.nuget.org/packages/SQLitePCLRaw.provider.e_sqlite3/2.1.13/License) |
 | Velopack | 1.2.161 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Velopack/1.2.161/License) |
+| Verdict.DecisionUi | 0.2.0 | FSL-1.1-ALv2 | runtime | [LICENSE.md](https://github.com/nothisisnotdaniel/Verdict/blob/8faeb074c4bd49d19bf4e3d3f0589374d2f70b4c/LICENSE.md) |
 | xunit | 2.9.3 | Apache-2.0 | test | [nuget.org](https://www.nuget.org/packages/xunit/2.9.3/License) |
 | xunit.abstractions | 2.0.3 | Apache-2.0 | test | [nuget.org](https://www.nuget.org/packages/xunit.abstractions/2.0.3/License) |
 | xunit.analyzers | 1.18.0 | Apache-2.0 | test | [nuget.org](https://www.nuget.org/packages/xunit.analyzers/1.18.0/License) |
