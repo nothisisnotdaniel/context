@@ -244,8 +244,9 @@ plugin (no text change): `setDecisionTitles(element, [[ref, headline|null]…])`
 as grey `span.decision-ref-unknown` (`title` `No decision #!d<ref>.`); code marks, code blocks and a paragraph's own
 marker are skipped. `NoteEditor` reads `decisionReferencesIn` after mount, reload, restore and every `Done` save,
 looks them up with `DesktopState.DecisionTitles(refs, sync: !Sensitive)` and sends the titles; a click on a
-reference calls `OnDecision(ref)` -> `EditorInterop.DecisionClicked`: in the open note `scrollToDecision` jumps in
-place, else `DesktopState.DecisionNote(ref)` and `OnOpenDecision` -> `Main.RequestOpen(name, null, ref)`; no owner:
+reference calls `OnDecision(ref, other)` -> `EditorInterop.DecisionClicked` (`other`: Cmd, or Ctrl outside macOS, was
+held, so the note opens in the split view's other pane, [split-view.md](split-view.md)): in the open note
+`scrollToDecision` jumps in place, else `DesktopState.DecisionNote(ref)` and `OnOpenDecision` -> `Main.RequestOpen(name, null, ref)`; no owner:
 grey `No decision #!d<ref>.`. `scrollToDecision(element, token)` puts the cursor at the start of the decision
 paragraph with that token, scrolls it into view and adds the node decoration `decision-flash` (none with reduced
 motion); false when there is none, and the note shows grey `<name> has no decision #!d<ref>.`. The `Decision`

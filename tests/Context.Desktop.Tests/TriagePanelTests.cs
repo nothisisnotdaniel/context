@@ -512,8 +512,8 @@ public sealed class TriagePanelTests : IDisposable
         await StaleClick.KeyDownAsync(cut, ".palette-input", new KeyboardEventArgs { Key = "Enter" });
 
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".triage-panel .triage-item")), Wait);
-        // 695: the top bar left the main region, so the panel is its first child.
-        Assert.True(cut.Find("main.current-region").Children[0].ClassList.Contains("triage-panel"));
+        // 695: the top bar left the main region, so the panel is its pane's first child (1144).
+        Assert.True(cut.Find("main.current-region > .panes > .pane").Children[0].ClassList.Contains("triage-panel"));
         Assert.Empty(cut.FindAll(".palette"));
 
         await StaleClick.ClickAsync(cut, ".triage-panel button.close");

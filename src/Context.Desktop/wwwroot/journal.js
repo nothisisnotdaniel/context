@@ -13,7 +13,7 @@
                     stop(id);
                     bridge.invokeMethodAsync("OnJournalBottom");
                 }
-            }, { root: marker.closest(".current-region") });
+            }, { root: marker.closest(".note-pane") ?? marker.closest(".current-region") });
             observers.set(id, observer);
             observer.observe(marker);
         }

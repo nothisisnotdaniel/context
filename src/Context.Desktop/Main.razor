@@ -41,7 +41,7 @@
                     CanSplit="@CanSplit" OnSplit="OpenSplitPicker" />
             @* Job 806: saves the split view whenever its two notes or its divider changed since the last save. *@
             <SplitWatch Changed="@SplitChanged" Key="@SplitKey" OnChange="SaveSplitAsync" />
-            <main class="current-region@(page == Page.Journal ? " journal-region" : null)" @ref="region">
+            <main class="current-region@(!split && page == Page.Journal ? " journal-region" : null)" @ref="region">
                 @if (onThisDayShown)
                 {
                     <OnThisDayBanner OnOpen="OpenFromOnThisDay" OnMore="ShowOnThisDay" OnClose="CloseOnThisDayBanner" />
@@ -74,255 +74,228 @@
                         <button type="button" class="call-offer-dismiss" @onclick="DismissCall">Dismiss</button>
                     </div>
                 }
-                @if (page == Page.Triage)
-                {
-                    <TriagePanel Guard="TriageHeld" OnTriaged="Triaged" OnClose="CloseTriage" />
-                }
-                @if (page == Page.Journal)
-                {
-                    <JournalPanel @ref="journalPanel" OnOpen="OpenFromJournal" OnAppointment="OpenAppointment" OnClose="CloseJournal" />
-                }
-                @if (page == Page.Done)
-                {
-                    <DonePanel OnClose="CloseDone" />
-                }
-                @if (page == Page.OnThisDay)
-                {
-                    <OnThisDayPanel OnOpen="RequestOpen" OnClose="CloseOnThisDay" />
-                }
-                @if (page == Page.Glossary)
-                {
-                    <GlossaryPanel Filter="@glossaryShown" Request="glossaryRequest" OnOpen="RequestOpen" OnClose="CloseGlossary" />
-                }
-                @if (page == Page.MailDigest)
-                {
-                    <MailDigestPanel OnClose="CloseMailDigest" />
-                }
-                @if (page == Page.Settings)
-                {
-                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" HeadingsGuard="HeadingsHeld" OnHeadingsChanged="HeadingsChanged" BackupGuard="HeadingsHeld" />
-                }
-                @if (page == Page.Appointment && appointmentShown is { } shownAppointment)
-                {
-                    <AppointmentPanel Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="RequestOpen" OnPerson="OpenMention" OnCreate="CreateAppointmentNote" OnCreated="AppointmentNoteCreated" OnTicked="FocusLayout" OnClose="CloseAppointment" />
-                }
-                @if (page != Page.Journal && reviewShown)
-                {
-                    <ReviewPanel OnOpen="RequestOpen" OnClose="CloseReview" />
-                }
-                @if (page == Page.Board && boardShown is { } boardTag)
-                {
-                    <BoardPanel Tag="@boardTag" OnOpen="RequestOpen" OnClose="CloseBoard" />
-                }
-                @if (page == Page.People)
-                {
-                    <PeoplePanel OnOpen="RequestOpen" OnClose="ClosePeople" />
-                }
-                @if (page == Page.Todos)
-                {
-                    <AllTodosPanel OnOpen="RequestOpen" OnMeeting="OpenAppointment" OnPerson="OpenMention" OnTicked="FocusLayout" OnShowLine="OpenClosedTask" OnClose="CloseTodos" />
-                }
-                @if (page == Page.Tags)
-                {
-                    <TagsPanel Selected="@tagShown" OnTag="ShowTag" OnClose="CloseTags" />
-                }
-                @if (page != Page.Journal && tagShown is { } tag)
-                {
-                    <TagPanel Tag="@tag" OnOpen="RequestOpen" OnBoard="ShowBoard" OnClose="CloseTag" />
-                }
-                @if (page != Page.Journal && findShown is { } find)
-                {
-                    <FindPanel Key="@find.Key" Value="@find.Value" OnOpen="RequestOpen" OnClose="CloseFind" />
-                }
-                @if (page == Page.Search && searchShown is { } search)
-                {
-                    <SearchPanel Text="@search" Request="@searchRequest" Focus="@searchFocus" OnOpen="OpenFromSearch" OnClose="CloseSearch" />
-                }
-                @if (page == Page.Decisions && decisionsShown is { } decisionsTag)
-                {
-                    <DecisionsPanel Tag="@decisionsTag" OnOpen="OpenFromDecisions" OnOpenDecision="OpenDecisionFromDecisions" OnOpenQuestion="ShowQuestion" OnWritten="QuestionWritten" OnClose="CloseDecisions" />
-                }
-                @if (page == Page.Decide && questionShown is { } question)
-                {
-                    <DecisionPanel @key="question" Question="@question" OnDecided="@(name => Decided(question, name))" OnWritten="QuestionWritten" OnShowInNote="OpenDecisionFromDecisions" OnClose="BackToDecisions" />
-                }
-                @if (page != Page.Journal && similarShown)
-                {
-                    <SimilarPanel OnOpen="RequestOpen" OnClose="CloseSimilar" Guard="MergeHeld" OnMerged="Merged" />
-                }
-                <div class="note-area@(otherName is null ? null : " split")" hidden="@(page != Page.None)">
-                    @if (openName is { } name)
+                @* Job 1144: one pane, or the split view's two (job 806, the left one first), each with its page and its note. A
+                   pane is keyed by its own state and the boxes around its page and editor are the same with and without a
+                   split, so a split that opens or closes and a pane made active mount no page and no editor again. *@
+                <div class="@(split ? "note-area split" : "panes")">
+                    @foreach (PaneView pane in Panes)
                     {
-                        @* Job 659: focus mode shows only the editor, its rename/subpage/move field and the alert lines. *@
-                        bool focused = Focused;
-                        IReadOnlyList<PageAction> pageActions = PageActionsFor(snapshot);
-                        @* Job 806: the panels above and below the editor, once: with the single editor, or in the active pane
-                           only. A template adds no element of its own. *@
-                        RenderFragment above = @<text>
-                            @if (!focused && searchBack is { } back && string.Equals(back.Note, name, StringComparison.Ordinal))
+                        bool active = ReferenceEquals(pane, view);
+                        string? paneName = active ? openName : otherName;
+                        <div class="@PaneClass(pane)" @key="pane" @ref="pane.Element" role="@(split ? "group" : null)" tabindex="@(split ? "-1" : null)"
+                             aria-label="@(split ? PaneLabel(pane, paneName) : null)" aria-current="@(split && active ? "true" : null)"
+                             @onpointerdown="Activates<PointerEventArgs>(pane)" @onfocusin="Activates<FocusEventArgs>(pane)">
+                            @if (split)
                             {
-                                <button type="button" class="search-back" @onclick="BackToSearch">Back to search</button>
-                            }
-                            @if (!focused && name.Contains('/'))
-                            {
-                                <nav class="breadcrumb" aria-label="Breadcrumb">
-                                    <ol>
-                                        @foreach ((string ancestor, string segment) in Ancestors(name))
-                                        {
-                                            string ancestorShown = DesktopText.OneLine(ancestor);
-                                            string segmentShown = DesktopText.OneLine(segment);
-                                            <li>
-                                                <button type="button" class="crumb cut" title="@ancestorShown" @onclick="() => RequestOpen(ancestor)">@segmentShown</button>
-                                            </li>
-                                        }
-                                        @{
-                                            string currentShown = DesktopText.OneLine(name[(name.LastIndexOf('/') + 1)..]);
-                                            string fullShown = DesktopText.OneLine(name);
-                                        }
-                                        <li><span class="crumb-current cut" aria-current="page" title="@fullShown">@currentShown</span></li>
-                                    </ol>
-                                </nav>
-                            }
-                            @if (renaming || subpaging || moving)
-                            {
-                                <div class="note-toolbar">
-                                    @if (subpaging)
-                                    {
-                                        <input type="text" class="subpage-title" value="@subpageText" maxlength="200" disabled="@running"
-                                               aria-label="Subpage title" placeholder="Subpage title" @ref="subpageField" @oninput="SubpageTyped" @onkeydown="e => CreateSubpage(e)" />
-                                        <button type="button" class="cancel-subpage" disabled="@running" @onclick="CancelSubpage">Cancel</button>
-                                    }
-                                    else if (moving)
-                                    {
-                                        <input type="text" class="move-parent" value="@moveText" maxlength="500" disabled="@running"
-                                               aria-label="New parent" placeholder="Empty: top level" @ref="moveField" @oninput="MoveTyped" @onkeydown="e => MoveHere(e)" />
-                                        <button type="button" class="cancel-move" disabled="@running" @onclick="CancelMove">Cancel</button>
-                                    }
-                                    else if (renaming)
-                                    {
-                                        <input type="text" class="rename-title" value="@renameText" maxlength="200" disabled="@running"
-                                               aria-label="New name" placeholder="New name" @ref="renameField" @oninput="RenameTyped" @onkeydown="e => SaveName(e)" />
-                                        <button type="button" class="cancel-rename" disabled="@running" @onclick="CancelRename">Cancel</button>
-                                    }
+                                <div class="pane-head">
+                                    <button type="button" class="pane-close" aria-label="Close pane" title="Close pane" @onclick="() => ClosePane(pane)"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
                                 </div>
                             }
-                            @if (!focused && DesktopState.MeetingNoteDay(name) is { } meetingDay)
+                            @if (pane.Page == Page.Triage)
                             {
-                                @* A meeting note's tied todos (job 287); the panel shows nothing unless one of the day's
-                                   appointments has this note. *@
-                                <MeetingTodosPanel @key="name" Day="meetingDay" NoteName="@name" OnTicked="FocusLayout" />
+                                <TriagePanel Guard="TriageHeld" OnTriaged="Triaged" OnClose="() => In(pane, CloseTriage)" />
                             }
-                        </text>;
-                        RenderFragment below = @<text>
-                            @if (!focused)
+                            @if (pane.Page == Page.Journal)
                             {
-                                <SourcesPanel @ref="sourcesPanel" Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnOpen="RequestOpen" />
+                                <JournalPanel @ref="pane.Journal" Split="split" OnOpen="(JournalNoteLink link) => In(pane, () => OpenFromJournal(link))" OnAppointment="((string Title, DateOnly Day) appointment) => In(pane, () => OpenAppointment(appointment))" OnClose="() => In(pane, LeaveJournal)" />
                             }
-                            @* 338: a person page is a flat page, so it shows no Subpages section. *@
-                            @if (!focused && People.PersonOf(name) is null && Children(Snapshot, name) is { Count: > 0 } children)
+                            @if (pane.Page == Page.Done)
                             {
-                                <nav class="subpages" aria-label="Subpages">
-                                    <h2>Subpages</h2>
-                                    <ul>
-                                        @foreach ((NoteInfo child, int below) in children)
-                                        {
-                                            string childName = child.Name;
-                                            <li>
-                                                <button type="button" class="subpage-link cut" title="@DesktopText.OneLine(childName)" @onclick="() => RequestOpen(childName)">@DesktopText.NoteName(child.Title)</button>
-                                                @if (below > 0)
-                                                {
-                                                    <span class="subpage-count">@(below == 1 ? "1 subpage" : $"{below} subpages")</span>
-                                                }
-                                            </li>
-                                        }
-                                    </ul>
-                                </nav>
+                                <DonePanel OnClose="() => In(pane, CloseDone)" />
                             }
-                            @if (!focused && historyShown)
+                            @if (pane.Page == Page.OnThisDay)
                             {
-                                <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore"
-                                              OnProtect="ProtectVersion" OnUnprotect="UnprotectVersion" OnThin="AskThinHistory" OnClose="CloseHistory" />
+                                <OnThisDayPanel OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseOnThisDay)" />
                             }
-                            @if (!focused && People.PersonOf(name) is { } person)
+                            @if (pane.Page == Page.Glossary)
                             {
-                                <PersonPanel Person="@person" Note="@name" Sensitive="@openSensitive" Guard="MergeHeld" OnMoved="Merged"
-                                             OnOpen="RequestOpen" OnPerson="OpenMention" />
+                                <GlossaryPanel Filter="@pane.GlossaryShown" Request="pane.GlossaryRequest" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseGlossary)" />
                             }
-                            @if (!focused && WorkItems.ItemOf(name) is { } item)
+                            @if (pane.Page == Page.MailDigest)
                             {
-                                <ItemPanel Item="item" OnOpen="RequestOpen" OnPerson="OpenMention" />
+                                <MailDigestPanel OnClose="() => In(pane, CloseMailDigest)" />
                             }
-                            @if (!focused)
+                            @if (pane.Page == Page.Settings)
                             {
-                                <LinksPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnOpen="RequestOpen" OnTag="ShowTag" />
+                                <SettingsPanel OnClose="() => In(pane, CloseSettings)" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" HeadingsGuard="HeadingsHeld" OnHeadingsChanged="HeadingsChanged" BackupGuard="HeadingsHeld" />
                             }
-                        </text>;
-                        @if (otherName is { } otherShown)
-                        {
-                            @* Job 806: the split view. Each pane keeps its editor at a fixed place (the left one first), so
-                               making the other pane active swaps no editor. *@
-                            @foreach (bool left in PaneSides)
+                            @if (pane.Page == Page.Appointment && pane.AppointmentShown is { } shownAppointment)
                             {
-                                bool active = left == activeLeft;
-                                string paneName = active ? name : otherShown;
-                                bool paneSensitive = active ? openSensitive : otherSensitive;
-                                JournalNoteLink? paneLink = active ? journalNote : otherLink;
-                                int paneGeneration = active ? editorGeneration : otherGeneration;
-                                <div class="note-pane@(active ? " active" : null)" @key="left" role="group" aria-label="@DesktopText.OneLine(paneName)" aria-current="@(active ? "true" : null)"
-                                     @onpointerdown="() => ActivatePane(left)" @onfocusin="() => ActivatePane(left)">
-                                    <div class="pane-head">
-                                        <button type="button" class="pane-close" aria-label="Close pane" title="Close pane" @onclick="() => ClosePane(left)"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
-                                    </div>
-                                    @if (active)
-                                    {
-                                        @above
-                                    }
-                                    @if (left)
-                                    {
-                                        <NoteEditor @key="(paneName, paneSensitive, paneLink)" @ref="LeftEditor" Name="@paneName" Sensitive="paneSensitive" JournalLink="paneLink"
-                                                Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
-                                                OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
-                                                OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
-                                                OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded"
-                                                PageActions="@(active ? pageActions : [])" PageActionsDisabled="PageActionsDisabled" OnPageAction="RunPageAction" OnMenuOpen="CloseTopBarPopovers" />
-                                    }
-                                    else
-                                    {
-                                        <NoteEditor @key="(paneName, paneSensitive, paneLink)" @ref="RightEditor" Name="@paneName" Sensitive="paneSensitive" JournalLink="paneLink"
-                                                Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
-                                                OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
-                                                OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
-                                                OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded"
-                                                PageActions="@(active ? pageActions : [])" PageActionsDisabled="PageActionsDisabled" OnPageAction="RunPageAction" OnMenuOpen="CloseTopBarPopovers" />
-                                    }
-                                    @if (active)
-                                    {
-                                        @below
-                                    }
-                                </div>
-                                @if (left)
+                                <AppointmentPanel Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnPerson="(string mention) => In(pane, () => OpenMention(mention))" OnCreate="() => In(pane, CreateAppointmentNote)" OnCreated="(string note) => In(pane, () => AppointmentNoteCreated(note))" OnTicked="FocusLayout" OnClose="() => In(pane, CloseAppointment)" />
+                            }
+                            @if (pane.PanelsShown && pane.ReviewShown)
+                            {
+                                <ReviewPanel OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseReview)" />
+                            }
+                            @if (pane.Page == Page.Board && pane.BoardShown is { } boardTag)
+                            {
+                                <BoardPanel Tag="@boardTag" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseBoard)" />
+                            }
+                            @if (pane.Page == Page.People)
+                            {
+                                <PeoplePanel OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, ClosePeople)" />
+                            }
+                            @if (pane.Page == Page.Todos)
+                            {
+                                <AllTodosPanel OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnMeeting="((string Title, DateOnly Day) appointment) => In(pane, () => OpenAppointment(appointment))" OnPerson="(string mention) => In(pane, () => OpenMention(mention))" OnTicked="FocusLayout" OnShowLine="((string Note, int Line) task) => In(pane, () => OpenClosedTask(task))" OnClose="() => In(pane, CloseTodos)" />
+                            }
+                            @if (pane.Page == Page.Tags)
+                            {
+                                <TagsPanel Selected="@pane.TagShown" OnTag="(string opened) => In(pane, () => ShowTag(opened))" OnClose="() => In(pane, CloseTags)" />
+                            }
+                            @if (pane.PanelsShown && pane.TagShown is { } tag)
+                            {
+                                <TagPanel Tag="@tag" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnBoard="(string opened) => In(pane, () => ShowBoard(opened))" OnClose="() => In(pane, CloseTag)" />
+                            }
+                            @if (pane.PanelsShown && pane.FindShown is { } find)
+                            {
+                                <FindPanel Key="@find.Key" Value="@find.Value" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseFind)" />
+                            }
+                            @if (pane.Page == Page.Search && pane.SearchShown is { } search)
+                            {
+                                <SearchPanel Text="@search" Request="@pane.SearchRequest" Focus="@pane.SearchFocus" OnOpen="((string Note, string Text) hit) => In(pane, () => OpenFromSearch(hit))" OnSearched="text => pane.SearchTitle = text" OnClose="() => In(pane, CloseSearch)" />
+                            }
+                            @if (pane.Page == Page.Decisions && pane.DecisionsShown is { } decisionsTag)
+                            {
+                                <DecisionsPanel Tag="@decisionsTag" OnOpen="(string note) => In(pane, () => OpenFromDecisions(note))" OnOpenDecision="((string Name, string Decision) target) => In(pane, () => OpenDecisionFromDecisions(target))" OnOpenQuestion="(string label) => In(pane, () => ShowQuestion(label))" Guard="QuestionHeld" OnWritten="QuestionWritten" OnClose="() => In(pane, CloseDecisions)" />
+                            }
+                            @if (pane.Page == Page.Decide && pane.QuestionShown is { } question)
+                            {
+                                <DecisionPanel @key="question" Question="@question" OnDecided="@(name => Decided(pane, question, name))" Guard="QuestionHeld" OnWritten="QuestionWritten" OnShowInNote="((string Name, string Decision) target) => In(pane, () => OpenDecisionFromDecisions(target))" OnClose="() => In(pane, BackToDecisions)" />
+                            }
+                            @if (pane.PanelsShown && pane.SimilarShown)
+                            {
+                                <SimilarPanel OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseSimilar)" Guard="MergeHeld" OnMerged="Merged" />
+                            }
+                            <div class="@(split ? "pane-note" : "note-area")" hidden="@(pane.Page != Page.None)">
+                                @if (paneName is { } name)
                                 {
-                                    <div class="pane-divider" role="separator" aria-orientation="vertical" aria-label="Resize panes" tabindex="0"
-                                         aria-valuenow="@divider" aria-valuemin="@SplitLayout.Min" aria-valuemax="@SplitLayout.Max"
-                                         @onpointerdown="StartDividerDrag" @onkeydown="DividerKey"></div>
+                                    @* Job 659: focus mode shows only the editor, its rename/subpage/move field and the alert lines. *@
+                                    bool focused = Focused;
+                                    bool sensitive = active ? openSensitive : otherSensitive;
+                                    JournalNoteLink? link = active ? journalNote : otherLink;
+                                    int shownEditor = active ? editorGeneration : otherGeneration;
+                                    @* Job 806: the panels above and below the editor show in the active pane only. *@
+                                    @if (active)
+                                    {
+                                        @if (!focused && searchBack is { } back && string.Equals(back.Note, name, StringComparison.Ordinal))
+                                        {
+                                            <button type="button" class="search-back" @onclick="BackToSearch">Back to search</button>
+                                        }
+                                        @if (!focused && name.Contains('/'))
+                                        {
+                                            <nav class="breadcrumb" aria-label="Breadcrumb">
+                                                <ol>
+                                                    @foreach ((string ancestor, string segment) in Ancestors(name))
+                                                    {
+                                                        string ancestorShown = DesktopText.OneLine(ancestor);
+                                                        string segmentShown = DesktopText.OneLine(segment);
+                                                        <li>
+                                                            <button type="button" class="crumb cut" title="@ancestorShown" @onclick="() => RequestOpen(ancestor)">@segmentShown</button>
+                                                        </li>
+                                                    }
+                                                    @{
+                                                        string currentShown = DesktopText.OneLine(name[(name.LastIndexOf('/') + 1)..]);
+                                                        string fullShown = DesktopText.OneLine(name);
+                                                    }
+                                                    <li><span class="crumb-current cut" aria-current="page" title="@fullShown">@currentShown</span></li>
+                                                </ol>
+                                            </nav>
+                                        }
+                                        @if (renaming || subpaging || moving)
+                                        {
+                                            <div class="note-toolbar">
+                                                @if (subpaging)
+                                                {
+                                                    <input type="text" class="subpage-title" value="@subpageText" maxlength="200" disabled="@running"
+                                                           aria-label="Subpage title" placeholder="Subpage title" @ref="subpageField" @oninput="SubpageTyped" @onkeydown="e => CreateSubpage(e)" />
+                                                    <button type="button" class="cancel-subpage" disabled="@running" @onclick="CancelSubpage">Cancel</button>
+                                                }
+                                                else if (moving)
+                                                {
+                                                    <input type="text" class="move-parent" value="@moveText" maxlength="500" disabled="@running"
+                                                           aria-label="New parent" placeholder="Empty: top level" @ref="moveField" @oninput="MoveTyped" @onkeydown="e => MoveHere(e)" />
+                                                    <button type="button" class="cancel-move" disabled="@running" @onclick="CancelMove">Cancel</button>
+                                                }
+                                                else if (renaming)
+                                                {
+                                                    <input type="text" class="rename-title" value="@renameText" maxlength="200" disabled="@running"
+                                                           aria-label="New name" placeholder="New name" @ref="renameField" @oninput="RenameTyped" @onkeydown="e => SaveName(e)" />
+                                                    <button type="button" class="cancel-rename" disabled="@running" @onclick="CancelRename">Cancel</button>
+                                                }
+                                            </div>
+                                        }
+                                        @if (!focused && DesktopState.MeetingNoteDay(name) is { } meetingDay)
+                                        {
+                                            @* A meeting note's tied todos (job 287); the panel shows nothing unless one of the day's
+                                               appointments has this note. *@
+                                            <MeetingTodosPanel @key="name" Day="meetingDay" NoteName="@name" OnTicked="FocusLayout" />
+                                        }
+                                    }
+                                    <NoteEditor @key="(name, sensitive, link)" @ref="pane.Editor" Name="@name" Sensitive="sensitive" JournalLink="link"
+                                                Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
+                                                OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
+                                                OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
+                                                OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded"
+                                                PageActions="@(active ? PageActionsFor(snapshot) : [])" PageActionsDisabled="PageActionsDisabled" OnPageAction="RunPageAction" OnMenuOpen="CloseTopBarPopovers" />
+                                    @if (active)
+                                    {
+                                        @if (!focused)
+                                        {
+                                            <SourcesPanel @ref="sourcesPanel" Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnOpen="RequestOpen" />
+                                        }
+                                        @* 338: a person page is a flat page, so it shows no Subpages section. *@
+                                        @if (!focused && People.PersonOf(name) is null && Children(Snapshot, name) is { Count: > 0 } children)
+                                        {
+                                            <nav class="subpages" aria-label="Subpages">
+                                                <h2>Subpages</h2>
+                                                <ul>
+                                                    @foreach ((NoteInfo child, int below) in children)
+                                                    {
+                                                        string childName = child.Name;
+                                                        <li>
+                                                            <button type="button" class="subpage-link cut" title="@DesktopText.OneLine(childName)" @onclick="() => RequestOpen(childName)">@DesktopText.NoteName(child.Title)</button>
+                                                            @if (below > 0)
+                                                            {
+                                                                <span class="subpage-count">@(below == 1 ? "1 subpage" : $"{below} subpages")</span>
+                                                            }
+                                                        </li>
+                                                    }
+                                                </ul>
+                                            </nav>
+                                        }
+                                        @if (!focused && historyShown)
+                                        {
+                                            <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore"
+                                                          OnProtect="ProtectVersion" OnUnprotect="UnprotectVersion" OnThin="AskThinHistory" OnClose="CloseHistory" />
+                                        }
+                                        @if (!focused && People.PersonOf(name) is { } person)
+                                        {
+                                            <PersonPanel Person="@person" Note="@name" Sensitive="@openSensitive" Guard="MergeHeld" OnMoved="Merged"
+                                                         OnOpen="RequestOpen" OnPerson="OpenMention" />
+                                        }
+                                        @if (!focused && WorkItems.ItemOf(name) is { } item)
+                                        {
+                                            <ItemPanel Item="item" OnOpen="RequestOpen" OnPerson="OpenMention" />
+                                        }
+                                        @if (!focused)
+                                        {
+                                            <LinksPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnOpen="RequestOpen" OnTag="ShowTag" />
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                        else
+                                else if (!(split && pane.Covered))
+                                {
+                                    <p class="grey no-note">No note open. Click Today to open today's note.</p>
+                                }
+                            </div>
+                        </div>
+                        @if (split && ReferenceEquals(pane, Panes[0]))
                         {
-                            @above
-                            int shownEditor = editorGeneration;
-                            <NoteEditor @key="(name, openSensitive, journalNote)" @ref="editor" Name="@name" Sensitive="openSensitive" JournalLink="journalNote"
-                                        OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" Line="@openLine" ScrollTop="@openScrollTop" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
-                                        OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
-                                        OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded"
-                                        PageActions="pageActions" PageActionsDisabled="PageActionsDisabled" OnPageAction="RunPageAction" OnMenuOpen="CloseTopBarPopovers" />
-                            @below
+                            <div class="pane-divider" role="separator" aria-orientation="vertical" aria-label="Resize panes" tabindex="0"
+                                 aria-valuenow="@divider" aria-valuemin="@SplitLayout.Min" aria-valuemax="@SplitLayout.Max"
+                                 @onpointerdown="StartDividerDrag" @onkeydown="DividerKey"></div>
                         }
-                    }
-                    else
-                    {
-                        <p class="grey no-note">No note open. Click Today to open today's note.</p>
                     }
                 </div>
             </main>
@@ -361,7 +334,7 @@
         </div>
         @if (discarding)
         {
-            <ConfirmDialog Question="@($"Discard changes to {DesktopText.OneLine(openName ?? string.Empty)}?")" ConfirmLabel="Discard"
+            <ConfirmDialog Question="@($"Discard changes to {DesktopText.OneLine((pendingOther ? otherName : openName) ?? string.Empty)}?")" ConfirmLabel="Discard"
                            OnConfirm="Discard" OnCancel="KeepEditing" />
         }
         @if (deleteTarget is { } doomed)
@@ -483,12 +456,12 @@
         }
         @if (paletteOpen)
         {
-            <CommandPalette OnRun="RunCommand" OnClose="ClosePalette" />
+            <CommandPalette OnRun="@(line => PaneClick.During(false, () => RunCommand(line)))" OnClose="ClosePalette" />
         }
         @if (switcherOpen)
         {
             <QuickSwitcher Names="switcherNames" Locked="switcherLocked" Recent="State.Recent" Pinned="State.Pinned"
-                           OnOpen="SwitchTo" OnCreate="SwitchCreate" OnClose="CloseSwitcher" />
+                           OnOpen="@(name => PaneClick.During(false, () => SwitchTo(name)))" OnCreate="@(title => PaneClick.During(false, () => SwitchCreate(title)))" OnClose="CloseSwitcher" />
         }
     }
 }
@@ -499,8 +472,17 @@ else
 <StatusBarView Focus="@Focused" OnUndo="Undo" OnButtonGone="FocusLayout" />
 
 @code {
+    // Job 1144: what the active pane shows besides its note: its page, its panels and the steps back to a view. While the
+    // view is split, otherView is the other pane's; a swap of the panes swaps the two. The names below read the active one.
+    private PaneView view = new PaneView();
+    private PaneView otherView = new PaneView();
+    private bool split;
     private string? openName;
-    private NoteEditor? editor;
+    private NoteEditor? editor
+    {
+        get => view.Editor;
+        set => view.Editor = value;
+    }
 
     // The open note's outline, as the current editor last reported it (shown in the right sidebar). Each editor is
     // handed the generation it was rendered with; a report from an older editor (another note opened, the note closed
@@ -515,22 +497,60 @@ else
     // Job 584: whether the shown plain note had no text after its title line when its editor last reported (an empty
     // prose note offers Outline note in More actions).
     private bool openBodyEmpty;
-    private string? tagShown;
-    private Page page;
-    // The page the journal was opened over; closing the journal returns to it.
-    private Page journalReturn;
-    private bool reviewShown;
-    private (string Key, string Value)? findShown;
-    private string? searchShown;
+    private string? tagShown
+    {
+        get => view.TagShown;
+        set => view.TagShown = value;
+    }
 
-    // Bumped each time the search panel is asked for, so asking again for the same text starts it over.
-    private int searchRequest;
+    private Page page
+    {
+        get => view.Page;
+        set => view.Page = value;
+    }
 
-    // The note whose row Back to search focuses on the shown Search page (null: its input).
-    private string? searchFocus;
+    private Page journalReturn
+    {
+        get => view.JournalReturn;
+        set => view.JournalReturn = value;
+    }
 
-    // While set, the open note came from the Search page with this query: Back to search shows it again (job 285).
-    private (string Note, string Text)? searchBack;
+    private bool reviewShown
+    {
+        get => view.ReviewShown;
+        set => view.ReviewShown = value;
+    }
+
+    private (string Key, string Value)? findShown
+    {
+        get => view.FindShown;
+        set => view.FindShown = value;
+    }
+
+    private string? searchShown
+    {
+        get => view.SearchShown;
+        set => view.SearchShown = value;
+    }
+
+    private int searchRequest
+    {
+        get => view.SearchRequest;
+        set => view.SearchRequest = value;
+    }
+
+    private string? searchFocus
+    {
+        get => view.SearchFocus;
+        set => view.SearchFocus = value;
+    }
+
+    private (string Note, string Text)? searchBack
+    {
+        get => view.SearchBack;
+        set => view.SearchBack = value;
+    }
+
     // Job 492: the top bar's Search popover searches as you type through the same full-text search as the Search page.
     private LiveSearch? liveSearch;
 
@@ -547,48 +567,76 @@ else
     // The note names of the snapshot NoteExists last looked at.
     private DesktopSnapshot? existingFor;
     private HashSet<string> existing = new HashSet<string>(StringComparer.Ordinal);
-    // The Decisions view's tag (blank: every note) while Page.Decisions or a question's page over it is shown.
-    private string? decisionsShown;
-    // Job 1125: the label of the open question (1234, ab12-1234) while Page.Decide is shown.
-    private string? questionShown;
 
-    // Job 804: the note the Decisions view was opened over (its trail entry; null: none) and the middle column's
-    // scroll top then (null: not known, the view was opened over another page). Close and Back show it again.
-    private (NoteTrail.Target? Note, double? Scroll) decisionsOrigin;
-    // The note last opened from the Decisions view, with the view's tag and origin: Back from it shows the view again.
-    // Any other open, a step or another page ends it.
-    private (string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? decisionsBack;
+    private string? decisionsShown
+    {
+        get => view.DecisionsShown;
+        set => view.DecisionsShown = value;
+    }
+
+    private string? questionShown
+    {
+        get => view.QuestionShown;
+        set => view.QuestionShown = value;
+    }
+
+    private (NoteTrail.Target? Note, double? Scroll) decisionsOrigin
+    {
+        get => view.DecisionsOrigin;
+        set => view.DecisionsOrigin = value;
+    }
+
+    private (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? decisionsBack
+    {
+        get => view.DecisionsBack;
+        set => view.DecisionsBack = value;
+    }
+
     // A note opened from the Decisions view that waits for the unsaved-changes dialog.
-    private (string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? pendingDecisionsBack;
+    private (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? pendingDecisionsBack;
     // Close or Back from the Decisions view waiting for the unsaved-changes dialog.
     private bool pendingDecisionsReturn;
-    // The middle column's scroll top to give back after the next render (the origin note's editor stayed mounted).
-    private double? regionScroll;
+
+    private double? regionScroll
+    {
+        get => view.RegionScroll;
+        set => view.RegionScroll = value;
+    }
+
+    // Job 1144: the middle column's scroll top, read before a split opens; the pane that held the column gets it.
+    private double? splitScroll;
     // The scroll top a remounted origin note's editor gives back once, after its mount.
     private double? openScrollTop;
     private ElementReference region;
 
-    // Job 380: the filter typed after /glossary, and a new number per /glossary so the panel resets its field.
-    private string glossaryShown = string.Empty;
-    private int glossaryRequest;
-    private bool similarShown;
-    private enum Page { None, Triage, People, Tags, Settings, Appointment, Board, Search, MailDigest, Journal, Done, Todos, Glossary, Decisions, Decide, OnThisDay }
+    private bool similarShown
+    {
+        get => view.SimilarShown;
+        set => view.SimilarShown = value;
+    }
 
-    // The board's tag (normalized) while Page.Board is shown (job 242).
-    private string? boardShown;
+    private string? boardShown
+    {
+        get => view.BoardShown;
+        set => view.BoardShown = value;
+    }
 
-    // The appointment page's title (raw) and day while Page.Appointment is shown.
-    private (string Title, DateOnly Day)? appointmentShown;
+    private (string Title, DateOnly Day)? appointmentShown
+    {
+        get => view.AppointmentShown;
+        set => view.AppointmentShown = value;
+    }
 
     // An appointment page that opens once the unsaved-changes dialog is confirmed.
     private (string Title, DateOnly Day)? pendingAppointment;
     private bool discarding;
     private bool pendingClose;
+    // Job 1144: whether what the unsaved-changes dialog asks about opens in the other pane, over that pane's note.
+    private bool pendingOther;
     // The note that opens once the unsaved-changes dialog is confirmed; Link is set for a note opened from the journal.
     private (string? Name, JournalNoteLink? Link) pendingNote;
     // The journal's binding of the open note to the files it was read from, or null for a note opened by name.
     private JournalNoteLink? journalNote;
-    private JournalPanel? journalPanel;
     private string? pendingHeading;
     // The heading a [[Note#Heading]] link opened the note at; the new editor jumps there once, after its mount.
     private string? openHeading;
@@ -616,6 +664,12 @@ else
     private bool focusLayout;
     // Job 803: a quick switcher pick of the note already open; its editor takes the focus once the switcher is gone.
     private bool focusEditor;
+
+    // Job 1144: a pane closes that nobody asked to close (its note locked or gone), the focus then moves only when it is
+    // lost; and a discard question about the active pane's note, which a change to the other pane leaves open.
+    private bool closeUnasked;
+    private bool focusIfLost;
+    private bool questionStays;
     private bool focusMenu;
     private bool running;
     // The id of Main's own latest message in the status bar (job 455), so clearing it never clears a panel's.
@@ -660,6 +714,9 @@ else
     // Job 1116: the rewrite of a selected passage, in the same way: the preview, then RewriteDialog.
     private (string Name, AiRewriteKind Kind, string Passage, AskedAiRequest Request)? rewriteAsked;
     private RewriteSession? rewrite;
+
+    // Job 1144: Settings may be in either pane.
+    private bool SettingsShown => Panes.Any(pane => pane.Page == Page.Settings);
 
     // Set while Settings is shown; the first render after it tells the editors whether AI is on.
     private bool settingsShown;
@@ -882,7 +939,7 @@ else
             return false;
         }
 
-        await RequestOpen(itemPage, null);
+        await RequestOpen(itemPage, null, null, null, null, other: false);
         return true;
     }
 
@@ -913,16 +970,21 @@ else
     // first or asks, unless it shows this meeting's note; then OpenMeetingNote (MeetingNote.Ensure) and the note shows.
     private async Task OpenCallNote()
     {
+        bool other = OtherAsked();
         if (callOffer is not { } call || running)
         {
             return;
         }
 
         callOffer = null;
-        if (editor is not null && openName is not null
-            && !MeetingNote.IsNoteOf(call, openName)
-            && await KeptUnsaved())
+        if (!MeetingHeld(call) && await KeptUnsaved(other))
         {
+            if (SplitRefused(other))
+            {
+                return;
+            }
+
+            pendingOther = other;
             pendingNote = default;
             pendingPerson = null;
             pendingLink = null;
@@ -947,7 +1009,7 @@ else
             running = false;
         }
 
-        ShowDaily(meetingNote);
+        ShowDaily(meetingNote, other);
     }
 
     // The start-up todo marker conversion's result (job 329) shows in the status line like an action's: accent when
@@ -982,7 +1044,7 @@ else
             return false;
         }
 
-        bool shown = openName is not null || page != Page.None || reviewShown || tagShown is not null
+        bool shown = split || openName is not null || page != Page.None || reviewShown || tagShown is not null
             || findShown is not null || searchShown is not null || decisionsShown is not null || similarShown || paletteOpen || switcherOpen
             || discarding || renaming || subpaging || moving || deleting || renameAsk is not null || marking
             || unsealing || sharing || AiDialogOpen || restoring is not null || thinPreview is not null || running;
@@ -1048,11 +1110,15 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Job 804: the Decisions view closed over the note it was opened from, which shows again where it was.
-        if (regionScroll is double top)
+        // Job 804: the Decisions view closed over the note it was opened from, which shows again where it was. Job 1144: a
+        // split that opens or closes changes what scrolls, so each pane gets the place it had.
+        foreach (PaneView pane in Panes)
         {
-            regionScroll = null;
-            await SetRegionScroll(top);
+            if (pane.RegionScroll is double top)
+            {
+                pane.RegionScroll = null;
+                await SetRegionScroll(top, pane);
+            }
         }
 
         if (firstRender)
@@ -1065,14 +1131,14 @@ else
         }
 
         // Job 806: a split that opened or came back gets its divider on the page.
-        if (applySplit && otherName is not null)
+        if (applySplit && split)
         {
             applySplit = false;
             await ThemeInterop.SetSplitAsync(divider);
         }
 
         // Job 579: a theme preview ends when Settings closes, so the page shows the saved theme again.
-        if (previewing && page != Page.Settings)
+        if (previewing && !SettingsShown)
         {
             await ApplySavedTheme();
         }
@@ -1095,10 +1161,31 @@ else
             await renameField.FocusAsync();
         }
 
+        // A close nobody asked for moves the focus only when the closed pane took it along.
+        if (focusIfLost)
+        {
+            focusIfLost = false;
+            if (!await ThemeInterop.FocusLostAsync())
+            {
+                focusLayout = false;
+                focusEditor = false;
+            }
+        }
+
         if (focusLayout && !switcherOpen)
         {
             focusLayout = false;
             await layout.FocusAsync();
+        }
+
+        // A page that puts the focus into one of its own fields is left to it.
+        if (focusPane)
+        {
+            focusPane = false;
+            if (split && page != Page.Search && !(page == Page.Settings && proFocusRequest != 0))
+            {
+                await view.Element.FocusAsync(preventScroll: true);
+            }
         }
 
         if (focusEditor && !switcherOpen)
@@ -1130,7 +1217,7 @@ else
         }
 
         // Job 1116: the editors stay mounted behind Settings, so its AI switch reaches them once it was left, however.
-        if (page == Page.Settings)
+        if (SettingsShown)
         {
             settingsShown = true;
         }
@@ -1271,32 +1358,53 @@ else
 
     private void ClosePalette() => paletteOpen = false;
 
-    private void ShowTag(string tag)
+    private async Task ShowTag(string tag)
     {
-        CloseJournal();
-        tagShown = TagIndex.NormalizeTag(tag);
+        string? wanted = TagIndex.NormalizeTag(tag);
+        if (await PaneFor(pane => pane.PanelsShown && string.Equals(pane.TagShown, wanted, StringComparison.Ordinal)))
+        {
+            CloseJournal();
+            tagShown = wanted;
+        }
     }
 
-    private void CloseTag() => tagShown = null;
+    private void CloseTag()
+    {
+        tagShown = null;
+        PageClosed();
+    }
 
-    private void CloseFind() => findShown = null;
+    private void CloseFind()
+    {
+        findShown = null;
+        PageClosed();
+    }
 
     private void CloseSearch()
     {
         page = Page.None;
         searchShown = null;
+        view.SearchTitle = null;
         searchFocus = null;
+        PageClosed();
     }
 
     // The Search page with <paramref name="text"/> (the text typed in the top bar's Search popover, possibly empty,
     // a saved search's query, or the text after /search), in place of the note area; its input gets the focus.
-    private void ShowSearch(string text) => ShowSearchPage(text, null);
+    private async Task ShowSearch(string text)
+    {
+        if (await PaneFor(pane => pane.Page == Page.Search, pane => string.Equals(pane.SearchTitle ?? pane.SearchShown, text, StringComparison.Ordinal)))
+        {
+            ShowSearchPage(text, null);
+        }
+    }
 
     // The Search page for text; focus names the note whose row takes the focus (Back to search), null the input.
     private void ShowSearchPage(string text, string? focus)
     {
         OpenPage(Page.Search);
         searchShown = text;
+        view.SearchTitle = null;
         searchFocus = focus;
         searchRequest++;
         ShowStatus(string.Empty, string.Empty);
@@ -1306,10 +1414,14 @@ else
     // once it shows, Back to search above it returns to that query's results.
     private async Task OpenFromSearch((string Note, string Text) hit)
     {
-        if (string.Equals(hit.Note, openName, StringComparison.Ordinal))
+        if (HeldByPane(hit.Note))
         {
             await RequestOpen(hit.Note);
-            searchBack = hit;
+            if (string.Equals(hit.Note, openName, StringComparison.Ordinal))
+            {
+                searchBack = hit;
+            }
+
             return;
         }
 
@@ -1322,12 +1434,18 @@ else
     }
 
     // Back to search: the Search page again for the query the open note was opened from, read again, with that
-    // note's row focused. The note stays open behind it, unsaved text included.
+    // note's row focused. The note stays open behind it, unsaved text included. Job 1144: a Search page in the other pane
+    // shows the query instead, and the note stays where it is.
     private void BackToSearch()
     {
         if (searchBack is not { } back)
         {
             return;
+        }
+
+        if (split && otherView.Page == Page.Search)
+        {
+            SwapPanes();
         }
 
         ShowSearchPage(back.Text, back.Note);
@@ -1341,6 +1459,11 @@ else
 
     private async Task ShowDecisions(string tag)
     {
+        if (!await PaneFor(pane => pane.Page == Page.Decisions, pane => string.Equals(pane.DecisionsShown, tag, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
         CloseJournal();
         if (page == Page.Decide)
         {
@@ -1348,15 +1471,15 @@ else
         }
         else if (page != Page.Decisions)
         {
-            NoteTrail.Target? note = openName is { } name ? TrailEntry(name) : null;
-            double? scroll = note is not null && page == Page.None ? await RegionScrollTop() : null;
-            if (disposed)
+            PaneView from = view;
+            (NoteTrail.Target? Note, double? Scroll) origin = await PagePlace();
+            if (disposed || !ReferenceEquals(from, view))
             {
                 return;
             }
 
             OpenPage(Page.Decisions);
-            decisionsOrigin = (note, scroll);
+            decisionsOrigin = origin;
         }
 
         decisionsShown = tag;
@@ -1364,21 +1487,47 @@ else
         await SetRegionScroll(0);
     }
 
-    // Job 804: Back from a note opened from the Decisions view shows the view again, with its tag and the note it was
-    // first opened over.
-    private async Task ReopenDecisions((string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin) back)
+    // The active pane's note and its scroll place, for a view that opens over it (job 804).
+    private async Task<(NoteTrail.Target? Note, double? Scroll)> PagePlace()
     {
+        NoteTrail.Target? note = openName is { } name ? TrailEntry(name) : null;
+        return (note, note is not null && page == Page.None ? await RegionScrollTop() : null);
+    }
+
+    // Job 804: Back from a note opened from the Decisions view shows the view again, with its tag and the note it was
+    // first opened over. Job 1144: a Decisions view in the other pane shows the tag instead, and the note stays.
+    private async Task ReopenDecisions((string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin) back)
+    {
+        if (split && otherView.Page == Page.Decisions)
+        {
+            SwapPanes();
+            ShowStatus(string.Empty, string.Empty);
+            await TakeDecisionsTag(back.Tag);
+            return;
+        }
+
         CloseJournal();
         OpenPage(Page.Decisions);
-        decisionsShown = back.Tag;
+        decisionsShown = back.Tag ?? string.Empty;
         decisionsOrigin = back.Origin;
         ShowStatus(string.Empty, string.Empty);
         await SetRegionScroll(0);
     }
 
+    // Job 1144: the Decisions view this pane shows takes the tag a step back asks for; null keeps its own.
+    private async Task TakeDecisionsTag(string? tag)
+    {
+        if (tag is not null && !string.Equals(tag, decisionsShown, StringComparison.Ordinal))
+        {
+            decisionsShown = tag;
+            await SetRegionScroll(0);
+        }
+    }
+
     // Job 1125: an open question's own page, in place of the Decisions view it was clicked in; Close and Back show the
     // view again. Unsaved text of the open notes is saved first, as deciding writes into a note; when that fails the view
-    // stays, with the editor's red line (or, when that save left none, a red Save <name> first.).
+    // stays, with the editor's red line (or, when that save left none, a red Save <name> first.). Job 1144: opened in the
+    // other pane, the page keeps that pane's note and scroll place and no tag, as the view stays where it is.
     private async Task ShowQuestion(string label)
     {
         if (StepBlocked)
@@ -1386,8 +1535,9 @@ else
             return;
         }
 
+        PaneView from = view;
         string? held = await HeadingsHeld();
-        if (disposed || page != Page.Decisions)
+        if (disposed || !ReferenceEquals(from, view) || page != Page.Decisions)
         {
             return;
         }
@@ -1402,6 +1552,26 @@ else
             return;
         }
 
+        if (!await PaneFor(pane => pane.Page == Page.Decide && string.Equals(pane.QuestionShown, label, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        if (page is not (Page.Decisions or Page.Decide))
+        {
+            CloseJournal();
+            from = view;
+            (NoteTrail.Target? Note, double? Scroll) origin = await PagePlace();
+            if (disposed || !ReferenceEquals(from, view))
+            {
+                return;
+            }
+
+            OpenPage(Page.Decide);
+            decisionsShown = null;
+            decisionsOrigin = origin;
+        }
+
         OpenPage(Page.Decide);
         questionShown = label;
         ShowStatus(string.Empty, string.Empty);
@@ -1411,42 +1581,77 @@ else
     // Close (and Back) on a question's page: the Decisions view again, with its tag and the note it was opened over.
     private async Task BackToDecisions()
     {
-        if (page != Page.Decide || StepBlocked)
+        if (page == Page.Decide && !StepBlocked)
         {
+            await LeaveQuestion();
+        }
+    }
+
+    // The active pane's question page gives way to the Decisions view. Job 1144: while the other pane shows that view, the
+    // page only closes: its pane shows its note, or closes without one, and the view becomes active with the page's tag.
+    private async Task LeaveQuestion()
+    {
+        string? tag = decisionsShown;
+        if (split && otherView.Page == Page.Decisions)
+        {
+            (NoteTrail.Target? note, double? scroll) = decisionsOrigin;
+            OpenPage(Page.None);
+            if (note is not null && string.Equals(note.Name, openName, StringComparison.Ordinal))
+            {
+                regionScroll = scroll;
+            }
+
+            LeavePane();
+            await TakeDecisionsTag(tag);
             return;
         }
 
         OpenPage(Page.Decisions);
+        decisionsShown = tag ?? string.Empty;
         await SetRegionScroll(0);
     }
 
     // After the question label was decided in note: the Decisions view, where it now stands under Decisions, and the
     // open note as written. The page may have been left while the write ran; the line still tells about it.
-    private async Task Decided(string label, string note)
+    private async Task Decided(PaneView pane, string label, string note)
     {
         ShowStatus($"Question {label} is decided.", "accent");
-        if (page == Page.Decide && string.Equals(questionShown, label, StringComparison.Ordinal))
+        if (pane.Page == Page.Decide && string.Equals(pane.QuestionShown, label, StringComparison.Ordinal))
         {
-            OpenPage(Page.Decisions);
-            await SetRegionScroll(0);
+            if (ReferenceEquals(pane, view))
+            {
+                await LeaveQuestion();
+            }
+            else if (split && ReferenceEquals(pane, otherView))
+            {
+                // Job 1144: the other pane was made active while the write ran, and stays it.
+                if (page == Page.Decisions)
+                {
+                    Exchange();
+                    await LeaveQuestion();
+                }
+                else
+                {
+                    InOther(() =>
+                    {
+                        OpenPage(Page.Decisions);
+                        decisionsShown ??= string.Empty;
+                        regionScroll = 0;
+                    });
+                }
+            }
         }
 
         await QuestionWritten(note);
     }
 
     // After a question's page wrote into note: a pane that shows it and has no unsaved text reads it again.
-    private async Task QuestionWritten(string note)
-    {
-        await Reviewed(note);
-        if (string.Equals(otherName, note, StringComparison.Ordinal))
-        {
-            await ReloadOtherPane();
-        }
-    }
+    private Task QuestionWritten(string note) => Reviewed(note);
 
     // Job 804: Close (and Back) on the Decisions view shows the note it was opened over at the scroll place it had.
     // When that note is still the open one, its editor stays as it is; another open note is saved first, or the discard
-    // dialog asks, as for Back. With no such note (none was open, or it was deleted) no note is open afterwards.
+    // dialog asks, as for Back. With no such note (none was open, or it was deleted) no note is open afterwards. Job 1144:
+    // while split, a pane whose origin is gone or in the other pane shows its own note, or closes without one.
     private async Task CloseDecisions()
     {
         if (page != Page.Decisions || StepBlocked)
@@ -1455,13 +1660,15 @@ else
         }
 
         string? origin = decisionsOrigin.Note is { } note && NoteExists(note.Name) ? note.Name : null;
-        if (string.Equals(origin, openName, StringComparison.Ordinal))
+        bool here = string.Equals(origin, openName, StringComparison.Ordinal);
+        if (here || (split && (origin is null || string.Equals(origin, otherName, StringComparison.Ordinal))))
         {
-            double? scroll = origin is null ? null : decisionsOrigin.Scroll;
+            double? scroll = here && origin is not null ? decisionsOrigin.Scroll : null;
             page = Page.None;
             decisionsShown = null;
             decisionsOrigin = default;
             regionScroll = scroll;
+            PageClosed();
             return;
         }
 
@@ -1512,7 +1719,9 @@ else
 
     private async Task OpenFromDecisions(string name, string? decision)
     {
-        pendingDecisionsBack = (name, decisionsShown ?? string.Empty, decisionsOrigin);
+        // Job 1144: a note that opens in the other pane has nothing of this pane's to go back to but the view and its tag.
+        bool elsewhere = !string.Equals(name, openName, StringComparison.Ordinal) && (OtherAsked() || HeldByPane(name));
+        pendingDecisionsBack = (name, decisionsShown, elsewhere ? (new NoteTrail.Target(-1, name), null) : decisionsOrigin);
         await RequestOpen(name, null, decision);
         if (!discarding)
         {
@@ -1527,12 +1736,14 @@ else
             ? current
             : new NoteTrail.Target(-1, name);
 
-    // The middle column's scroll top, or null when the page could not tell.
-    private async Task<double?> RegionScrollTop()
+    // The active pane's scroll top, or null when the page could not tell.
+    private Task<double?> RegionScrollTop() => RegionScrollTop(view);
+
+    private async Task<double?> RegionScrollTop(PaneView pane)
     {
         try
         {
-            return await ThemeInterop.RegionScrollTopAsync(region);
+            return await ThemeInterop.RegionScrollTopAsync(Scroller(pane));
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -1540,17 +1751,29 @@ else
         }
     }
 
-    // Scrolls the middle column to top; a page that is gone stays where it is.
-    private async Task SetRegionScroll(double top)
+    // Job 1144: what scrolls around a pane's content: the middle column, or the pane itself while the view is split.
+    private ElementReference Scroller(PaneView pane) => split ? pane.Element : region;
+
+    // Scrolls a pane to top; a page that is gone stays where it is.
+    private Task SetRegionScroll(double top) => SetRegionScroll(top, view);
+
+    private async Task SetRegionScroll(double top, PaneView pane)
     {
         if (disposed)
         {
             return;
         }
 
+        ElementReference scroller = Scroller(pane);
+        if (scroller.Id is null)
+        {
+            // The pane is drawn with the next render, which starts at the top.
+            return;
+        }
+
         try
         {
-            await ThemeInterop.SetRegionScrollTopAsync(region, top);
+            await ThemeInterop.SetRegionScrollTopAsync(scroller, top);
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -1558,15 +1781,20 @@ else
         }
     }
 
-    private void CloseSimilar() => similarShown = false;
+    private void CloseSimilar()
+    {
+        similarShown = false;
+        PageClosed();
+    }
 
     // The tags view: every tag with its note count; a click on one shows the tag panel below it.
-    private void ShowTags() => OpenPage(Page.Tags);
+    private Task ShowTags() => ShowPage(Page.Tags);
 
     private void CloseTags()
     {
         page = Page.None;
         tagShown = null;
+        PageClosed();
     }
 
     // Triage, People, Tags, Settings, Search and Decisions (job 804) are pages: one at a time, in place of the note
@@ -1583,6 +1811,7 @@ else
         if (page == Page.Search && next != Page.Search)
         {
             searchShown = null;
+            view.SearchTitle = null;
             searchFocus = null;
         }
 
@@ -1602,42 +1831,132 @@ else
         page = next;
     }
 
-    // The weekly review: shown at the top of the main region until closed or until a note opens.
-    private void ShowReview()
+    // Job 1144: a page that exists once: the pane that shows it becomes the active one, else it opens where the click asks.
+    private async Task ShowPage(Page next)
     {
-        CloseJournal();
-        reviewShown = true;
+        if (await PaneFor(pane => pane.Page == next))
+        {
+            OpenPage(next);
+        }
     }
 
-    private void CloseReview() => reviewShown = false;
+    // The weekly review: shown at the top of the main region until closed or until a note opens.
+    private async Task ShowReview()
+    {
+        if (await PaneFor(pane => pane.PanelsShown && pane.ReviewShown))
+        {
+            CloseJournal();
+            reviewShown = true;
+        }
+    }
+
+    private void CloseReview()
+    {
+        reviewShown = false;
+        PageClosed();
+    }
 
     // Inbox triage: shown under the capture box until closed or until a note opens.
-    private void ShowTriage() => OpenPage(Page.Triage);
+    private Task ShowTriage() => ShowPage(Page.Triage);
 
-    private void CloseTriage() => page = Page.None;
+    private void CloseTriage() => ClosePage();
 
     // The done log (job 293): done.md grouped by week, a page in place of the note area.
-    private void ShowDone() => OpenPage(Page.Done);
+    private Task ShowDone() => ShowPage(Page.Done);
 
     // The journal (job 476): the days with content, newest first, over the current page; Close returns to that page.
-    private void ShowJournal()
+    private async Task ShowJournal()
     {
-        if (page != Page.Journal)
+        if (await PaneFor(pane => pane.Page == Page.Journal) && page != Page.Journal)
         {
             journalReturn = page;
             page = Page.Journal;
         }
     }
 
-    private void CloseJournal()
+    // Ends the journal: its pane shows the page it was opened over again. Job 1144: without the page or panels the other pane
+    // shows by now, as a view exists once; true when one was left out.
+    private bool CloseJournal()
     {
-        if (page == Page.Journal)
+        if (page != Page.Journal)
         {
-            page = journalReturn;
+            return false;
+        }
+
+        page = journalReturn;
+        if (!split)
+        {
+            return false;
+        }
+
+        bool dropped = false;
+        if (otherView.Shows(page, view))
+        {
+            OpenPage(Page.None);
+            dropped = true;
+        }
+
+        if (otherView.PanelsShown)
+        {
+            if (reviewShown && otherView.ReviewShown)
+            {
+                reviewShown = false;
+                dropped = true;
+            }
+
+            if (similarShown && otherView.SimilarShown)
+            {
+                similarShown = false;
+                dropped = true;
+            }
+
+            if (tagShown is not null && string.Equals(tagShown, otherView.TagShown, StringComparison.Ordinal))
+            {
+                tagShown = null;
+                dropped = true;
+            }
+
+            if (findShown is not null && findShown == otherView.FindShown)
+            {
+                findShown = null;
+                dropped = true;
+            }
+        }
+
+        return dropped;
+    }
+
+    // Close on the journal. Job 1144: what it would return to may show in the other pane by now, which then becomes the active
+    // one, with the tag or text this pane had; this pane shows its note, or closes when it has neither note nor page.
+    private void LeaveJournal()
+    {
+        if (page != Page.Journal)
+        {
+            return;
+        }
+
+        if (split && otherView.Shows(journalReturn, view))
+        {
+            otherView.TakeSubject(view);
+        }
+
+        if (CloseJournal())
+        {
+            LeavePane();
+        }
+        else
+        {
+            PageClosed();
         }
     }
 
-    private void CloseDone() => page = Page.None;
+    private void ClosePage()
+    {
+        page = Page.None;
+        PageClosed();
+    }
+
+    private void CloseDone() => ClosePage();
 
     // On this day (job 1005): the banner at the top of the main card, shown after the start-up offer or by the top
     // bar's button (whatever the setting); a row opens its note through RequestOpen and closes the banner, and
@@ -1652,13 +1971,13 @@ else
         return RequestOpen(name);
     }
 
-    private void ShowOnThisDay()
+    private Task ShowOnThisDay()
     {
         onThisDayShown = false;
-        OpenPage(Page.OnThisDay);
+        return ShowPage(Page.OnThisDay);
     }
 
-    private void CloseOnThisDay() => page = Page.None;
+    private void CloseOnThisDay() => ClosePage();
 
     // The start-up offer of the On this day banner (DesktopState.OfferOnThisDay): shown once taken. True when taken.
     private bool TakeOnThisDay()
@@ -1673,35 +1992,43 @@ else
     }
 
     // The glossary (job 380): every Term:: meaning line, a page in place of the note area.
-    private void ShowGlossary(string filter)
+    private async Task ShowGlossary(string filter)
     {
-        glossaryShown = filter;
-        glossaryRequest++;
+        if (!await PaneFor(pane => pane.Page == Page.Glossary, pane => string.Equals(pane.GlossaryShown, filter, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        view.GlossaryShown = filter;
+        view.GlossaryRequest++;
         OpenPage(Page.Glossary);
     }
 
-    private void CloseGlossary() => page = Page.None;
+    private void CloseGlossary() => ClosePage();
 
     // The Mail digest (job 286): suggestions from recent Outlook mail, read only on its Read mail button.
-    private void ShowMailDigest() => OpenPage(Page.MailDigest);
+    private Task ShowMailDigest() => ShowPage(Page.MailDigest);
 
-    private void CloseMailDigest() => page = Page.None;
+    private void CloseMailDigest() => ClosePage();
 
     // The people view (job 239): every person page by name; a click opens it through RequestOpen.
-    private void ShowPeople() => OpenPage(Page.People);
+    private Task ShowPeople() => ShowPage(Page.People);
 
-    private void ClosePeople() => page = Page.None;
+    private void ClosePeople() => ClosePage();
 
     // The Todos page (job 331): every open global todo grouped by due date, in place of the note area.
-    private void ShowTodos() => OpenPage(Page.Todos);
+    private Task ShowTodos() => ShowPage(Page.Todos);
 
-    private void CloseTodos() => page = Page.None;
+    private void CloseTodos() => ClosePage();
 
     // The settings: shown at the top of the main region until closed or until a note opens.
-    private void ShowSettings()
+    private async Task ShowSettings()
     {
-        proFocusRequest = 0;
-        OpenPage(Page.Settings);
+        if (await PaneFor(pane => pane.Page == Page.Settings))
+        {
+            proFocusRequest = 0;
+            OpenPage(Page.Settings);
+        }
     }
 
     // Job 367: raised by a ProLockedHint's Open Settings; the panel moves the focus (and so the view) to #pro-heading.
@@ -1711,15 +2038,17 @@ else
     private int proFocusCount;
 
     /// <summary>Opens Settings at the Context Pro section: the callback a <see cref="ProLockedHint"/> gets.</summary>
-    internal Task OpenProSettings()
+    internal async Task OpenProSettings()
     {
-        ShowSettings();
-        proFocusRequest = ++proFocusCount;
-        StateHasChanged();
-        return Task.CompletedTask;
+        if (await PaneFor(pane => pane.Page == Page.Settings))
+        {
+            OpenPage(Page.Settings);
+            proFocusRequest = ++proFocusCount;
+            StateHasChanged();
+        }
     }
 
-    private void CloseSettings() => page = Page.None;
+    private void CloseSettings() => ClosePage();
 
     // Job 341: the saved theme, at first render and after each theme saved in Settings; the page only ever gets a fixed
     // name, and an unreadable settings.json gives System. Job 579: a custom theme also sends its checked colours; the
@@ -2002,7 +2331,7 @@ else
         "layout" + (Shown.LeftCollapsed ? " left-collapsed" : string.Empty)
         + (Shown.RightCollapsed ? " right-collapsed" : string.Empty)
         + (resize is null && dividerDrag is null ? string.Empty : " resizing")
-        + (Focused ? " focus" : string.Empty) + (otherName is null ? string.Empty : " split")
+        + (Focused ? " focus" : string.Empty) + (split ? " split" : string.Empty)
         + (Narrow ? " narrow" : string.Empty);
 
     // Job 659: focus mode, for this session only (nothing is written, a restart starts without it): the icon strip,
@@ -2223,7 +2552,7 @@ else
     Task IHandleEvent.HandleEventAsync(EventCallbackWorkItem callback, object? arg)
     {
         quietEvent = false;
-        Task task = callback.InvokeAsync(arg);
+        Task task = RunEvent(callback, arg);
         bool quiet = quietEvent;
         quietEvent = false;
         bool pending = task.Status != TaskStatus.RanToCompletion && task.Status != TaskStatus.Canceled;
@@ -2255,11 +2584,16 @@ else
     private sealed record SidebarDrag(SidebarSide Side, double StartX, SidebarLayout Start);
 
     // A tag's board (job 242): a page in place of the note area; a text that is no tag shows the usage line instead.
-    private void ShowBoard(string tag)
+    private async Task ShowBoard(string tag)
     {
         if (!BoardView.TryNormalizeTag(tag, out string normalized))
         {
             ShowStatus("Type /board <tag>.", "red");
+            return;
+        }
+
+        if (!await PaneFor(pane => pane.Page == Page.Board && string.Equals(pane.BoardShown, normalized, StringComparison.Ordinal)))
+        {
             return;
         }
 
@@ -2271,22 +2605,35 @@ else
 
     private void CloseBoard()
     {
-        page = Page.None;
         boardShown = null;
+        ClosePage();
     }
 
     // A sidebar appointment: its page in the main region (job 214), saving the open note first or asking to discard it
     // like RequestOpen. Another appointment with the same title and day keeps the shown page as it is.
     private async Task OpenAppointment((string Title, DateOnly Day) appointment)
     {
-        if (page == Page.Appointment && appointmentShown is { } shown
-            && string.Equals(shown.Title, appointment.Title, StringComparison.Ordinal) && shown.Day == appointment.Day)
+        bool other = OtherAsked();
+        if (page == Page.Appointment && appointmentShown == appointment)
         {
             return;
         }
 
-        if (await KeptUnsaved())
+        if (split && otherView.Page == Page.Appointment && otherView.AppointmentShown == appointment)
         {
+            SwapPanes();
+            focusPane = true;
+            return;
+        }
+
+        if (await KeptUnsaved(other))
+        {
+            if (SplitRefused(other))
+            {
+                return;
+            }
+
+            pendingOther = other;
             pendingNote = default;
             pendingPerson = null;
             pendingLink = null;
@@ -2298,6 +2645,12 @@ else
             pendingAppointment = appointment;
             discarding = true;
             return;
+        }
+
+        if (other)
+        {
+            EnterOther();
+            focusPane = true;
         }
 
         ShowAppointment(appointment);
@@ -2320,6 +2673,7 @@ else
     // (read again from the calendar files and the cached feed, never downloaded).
     private async Task CreateAppointmentNote()
     {
+        bool other = OtherAsked();
         if (appointmentShown is not { } shown)
         {
             return;
@@ -2333,10 +2687,14 @@ else
         }
 
         // The same steps as /meeting: a dirty editor is saved first or asks, unless it shows this meeting's note.
-        if (editor is not null && openName is not null
-            && !MeetingNote.IsNoteOf(first, openName)
-            && await KeptUnsaved())
+        if (!MeetingHeld(first) && await KeptUnsaved(other))
         {
+            if (SplitRefused(other))
+            {
+                return;
+            }
+
+            pendingOther = other;
             pendingNote = default;
             pendingPerson = null;
             pendingLink = null;
@@ -2366,7 +2724,7 @@ else
             running = false;
         }
 
-        ShowDaily(meetingNote);
+        ShowDaily(meetingNote, other);
     }
 
     // Job 395: a note the appointment page's title field created opens like one made in the notes bar's entry row
@@ -2379,18 +2737,23 @@ else
 
     private void CloseAppointment()
     {
-        page = Page.None;
         appointmentShown = null;
+        ClosePage();
     }
 
     // The Today button and /today: today's daily note in the page editor (created when missing). Today's note itself
     // stays as it is, unsaved text included; another dirty note is saved first, or the discard dialog asks.
     private async Task ShowToday()
     {
-        if (editor is not null && openName is not null
-            && !string.Equals(openName, Actions.DailyNoteName(), StringComparison.Ordinal)
-            && await KeptUnsaved())
+        bool other = OtherAsked();
+        if (!HeldByPane(Actions.DailyNoteName()) && await KeptUnsaved(other))
         {
+            if (SplitRefused(other))
+            {
+                return;
+            }
+
+            pendingOther = other;
             pendingNote = default;
             pendingPerson = null;
             pendingLink = null;
@@ -2419,7 +2782,7 @@ else
             running = false;
         }
 
-        ShowDaily(daily);
+        ShowDaily(daily, other);
     }
 
     // The day the top bar's calendar marks and opens on: the open note's day when its name is exactly yyyy-MM-dd, else
@@ -2434,10 +2797,15 @@ else
     // open note of that day stays as it is; another dirty note is saved first, or the discard dialog asks.
     private async Task PickDay(DateOnly day)
     {
-        if (editor is not null && openName is not null
-            && !string.Equals(openName, Actions.DailyNoteName(day), StringComparison.Ordinal)
-            && await KeptUnsaved())
+        bool other = OtherAsked();
+        if (!HeldByPane(Actions.DailyNoteName(day)) && await KeptUnsaved(other))
         {
+            if (SplitRefused(other))
+            {
+                return;
+            }
+
+            pendingOther = other;
             pendingNote = default;
             pendingPerson = null;
             pendingLink = null;
@@ -2467,7 +2835,7 @@ else
             running = false;
         }
 
-        ShowDaily(daily);
+        ShowDaily(daily, other);
     }
 
     // Opens the note called name (null: no note), asking first when the open note has unsaved changes.
@@ -2492,32 +2860,32 @@ else
 
     // As above, or at decision (its marker token, jobs 343 and 349) when heading is null, or at line (job 683, 1-based)
     // when both are null.
-    private async Task RequestOpen(string? name, string? heading, string? decision, JournalNoteLink? link = null, int? line = null)
+    private Task RequestOpen(string? name, string? heading, string? decision, JournalNoteLink? link = null, int? line = null) =>
+        RequestOpen(name, heading, decision, link, line, OtherAsked());
+
+    // Job 1144: other opens the note in the other pane, over that pane's note and page.
+    private async Task RequestOpen(string? name, string? heading, string? decision, JournalNoteLink? link, int? line, bool other)
     {
-        // Job 806: the note the other pane shows makes that pane active, then jumps like the open note's own link.
-        if (link is null && name is not null && otherName is not null && string.Equals(name, otherName, StringComparison.Ordinal))
+        // Job 806: the note the other pane holds makes that pane active, then jumps like the open note's own link. Job 1144:
+        // also when a page covers it there, and when it was clicked in the journal.
+        if (OtherHolds(name))
         {
+            link?.Dispose();
+            link = null;
             SwapPanes();
+            focusEditor = true;
+            other = false;
         }
 
-        if (link is null && name is not null && string.Equals(name, openName, StringComparison.Ordinal))
+        bool same = name is not null && string.Equals(name, openName, StringComparison.Ordinal);
+        if (link is null && same)
         {
-            if (page == Page.Search)
+            // Job 1144: Cmd (Ctrl) and a click on what the pane shows already changes nothing.
+            if (!other || page != Page.None)
             {
-                searchShown = null;
-                searchFocus = null;
+                ShowOpenNote(name);
             }
 
-            // Job 804: the Decisions view closes too; a click in it marks the note for its Back, any other open ends that.
-            decisionsShown = null;
-            decisionsOrigin = default;
-            questionShown = null;
-            decisionsBack = pendingDecisionsBack is { } fromDecisions && string.Equals(fromDecisions.Note, name, StringComparison.Ordinal)
-                ? fromDecisions
-                : null;
-            pendingDecisionsBack = null;
-            page = Page.None;
-            reviewShown = false;
             if (heading is not null && editor is not null)
             {
                 await editor.JumpToHeadingAsync(heading);
@@ -2534,8 +2902,16 @@ else
             return;
         }
 
-        if (await KeptUnsaved())
+        other &= name is not null && !same;
+        if (await KeptUnsaved(other))
         {
+            if (SplitRefused(other))
+            {
+                link?.Dispose();
+                return;
+            }
+
+            pendingOther = other;
             pendingNote = (name, link);
             pendingHeading = heading;
             pendingDecision = decision;
@@ -2547,28 +2923,117 @@ else
             return;
         }
 
-        await OpenRequestedNote(name, heading, decision, link, line);
+        await OpenRequestedNote(name, heading, decision, link, line, other);
     }
+
+    // Closes the page over the active pane's note; its editor stays as it is.
+    private void ShowOpenNote(string? name)
+    {
+        if (page == Page.Search)
+        {
+            searchShown = null;
+            view.SearchTitle = null;
+            searchFocus = null;
+        }
+
+        // Job 804: the Decisions view closes too; a click in it marks the note for its Back, any other open ends that.
+        decisionsShown = null;
+        decisionsOrigin = default;
+        questionShown = null;
+        decisionsBack = pendingDecisionsBack is { } fromDecisions && string.Equals(fromDecisions.Note, name, StringComparison.Ordinal)
+            ? fromDecisions
+            : null;
+        pendingDecisionsBack = null;
+        page = Page.None;
+        reviewShown = false;
+    }
+
+    private bool OtherHolds(string? name) => split && name is not null && string.Equals(name, otherName, StringComparison.Ordinal);
+
+    // Job 1144: whether a pane has the note already, so showing it replaces no editor.
+    private bool HeldByPane(string name) => OtherHolds(name) || string.Equals(name, openName, StringComparison.Ordinal);
+
+    private bool MeetingHeld(Appointment meeting) =>
+        (openName is { } open && MeetingNote.IsNoteOf(meeting, open)) || (split && otherName is { } other && MeetingNote.IsNoteOf(meeting, other));
 
     // Opens the requested note; a journal note is bound to its files first, and is dropped (with Can't read in the
     // journal) when that fails or the journal closed meanwhile.
-    private async Task OpenRequestedNote(string? name, string? heading, string? decision, JournalNoteLink? link, int? line = null)
+    private async Task OpenRequestedNote(string? name, string? heading, string? decision, JournalNoteLink? link, int? line = null, bool other = false)
     {
-        if (link is not null && (!await link.Bind() || disposed || page != Page.Journal))
+        if (link is not null)
         {
-            link.Dispose();
-            if (!disposed && page == Page.Journal)
+            PaneView from = view;
+            bool bound = await link.Bind();
+            bool listed = !disposed && Panes.Contains(from) && from.Page == Page.Journal;
+            if (!bound || !listed)
             {
-                journalPanel?.ShowReadError(link.Name);
+                link.Dispose();
+                if (listed)
+                {
+                    from.Journal?.ShowReadError(link.Name);
+                }
+
+                return;
             }
+
+            // Job 1144: a pane made active while the files were read changes which one is the other.
+            other ^= !ReferenceEquals(from, view);
+        }
+        else if (other && !split && await CantRead(name))
+        {
             return;
         }
-        ShowNote(name, heading, decision: decision, link: link, line: line);
+
+        ShowNote(name, heading, decision: decision, link: link, line: line, other: other);
+    }
+
+    // Job 1144: a note that can't be read, for example deleted a moment ago, opens no split; a red line says so. A
+    // sensitive note is unlocked and read only by its own editor. True also when the window closed meanwhile.
+    private async Task<bool> CantRead(string? name)
+    {
+        if (name is null || Snapshot?.Sensitive.Any(n => string.Equals(n.Name, name, StringComparison.Ordinal)) == true)
+        {
+            return false;
+        }
+
+        bool found = await State.ReadForEdit(name) is not null;
+        if (!found && !disposed)
+        {
+            ShowStatus($"Can't read {DesktopText.OneLine(name)}.", "red");
+        }
+
+        return !found || disposed;
     }
 
     // Saves the open note first when it has unsaved changes (job 203). True when unsaved changes are left because that
     // save failed; the editor then shows why in red, and the caller asks to discard or refuses as before.
-    private async Task<bool> KeptUnsaved() => editor is not null && openName is not null && !await editor.SaveFirstAsync();
+    private Task<bool> KeptUnsaved() => KeptUnsaved(false);
+
+    // As above for the note of the pane an open goes to (job 1144): with other the other pane's, or, before a split opens,
+    // the open one, which moves into its pane.
+    private async Task<bool> KeptUnsaved(bool other)
+    {
+        if (other && !split)
+        {
+            splitScroll = await RegionScrollTop();
+        }
+
+        return other && split
+            ? otherEditor is not null && otherName is not null && !await otherEditor.SaveFirstAsync()
+            : editor is not null && openName is not null && !await editor.SaveFirstAsync();
+    }
+
+    // Job 1144: a split opens only once the open note is saved; the red line says why it didn't. True when it was refused.
+    private bool SplitRefused(bool other)
+    {
+        if (!other || split)
+        {
+            return false;
+        }
+
+        ShowStatus($"Save {DesktopText.OneLine(openName ?? string.Empty)} first.", "red");
+        return true;
+    }
 
     // Job 582: Back and Forward (the top bar's buttons, the mouse's side buttons) step through the notes opened in this
     // session, skipping notes that no longer exist; unsaved changes are saved first, or the discard dialog asks.
@@ -2604,7 +3069,7 @@ else
     private bool CanGoBack => page is Page.Decisions or Page.Decide || DecisionsBackShown is not null || trail.BackTarget(NoteExists) is not null;
 
     // The open note's Decisions view Back, while that note shows with no page over it.
-    private (string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? DecisionsBackShown =>
+    private (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? DecisionsBackShown =>
         page == Page.None && decisionsBack is { } back && string.Equals(back.Note, openName, StringComparison.Ordinal) ? back : null;
 
     // While a dialog asks, an action runs or the palette or switcher is open, Back and Forward do nothing.
@@ -2620,7 +3085,7 @@ else
             return;
         }
 
-        if (await KeptUnsaved())
+        if (!OtherHolds(target.Name) && await KeptUnsaved())
         {
             pendingNote = default;
             pendingHeading = null;
@@ -2661,8 +3126,8 @@ else
 
     // Job 804: the Decisions view's Back after the open note oldName was renamed or moved to newName: its note and
     // origin follow, as the trail's entries do.
-    private static (string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin) RenamedBack(
-        (string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin) back, string oldName, string newName)
+    private static (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin) RenamedBack(
+        (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin) back, string oldName, string newName)
     {
         NoteTrail.Target? origin = back.Origin.Note is { } note
             ? new NoteTrail.Target(note.Index, NoteTrail.RenamedName(note.Name, oldName, newName))
@@ -2705,11 +3170,19 @@ else
     }
 
     // A mention was clicked in the editor or in the todo list: opens the person's page, making it (and people) on this click only.
-    // Asks first when the open note has unsaved changes, like RequestOpen.
+    // Asks first when the open note has unsaved changes, like RequestOpen; not when a pane shows the page already.
     private async Task OpenMention(string person)
     {
-        if (await KeptUnsaved())
+        bool other = OtherAsked();
+        bool held = PersonParser.NormalizeTyped(person) is { } typed && HeldByPane(People.PersonNote(typed));
+        if (!held && await KeptUnsaved(other))
         {
+            if (SplitRefused(other))
+            {
+                return;
+            }
+
+            pendingOther = other;
             pendingNote = default;
             pendingPerson = person;
             pendingLink = null;
@@ -2734,15 +3207,41 @@ else
             running = false;
         }
 
-        ShowPerson(opened);
+        if (held && await OpenElsewhere(opened, other))
+        {
+            return;
+        }
+
+        ShowPerson(opened, other);
+    }
+
+    // Job 1144: nothing was saved, as a pane seemed to show the note already; another one opens with the save and the
+    // question. False when a pane shows the note, or there is none.
+    private async Task<bool> OpenElsewhere(ActionResult opened, bool other)
+    {
+        if (opened.Kind != ActionKind.Done || HeldByPane(opened.Text))
+        {
+            return false;
+        }
+
+        await RequestOpen(opened.Text, null, null, null, null, other);
+        return true;
     }
 
     // A link to a missing note was clicked in the editor: saves first, then creates the note (and its missing parents)
     // on this click only and opens it. Asks first when the open note's save failed, like OpenMention.
     private async Task CreateLinked(string target)
     {
-        if (await KeptUnsaved())
+        bool other = OtherAsked();
+        bool held = HeldByPane(target);
+        if (!held && await KeptUnsaved(other))
         {
+            if (SplitRefused(other))
+            {
+                return;
+            }
+
+            pendingOther = other;
             pendingNote = default;
             pendingPerson = null;
             pendingLink = target;
@@ -2767,7 +3266,12 @@ else
             running = false;
         }
 
-        ShowDaily(created);
+        if (held && await OpenElsewhere(created, other))
+        {
+            return;
+        }
+
+        ShowDaily(created, other);
     }
 
     // The window is closing with unsaved changes: saves first on the renderer's thread. True when nothing is left.
@@ -2813,6 +3317,9 @@ else
     private async Task Discard(Confirmation confirmed)
     {
         discarding = false;
+        // Job 1144: what was asked for may open in the other pane, over the note the question named.
+        bool other = pendingOther;
+        pendingOther = false;
         if (pendingClose)
         {
             pendingClose = false;
@@ -2824,7 +3331,6 @@ else
         {
             // Job 806: the closing pane's unsaved text goes with it.
             pendingPaneClose = false;
-            await SaveOtherPane();
             ShowNote(null);
             return;
         }
@@ -2848,7 +3354,7 @@ else
                 running = false;
             }
 
-            ShowDaily(briefing);
+            ShowDaily(briefing, other);
             return;
         }
 
@@ -2872,7 +3378,7 @@ else
                 running = false;
             }
 
-            ShowDaily(daily);
+            ShowDaily(daily, other);
             if (TakePendingStandup())
             {
                 await RunPageAction("standup");
@@ -2900,7 +3406,7 @@ else
                 running = false;
             }
 
-            ShowDaily(daily);
+            ShowDaily(daily, other);
             return;
         }
 
@@ -2924,13 +3430,27 @@ else
                 running = false;
             }
 
-            ShowDaily(meetingNote);
+            ShowDaily(meetingNote, other);
 
             return;
         }
 
         if (pendingAppointment is { } appointment)
         {
+            pendingAppointment = null;
+            if (split)
+            {
+                // Job 1144: only the note of the pane the page opens in goes.
+                if (other)
+                {
+                    SwapPanes();
+                }
+
+                ShowAppointment(appointment);
+                DropNote(paned: true);
+                return;
+            }
+
             // The unsaved changes go with the editor; the page shows with no note open.
             ShowNote(null);
             ShowAppointment(appointment);
@@ -2956,7 +3476,7 @@ else
                 running = false;
             }
 
-            ShowDaily(created);
+            ShowDaily(created, other);
             return;
         }
 
@@ -2978,7 +3498,7 @@ else
         {
             (string? name, JournalNoteLink? linkToOpen) = pendingNote;
             pendingNote = default;
-            await OpenRequestedNote(name, pendingHeading, pendingDecision, linkToOpen, pendingLine);
+            await OpenRequestedNote(name, pendingHeading, pendingDecision, linkToOpen, pendingLine, other);
             return;
         }
 
@@ -3000,13 +3520,19 @@ else
             running = false;
         }
 
-        ShowPerson(opened);
+        ShowPerson(opened, other);
     }
 
     private void KeepEditing()
     {
+        if (questionStays)
+        {
+            return;
+        }
+
         discarding = false;
         pendingClose = false;
+        pendingOther = false;
         pendingPaneClose = false;
         pendingPickedDay = null;
         pendingNote = default;
@@ -3027,7 +3553,7 @@ else
     }
 
     // Opens the person page Actions gave, or shows why there is none.
-    private void ShowPerson(ActionResult opened)
+    private void ShowPerson(ActionResult opened, bool other = false)
     {
         if (opened.Kind != ActionKind.Done)
         {
@@ -3037,12 +3563,16 @@ else
 
         if (!string.Equals(opened.Text, openName, StringComparison.Ordinal))
         {
-            ShowNote(opened.Text);
+            ShowNote(opened.Text, other: other);
+        }
+        else if (page != Page.None && (split || other))
+        {
+            OpenPage(Page.None);
         }
     }
 
     // Opens the daily, meeting or linked note Actions gave (Created after a create), or shows why there is none.
-    private void ShowDaily(ActionResult daily)
+    private void ShowDaily(ActionResult daily, bool other = false)
     {
         if (daily.Kind != ActionKind.Done)
         {
@@ -3055,12 +3585,15 @@ else
         if (string.Equals(daily.Text, openName, StringComparison.Ordinal))
         {
             // The editor stays, unsaved text included; a shown page (Triage, People, Tags, Settings, an appointment) closes.
-            OpenPage(Page.None);
-            appointmentShown = null;
+            if (!other || page != Page.None)
+            {
+                OpenPage(Page.None);
+                appointmentShown = null;
+            }
         }
         else
         {
-            ShowNote(daily.Text);
+            ShowNote(daily.Text, other: other);
         }
 
         if (daily.Reason != ActionReason.Unchanged)
@@ -3073,22 +3606,35 @@ else
     // A Back/Forward step (ShowStep) moves the trail's position; a rename or move renames the open note's entries;
     // every other shown note is a new entry (job 582).
     // Job 806: while split, the note the other pane shows makes that pane active instead (a note is never in both), and
-    // no note (a delete, a lock, a note marked sensitive) closes the active pane, leaving the other as the single page.
-    private void ShowNote(string? name, string? heading = null, bool record = true, string? decision = null, JournalNoteLink? link = null, int? line = null)
+    // no note closes the active pane, leaving the other as the single page. Job 1144: other shows the note in the other
+    // pane, opening one when there is none; keepPages leaves the pane's page over it.
+    private void ShowNote(string? name, string? heading = null, bool record = true, string? decision = null, JournalNoteLink? link = null, int? line = null,
+        bool other = false, bool keepPages = false)
     {
-        if (otherName is not null && name is not null && link is null && string.Equals(name, otherName, StringComparison.Ordinal))
+        if (OtherHolds(name))
         {
+            // The note stays bound to the files it was opened from, and its editor stays.
+            link?.Dispose();
             SwapPanes();
+            link = journalNote;
         }
-        else if (otherName is not null && name is null)
+        else if (split && name is null)
         {
             CloseActivePane();
             return;
         }
+        else if (other && !string.Equals(name, openName, StringComparison.Ordinal))
+        {
+            EnterOther();
+        }
 
         (string? Name, bool Sensitive, JournalNoteLink? Link) before = (openName, openSensitive, journalNote);
-        journalNote?.Dispose();
-        journalNote = link;
+        if (!ReferenceEquals(journalNote, link))
+        {
+            journalNote?.Dispose();
+            journalNote = link;
+        }
+
         if (record && name is not null && !string.Equals(name, openName, StringComparison.Ordinal))
         {
             // Never throws, never Busy; the sidebar lists the note first (job 240).
@@ -3108,15 +3654,22 @@ else
             }
         }
 
-        pendingStep = null;
+        if (!questionStays)
+        {
+            pendingStep = null;
+        }
 
         openName = name;
         openHeading = name is null ? null : heading;
         openDecision = name is null || heading is not null ? null : decision;
         openLine = name is null || heading is not null || decision is not null ? null : line;
-        pendingHeading = null;
-        pendingDecision = null;
-        pendingLine = null;
+        if (!questionStays)
+        {
+            pendingHeading = null;
+            pendingDecision = null;
+            pendingLine = null;
+        }
+
         openSensitive = link is null && name is not null
             && Snapshot is { } snapshot
             && snapshot.Sensitive.Any(n => string.Equals(n.Name, name, StringComparison.Ordinal));
@@ -3127,7 +3680,13 @@ else
             outline = [];
             openBodyEmpty = false;
         }
-        ResetShown(name, record);
+
+        if (!keepPages)
+        {
+            ResetPages(name, record);
+        }
+
+        ResetAsked(name);
         if (name is null)
         {
             editor = null;
@@ -3136,9 +3695,20 @@ else
         ShowStatus(string.Empty, string.Empty);
     }
 
-    // What every shown note resets: the requests waiting for the discard question, the pages and the edit fields.
-    private void ResetShown(string? name, bool record)
+    // What every shown note resets: the requests waiting for the discard question and the edit fields.
+    private void ResetAsked(string? name)
     {
+        if (!questionStays)
+        {
+            ForgetAsked(name);
+        }
+
+        ResetEdits();
+    }
+
+    private void ForgetAsked(string? name)
+    {
+        pendingOther = false;
         pendingNote = default;
         pendingPerson = null;
         pendingLink = null;
@@ -3153,31 +3723,15 @@ else
         pendingBriefing = false;
         pendingMeeting = null;
         pendingAppointment = null;
-        appointmentShown = null;
-        tagShown = null;
-        page = Page.None;
-        reviewShown = false;
-        findShown = null;
-        searchShown = null;
-        searchFocus = null;
-        searchBack = pendingSearchBack is { } fromSearch && string.Equals(fromSearch.Note, name, StringComparison.Ordinal)
-            ? fromSearch
-            : null;
         pendingSearchBack = null;
-        // Job 804: a note opened from the Decisions view keeps its Back to the view (also across a rename or move);
-        // any other open, a step or no note ends it, and the view itself closes.
-        decisionsBack = pendingDecisionsBack is { } fromDecisions && string.Equals(fromDecisions.Note, name, StringComparison.Ordinal)
-            ? fromDecisions
-            : !record && name is not null && decisionsBack is { } renamed && string.Equals(renamed.Note, name, StringComparison.Ordinal)
-                ? renamed
-                : null;
         pendingDecisionsBack = null;
         pendingDecisionsReturn = false;
-        decisionsShown = null;
-        decisionsOrigin = default;
-        questionShown = null;
+    }
+
+    // The edit fields and questions about the shown note.
+    private void ResetEdits()
+    {
         openScrollTop = null;
-        similarShown = false;
         renaming = false;
         subpaging = false;
         moving = false;
@@ -3192,6 +3746,33 @@ else
         historyShown = false;
         restoring = null;
         cleaning = null;
+    }
+
+    // What a shown note resets of its pane: the page and the panels, and the steps back that don't come with this open.
+    private void ResetPages(string? name, bool record)
+    {
+        appointmentShown = null;
+        tagShown = null;
+        page = Page.None;
+        reviewShown = false;
+        findShown = null;
+        searchShown = null;
+        view.SearchTitle = null;
+        searchFocus = null;
+        searchBack = pendingSearchBack is { } fromSearch && string.Equals(fromSearch.Note, name, StringComparison.Ordinal)
+            ? fromSearch
+            : null;
+        // Job 804: a note opened from the Decisions view keeps its Back to the view (also across a rename or move);
+        // any other open, a step or no note ends it, and the view itself closes.
+        decisionsBack = pendingDecisionsBack is { } fromDecisions && string.Equals(fromDecisions.Note, name, StringComparison.Ordinal)
+            ? fromDecisions
+            : !record && name is not null && decisionsBack is { } renamed && string.Equals(renamed.Note, name, StringComparison.Ordinal)
+                ? renamed
+                : null;
+        decisionsShown = null;
+        decisionsOrigin = default;
+        questionShown = null;
+        similarShown = false;
     }
 
     // Runs a palette command; the palette closes first.
@@ -3242,20 +3823,23 @@ else
                 }
                 else
                 {
-                    CloseJournal();
-                    findShown = (findKey, findValue);
-                    ShowStatus(string.Empty, string.Empty);
+                    if (await PaneFor(pane => pane.PanelsShown && pane.FindShown == (findKey, findValue)))
+                    {
+                        CloseJournal();
+                        findShown = (findKey, findValue);
+                        ShowStatus(string.Empty, string.Empty);
+                    }
                 }
 
                 break;
             case "/search":
                 // The text to look for in every plain note: /search budget 2027. Read only; SearchPanel shows the
                 // hint for a blank text and the usage line for a bad one.
-                ShowSearch(rest);
+                await ShowSearch(rest);
                 break;
             case "/board":
                 // A tag's board: /board launch. Read only until a card is moved.
-                ShowBoard(rest);
+                await ShowBoard(rest);
                 break;
             case "/decisions":
                 // Every note's #!d decisions, or those of the notes with a tag: /decisions #work. Read only;
@@ -3264,9 +3848,13 @@ else
                 break;
             case "/similar":
                 // Pairs of notes that look like duplicates (job 268). Read only until a Keep button is confirmed.
-                CloseJournal();
-                similarShown = true;
-                ShowStatus(string.Empty, string.Empty);
+                if (await PaneFor(pane => pane.PanelsShown && pane.SimilarShown))
+                {
+                    CloseJournal();
+                    similarShown = true;
+                    ShowStatus(string.Empty, string.Empty);
+                }
+
                 break;
             case "/share":
                 // As /export: the target comes from the OS save dialog only, after the share dialog.
@@ -3357,46 +3945,44 @@ else
                 break;
             case "/review":
                 // The argument is ignored.
-                ShowReview();
+                await ShowReview();
                 break;
             case "/settings":
-                ShowSettings();
+                await ShowSettings();
                 break;
             case "/journal":
                 // The argument is ignored.
-                ShowJournal();
+                await ShowJournal();
                 break;
             case "/donelog":
                 // The argument is ignored.
-                ShowDone();
+                await ShowDone();
                 break;
             case "/glossary":
-                ShowGlossary(rest);
+                await ShowGlossary(rest);
                 break;
             case "/digest":
                 // The argument is ignored.
-                ShowMailDigest();
+                await ShowMailDigest();
                 break;
             case "/triage":
                 // The argument is ignored.
-                ShowTriage();
+                await ShowTriage();
                 break;
             case "/tags":
                 if (rest.Length == 0)
                 {
-                    ShowTags();
+                    await ShowTags();
                 }
                 else
                 {
-                    ShowTag(rest);
+                    await ShowTag(rest);
                 }
 
                 break;
             case "/briefing":
                 // The argument is ignored. A dirty editor asks first, unless it already shows today's briefing.
-                if (editor is not null && openName is not null
-                    && !string.Equals(openName, Actions.BriefingName(), StringComparison.Ordinal)
-                    && await KeptUnsaved())
+                if (!HeldByPane(Actions.BriefingName()) && await KeptUnsaved())
                 {
                     pendingNote = default;
                     pendingPerson = null;
@@ -3440,6 +4026,11 @@ else
                 // written only through the item that saves, writes and reloads the editor. A cancelled or failed open
                 // writes nothing.
                 string todayName = Actions.DailyNoteName();
+                if (OtherHolds(todayName))
+                {
+                    SwapPanes();
+                }
+
                 if (page == Page.None && string.Equals(openName, todayName, StringComparison.Ordinal)
                     && Snapshot is { } shown && string.Equals(todayName, DailyNote.NameFor(shown.Today), StringComparison.Ordinal))
                 {
@@ -3487,9 +4078,7 @@ else
                 }
 
                 // A dirty editor asks first, unless it already shows this meeting's note.
-                if (editor is not null && openName is not null
-                    && !MeetingNote.IsNoteOf(appointment, openName)
-                    && await KeptUnsaved())
+                if (!MeetingHeld(appointment) && await KeptUnsaved())
                 {
                     pendingNote = default;
                     pendingPerson = null;
@@ -3672,19 +4261,29 @@ else
         return todo;
     }
 
-    // True when the note in the editor is the plain inbox note, the one a capture appends to.
-    private bool InboxOpen() =>
-        openName is { } name
-        && !openSensitive
+    // True when a pane's note is the plain inbox note, the one a capture appends to.
+    private bool IsInbox(string name, bool sensitive) =>
+        !sensitive
         && string.Equals(name, State.ResolveNote(Inbox.NoteName) ?? Inbox.NoteName, StringComparison.OrdinalIgnoreCase);
+
+    // Job 1144: the notes in the panes, the active one first, also those behind a page: a page's write may go into either.
+    private List<(string Name, bool Sensitive, NoteEditor Editor)> OpenNotes()
+    {
+        List<(string Name, bool Sensitive, NoteEditor Editor)> besides =
+            split && otherName is { } second && otherEditor is { } beside ? [(second, otherSensitive, beside)] : [];
+        return openName is { } name && editor is { } shown ? [(name, openSensitive, shown), .. besides] : besides;
+    }
 
     // Asked before a capture (the palette and the top bar): the open inbox has unsaved changes, which a capture would
     // leave stuck behind "changed on disk". Null when the capture may run.
     private async Task<string?> CaptureHeld()
     {
-        if (InboxOpen() && openName is { } name && await KeptUnsaved())
+        foreach ((string name, bool sensitive, NoteEditor shown) in OpenNotes())
         {
-            return $"Save {name} first.";
+            if (IsInbox(name, sensitive) && !await shown.SaveFirstAsync())
+            {
+                return $"Save {name} first.";
+            }
         }
 
         return null;
@@ -3803,11 +4402,13 @@ else
             else if (string.Equals(word, "note", StringComparison.OrdinalIgnoreCase))
             {
                 string daily = Actions.DailyNoteName();
-                bool dailyOpen = openName is { } shown && string.Equals(shown, daily, StringComparison.OrdinalIgnoreCase);
-                if (dailyOpen && !openSensitive && await KeptUnsaved())
+                foreach ((string name, bool sensitive, NoteEditor shown) in OpenNotes())
                 {
-                    result = CommandBarResult.Error($"Save {DesktopText.OneLine(openName ?? daily)} first.");
-                    return;
+                    if (!sensitive && string.Equals(name, daily, StringComparison.OrdinalIgnoreCase) && !await shown.SaveFirstAsync())
+                    {
+                        result = CommandBarResult.Error($"Save {DesktopText.OneLine(name)} first.");
+                        return;
+                    }
                 }
 
                 running = true;
@@ -3822,11 +4423,9 @@ else
                 }
 
                 result = new CommandBarResult(noted.Kind == ActionKind.Done, DesktopText.OneLine(noted.Text));
-                if (noted.Kind == ActionKind.Done
-                    && openName is { } open && string.Equals(open, noted.Name, StringComparison.OrdinalIgnoreCase)
-                    && !openSensitive && editor is not null && !await editor.IsDirtyAsync())
+                if (noted.Kind == ActionKind.Done)
                 {
-                    await editor.ReloadAsync();
+                    await ReloadClean(name => string.Equals(name, noted.Name, StringComparison.OrdinalIgnoreCase));
                 }
             }
             else
@@ -3841,11 +4440,17 @@ else
 
     // After a capture: an open inbox shows the new line, and its next save starts from the file as it is now. Text
     // typed into the editor since the check is kept instead.
-    private async Task Captured()
+    private Task Captured() => ReloadClean(name => IsInbox(name, sensitive: false));
+
+    // Reads each pane's plain note that written names again, unless it has unsaved text.
+    private async Task ReloadClean(Func<string, bool> written)
     {
-        if (InboxOpen() && editor is not null && !await editor.IsDirtyAsync())
+        foreach ((string name, bool sensitive, NoteEditor shown) in OpenNotes())
         {
-            await editor.ReloadAsync();
+            if (!sensitive && written(name) && !await shown.IsDirtyAsync())
+            {
+                await shown.ReloadAsync();
+            }
         }
     }
 
@@ -3853,15 +4458,13 @@ else
     // has unsaved changes, which the write would leave stuck behind "changed on disk". Null when the action may run.
     private async Task<string?> TriageHeld(string? target)
     {
-        if (openName is not { } name || editor is null)
+        foreach ((string name, bool sensitive, NoteEditor shown) in OpenNotes())
         {
-            return null;
-        }
-
-        bool touched = InboxOpen() || (target is not null && string.Equals(name, target, StringComparison.Ordinal));
-        if (touched && await KeptUnsaved())
-        {
-            return $"Save {name} first.";
+            bool touched = IsInbox(name, sensitive) || (target is not null && string.Equals(name, target, StringComparison.Ordinal));
+            if (touched && !await shown.SaveFirstAsync())
+            {
+                return $"Save {name} first.";
+            }
         }
 
         return null;
@@ -3869,12 +4472,18 @@ else
 
     // Asked before a review date is moved or removed (job 256): the note is open with unsaved changes, which the write
     // would leave stuck behind "changed on disk". Nothing is saved here; null when the action may run.
-    private async Task<string?> ReviewHeld(string note)
+    private Task<string?> ReviewHeld(string note) => MergeHeld(note, note);
+
+    // Asked before a question's page or a Verdict offer writes into a note (job 1144): its unsaved text is saved first, and
+    // only a failed save holds the write back. Null when the write may run.
+    private async Task<string?> QuestionHeld(string note)
     {
-        if (openName is { } name && editor is not null && string.Equals(name, note, StringComparison.Ordinal)
-            && await editor.IsDirtyAsync())
+        foreach ((string name, _, NoteEditor shown) in OpenNotes())
         {
-            return $"Save {name} first.";
+            if (string.Equals(name, note, StringComparison.OrdinalIgnoreCase) && !await shown.SaveFirstAsync())
+            {
+                return $"Save {name} first.";
+            }
         }
 
         return null;
@@ -3883,11 +4492,13 @@ else
     // Before a merge: either note open with unsaved changes holds it back.
     private async Task<string?> MergeHeld(string target, string source)
     {
-        if (openName is { } name && editor is not null
-            && (string.Equals(name, target, StringComparison.Ordinal) || string.Equals(name, source, StringComparison.Ordinal))
-            && await editor.IsDirtyAsync())
+        foreach ((string name, _, NoteEditor shown) in OpenNotes())
         {
-            return $"Save {name} first.";
+            if ((string.Equals(name, target, StringComparison.Ordinal) || string.Equals(name, source, StringComparison.Ordinal))
+                && await shown.IsDirtyAsync())
+            {
+                return $"Save {name} first.";
+            }
         }
 
         return null;
@@ -3897,19 +4508,31 @@ else
     // source (now gone) gives way to the target, with the similar notes still shown.
     private async Task Merged((string Target, string Source) merge)
     {
-        if (openName is not { } name || editor is null || openSensitive)
+        await ReloadClean(name => string.Equals(name, merge.Target, StringComparison.Ordinal));
+        if (OtherHolds(merge.Source) && otherEditor is not null && !otherSensitive)
         {
-            return;
+            InOther(() => ShowMerged(merge.Target));
         }
 
-        if (string.Equals(name, merge.Source, StringComparison.Ordinal))
+        if (string.Equals(openName, merge.Source, StringComparison.Ordinal) && editor is not null && !openSensitive)
         {
-            ShowNote(merge.Target);
-            similarShown = true;
+            bool single = !split;
+            ShowMerged(merge.Target);
+            similarShown |= single;
         }
-        else if (string.Equals(name, merge.Target, StringComparison.Ordinal) && !await editor.IsDirtyAsync())
+    }
+
+    // The active pane's note is gone; the merged one takes its place, unless the other pane holds it (job 1144). While split,
+    // the pane's page stays over it.
+    private void ShowMerged(string target)
+    {
+        if (OtherHolds(target))
         {
-            await editor.ReloadAsync();
+            DropNote(paned: true);
+        }
+        else
+        {
+            ShowNote(target, keepPages: split);
         }
     }
 
@@ -3917,65 +4540,45 @@ else
     // the unsaved text of both panes; the first note whose save failed holds the action back.
     private async Task<string?> HeadingsHeld()
     {
-        if (await KeptUnsaved())
+        foreach ((string name, _, NoteEditor shown) in OpenNotes())
         {
-            return $"Save {openName} first.";
+            if (!await shown.SaveFirstAsync())
+            {
+                return $"Save {name} first.";
+            }
         }
 
-        return otherName is not null && otherEditor is { } other && !await other.SaveFirstAsync()
-            ? $"Save {otherName} first."
-            : null;
+        return null;
     }
 
     // After the meeting headings were changed (job 1070): each open, clean plain note shows what was written, so its
     // next save is not refused as changed on disk.
-    private async Task HeadingsChanged()
-    {
-        if (openName is not null && editor is not null && !openSensitive && !await editor.IsDirtyAsync())
-        {
-            await editor.ReloadAsync();
-        }
-
-        await ReloadOtherPane();
-    }
+    private Task HeadingsChanged() => ReloadClean(_ => true);
 
     // After a review date was moved or removed, or a question's page wrote into a note (job 1125): the open, clean note
     // shows what was written, as after a triage action.
-    private async Task Reviewed(string note)
-    {
-        if (openName is { } name && editor is not null && !openSensitive
-            && string.Equals(name, note, StringComparison.Ordinal) && !await editor.IsDirtyAsync())
-        {
-            await editor.ReloadAsync();
-        }
-    }
+    private Task Reviewed(string note) => ReloadClean(name => string.Equals(name, note, StringComparison.Ordinal));
 
     // After a triage action: an open inbox and an open target show what was written, unless text was typed into the
     // editor since the check. A sensitive target shows the note as re-sealed (still held by the session).
     private async Task Triaged(string target)
     {
-        if (openName is not { } name || editor is null || await editor.IsDirtyAsync())
+        foreach ((string name, bool sensitive, NoteEditor shown) in OpenNotes())
         {
-            return;
-        }
+            bool isTarget = target.Length > 0 && string.Equals(name, target, StringComparison.Ordinal);
+            if ((!isTarget && !IsInbox(name, sensitive)) || await shown.IsDirtyAsync())
+            {
+                continue;
+            }
 
-        if (target.Length > 0 && string.Equals(name, target, StringComparison.Ordinal))
-        {
-            if (openSensitive)
+            if (!sensitive)
             {
-                if (State.Session.Note is { } saved && string.Equals(saved.Name, name, StringComparison.Ordinal))
-                {
-                    await editor.ShowSavedAsync(saved);
-                }
+                await shown.ReloadAsync();
             }
-            else
+            else if (State.Session.Note is { } saved && string.Equals(saved.Name, name, StringComparison.Ordinal))
             {
-                await editor.ReloadAsync();
+                await shown.ShowSavedAsync(saved);
             }
-        }
-        else if (InboxOpen())
-        {
-            await editor.ReloadAsync();
         }
     }
 
@@ -4058,7 +4661,7 @@ else
             running = false;
         }
 
-        await RenameEnded(renamed, origin);
+        await RenameEnded(renamed, name, origin);
     }
 
     // Confirmed in the rename question: renames and updates the links in the notes it asked about. When those changed
@@ -4091,7 +4694,7 @@ else
             return;
         }
 
-        await RenameEnded(renamed, origin);
+        await RenameEnded(renamed, name, origin);
     }
 
     // Cancel or Esc in the rename question: nothing is written and the name field keeps its text.
@@ -4105,7 +4708,7 @@ else
 
     // A refusal keeps the name field; Done opens the note under its new name, the text accent (red when links were left
     // or, #366, when pinned.json could not be saved, which adds PinnedNotSavedText).
-    private async Task RenameEnded(ActionResult renamed, JournalNoteLink? origin)
+    private async Task RenameEnded(ActionResult renamed, string from, JournalNoteLink? origin)
     {
         if (renamed.Kind != ActionKind.Done)
         {
@@ -4120,21 +4723,22 @@ else
             return;
         }
 
-        if (await ShowRelocated(renamed, origin))
+        if (await ShowRelocated(renamed, from, origin))
         {
             ShowStatus(DesktopText.OneLine(renamed.Text) + PinnedNotSavedSuffix(renamed),
                 renamed.Reason == ActionReason.LinksLeft || renamed.PinnedNotSaved ? "red" : "accent", renamed);
             // Job 806: the rename may have changed links in the other pane's note on disk.
-            await ReloadOtherPane();
+            await ReloadBeside(renamed);
         }
     }
 
-    // After a rename or move: opens the note under its new name. A journal note is bound again to its moved file;
+    // After a rename or move: opens the note under its new name, in the pane that holds the old one (job 1144: a page or
+    // a Mod+click during the write may have made that the other pane). A journal note is bound again to its moved file;
     // when that fails no note is open and the status says the note can't be read. False when nothing was shown
-    // (the open note changed meanwhile, or the journal note could not be bound again).
-    private async Task<bool> ShowRelocated(ActionResult result, JournalNoteLink? origin)
+    // (neither pane holds the note any more, or the journal note could not be bound again).
+    private async Task<bool> ShowRelocated(ActionResult result, string from, JournalNoteLink? origin)
     {
-        if (disposed || journalNote != origin)
+        if (disposed || !StillHeld(from, origin))
         {
             return false;
         }
@@ -4143,13 +4747,12 @@ else
         if (origin is not null)
         {
             link = result.RelocatedNote is { } moved ? origin.Relocated(moved) : null;
-            if (link is null || !await link.Bind() || disposed || origin != journalNote)
+            if (link is null || !await link.Bind() || disposed || !StillHeld(from, origin))
             {
                 link?.Dispose();
-                if (!disposed && origin == journalNote)
+                if (!disposed && StillHeld(from, origin))
                 {
-                    await SaveOtherPane();
-                    ShowNote(null);
+                    DropHeld(from);
                     string failure = DesktopActions.CantReadText(name);
                     ShowStatus(DesktopText.OneLine(result.Reason == ActionReason.LinksLeft ? result.Text + " " + failure : failure)
                         + PinnedNotSavedSuffix(result), "red", result);
@@ -4157,9 +4760,25 @@ else
                 return false;
             }
         }
-        ShowNote(name, record: false, link: link);
+
+        if (string.Equals(from, openName, StringComparison.Ordinal))
+        {
+            ShowNote(name, record: false, link: link, keepPages: split && view.Page != Page.None);
+        }
+        else
+        {
+            KeepingQuestion(from, () => InOther(() => ShowNote(name, record: false, link: link, keepPages: true)));
+        }
+
         return true;
     }
+
+    private bool StillHeld(string name, JournalNoteLink? origin) =>
+        string.Equals(name, openName, StringComparison.Ordinal) ? journalNote == origin : OtherHolds(name) && otherLink == origin;
+
+    // Reads the plain notes beside the renamed or moved one again when they have no unsaved text.
+    private Task ReloadBeside(ActionResult result) =>
+        ReloadClean(name => !string.Equals(name, result.Name ?? result.Text, StringComparison.Ordinal));
 
     private async Task AskDelete()
     {
@@ -4396,14 +5015,19 @@ else
             return;
         }
 
-        bool shown = await ShowRelocated(moved, origin);
-        FocusMenuButton();
+        bool shown = await ShowRelocated(moved, name, origin);
+        // A pane swap during the write left the moved note in the other pane: the focus stays where it is.
+        if (!shown || !OtherHolds(moved.Name ?? moved.Text))
+        {
+            FocusMenuButton();
+        }
+
         if (shown)
         {
             ShowStatus($"Moved to {DesktopText.OneLine(moved.Text)}" + PinnedNotSavedSuffix(moved),
                 moved.PinnedNotSaved ? "red" : "accent");
             // Job 806: the move may have changed links in the other pane's note on disk.
-            await ReloadOtherPane();
+            await ReloadBeside(moved);
         }
     }
 
@@ -4433,8 +5057,6 @@ else
         ActionResult deleted;
         try
         {
-            // Job 806: the other pane is the single page after the delete and mounts again; its text is saved first.
-            await SaveOtherPane();
             deleted = await Actions.DeleteNote(name.Target, confirmed, name.Selection);
         }
         finally
@@ -4445,20 +5067,20 @@ else
 
         if (deleted.Kind == ActionKind.Done && deleted.Reason == ActionReason.PlainHistoryLeft)
         {
-            ShowNote(null);
+            DropHeld(name.Target.Name);
             ShowStatus(DesktopText.OneLine(DesktopActions.DeletedPlainHistoryLeftText(deleted)) + BackupLeftSuffix(deleted)
                 + PinnedNotSavedSuffix(deleted), "red", deleted);
         }
         else if (deleted.Kind == ActionKind.Done && deleted.BackupLeft)
         {
             // #602: the note is gone, but its old plain copy from the Logseq-notation migration is still on disk.
-            ShowNote(null);
+            DropHeld(name.Target.Name);
             ShowStatus($"Deleted {DesktopText.OneLine(deleted.Text)}." + BackupLeftSuffix(deleted) + PinnedNotSavedSuffix(deleted),
                 "red");
         }
         else if (deleted.Kind == ActionKind.Done)
         {
-            ShowNote(null);
+            DropHeld(name.Target.Name);
             ShowStatus($"Deleted {DesktopText.OneLine(deleted.Text)}" + PinnedNotSavedSuffix(deleted),
                 deleted.PinnedNotSaved ? "red" : "accent");
         }
@@ -4801,8 +5423,6 @@ else
         ActionResult marked;
         try
         {
-            // Job 806: the other pane is the single page after the mark and mounts again; its text is saved first.
-            await SaveOtherPane();
             marked = await Actions.MarkSensitive(name, confirmed);
         }
         finally
@@ -4813,19 +5433,19 @@ else
 
         if (marked.Kind == ActionKind.Done && marked.Reason == ActionReason.PlainHistoryLeft)
         {
-            ShowNote(null);
+            DropHeld(shown);
             ShowStatus(DesktopText.OneLine(DesktopActions.PlainHistoryLeftText(marked)) + BackupLeftSuffix(marked), "red",
                 marked);
         }
         else if (marked.Kind == ActionKind.Done && marked.BackupLeft)
         {
             // #602: sealed, but the note's old plain copy from the Logseq-notation migration is still on disk.
-            ShowNote(null);
+            DropHeld(shown);
             ShowStatus($"Marked {DesktopText.OneLine(marked.Text)} sensitive." + BackupLeftSuffix(marked), "red");
         }
         else if (marked.Kind == ActionKind.Done)
         {
-            ShowNote(null);
+            DropHeld(shown);
             ShowStatus($"Marked {DesktopText.OneLine(marked.Text)} sensitive.", "accent");
         }
         else
@@ -4871,12 +5491,12 @@ else
     // Job 806: while split, an idle sensitive note in either pane locks; each sensitive pane's text is saved first.
     private async Task LockOpen()
     {
-        if (openName is null || !(openSensitive || (otherName is not null && otherSensitive)) || running)
+        if (!(openSensitive || (split && otherSensitive)) || running)
         {
             return;
         }
 
-        foreach (NoteEditor? sensitiveEditor in new[] { openSensitive ? editor : null, otherName is not null && otherSensitive ? otherEditor : null })
+        foreach (NoteEditor? sensitiveEditor in new[] { openSensitive ? editor : null, split && otherSensitive ? otherEditor : null })
         {
             if (sensitiveEditor is not null && await sensitiveEditor.IsDirtyAsync())
             {
@@ -4899,17 +5519,18 @@ else
         }
 
         State.Session.Lock();
-        await Locked();
+        Locked();
     }
 
     // ---- Job 806: the split view (docs/split-view.md) ----
 
     // The fields above that describe the open note (openName, openSensitive, journalNote, editor, trail, the editor's
-    // generation, outline and openBodyEmpty) always describe the active pane; while split, these hold the other one.
+    // generation, outline and openBodyEmpty) always describe the active pane; while split, these hold the other one. Job
+    // 1144: otherView is its page and panels; either name is null for a pane that shows a page and no note.
     private string? otherName;
     private bool otherSensitive;
     private JournalNoteLink? otherLink;
-    private NoteEditor? otherEditor;
+    private NoteEditor? otherEditor => otherView.Editor;
     private NoteTrail otherTrail = new NoteTrail();
     private int otherGeneration;
     private IReadOnlyList<OutlineHeading> otherOutline = [];
@@ -4936,51 +5557,219 @@ else
     private bool pendingPaneClose;
     private (double Left, double Width)? dividerDrag;
 
-    private static readonly bool[] PaneSides = [true, false];
+    // Job 1144: a pane that got its page by a click elsewhere takes the focus, so the next key goes there.
+    private bool focusPane;
+
+    // The shown panes, the left one first.
+    private List<PaneView> Panes => !split ? [view] : activeLeft ? [view, otherView] : [otherView, view];
+
+    private string PaneClass(PaneView pane) => !split
+        ? "pane"
+        : "note-pane" + (ReferenceEquals(pane, view) ? " active" : string.Empty) + (pane.Page == Page.Journal ? " journal-region" : string.Empty);
+
+    // A pane is called by its page's title, else by its note.
+    private static string PaneLabel(PaneView pane, string? name) => DesktopText.OneLine(pane.Title ?? name ?? "No note");
+
+    // Job 1144: whether the click being handled asks for the other pane. With neither a note nor a page there is nothing
+    // to put beside, so the click acts like a plain one.
+    private bool OtherAsked() => PaneClick.OtherPane(State.IsMac) && (split || openName is not null || view.Covered);
+
+    // Makes the pane a page goes to the active one: the pane that shows it already, else the one the click asks for, with a
+    // new split when there is none. shown tells whether a pane shows the page; same whether also with the tag or text asked
+    // for. False when nothing is left to open: the clicked pane shows it already, or the split was refused.
+    private async Task<bool> PaneFor(Func<PaneView, bool> shown, Func<PaneView, bool>? same = null)
+    {
+        bool other = OtherAsked();
+        if (shown(view))
+        {
+            return !other || (same is not null && !same(view));
+        }
+
+        if (split && shown(otherView))
+        {
+            SwapPanes();
+            focusPane = true;
+            return true;
+        }
+
+        if (!other)
+        {
+            return true;
+        }
+
+        if (!split)
+        {
+            if (await KeptUnsaved(other))
+            {
+                SplitRefused(other);
+                return false;
+            }
+
+            if (disposed || split)
+            {
+                return false;
+            }
+        }
+
+        EnterOther();
+        focusPane = true;
+        return true;
+    }
+
+    // The other pane becomes the active one; a split opens for it when there is none, but not beside nothing: the open
+    // note may have been deleted since the click.
+    private void EnterOther()
+    {
+        if (split)
+        {
+            SwapPanes();
+        }
+        else if (openName is not null || view.Covered)
+        {
+            OpenEmptyPane(newOnLeft: false, SplitLayout.Default);
+        }
+    }
+
+    // Runs a page's own click in its pane, which becomes the active one first.
+    private void In(PaneView pane, Action action)
+    {
+        if (Enter(pane))
+        {
+            action();
+        }
+    }
+
+    private Task In(PaneView pane, Func<Task> action) => Enter(pane) ? action() : Task.CompletedTask;
+
+    private bool Enter(PaneView pane)
+    {
+        if (ReferenceEquals(pane, view))
+        {
+            return true;
+        }
+
+        if (!split || !ReferenceEquals(pane, otherView) || SwapBlocked)
+        {
+            return false;
+        }
+
+        SwapPanes();
+        return true;
+    }
+
+    // Runs action as if the other pane were the active one, which stays as it is and keeps the focus.
+    private void InOther(Action action)
+    {
+        (bool onLayout, bool onEditor, bool ifLost) = (focusLayout, focusEditor, focusIfLost);
+        Exchange();
+        action();
+        (focusLayout, focusEditor, focusIfLost) = (onLayout, onEditor, ifLost);
+        if (split)
+        {
+            Exchange();
+        }
+    }
+
+    // After a page or a panel closed: a pane left with neither a page nor a note closes.
+    private void PageClosed()
+    {
+        if (split && openName is null && !view.Covered)
+        {
+            CloseActivePane();
+        }
+    }
+
+    // The active pane's page went to the other pane, which becomes the active one; a pane left empty closes.
+    private void LeavePane()
+    {
+        if (openName is null && !view.Covered)
+        {
+            CloseActivePane();
+        }
+        else
+        {
+            SwapPanes();
+        }
+
+        focusPane = true;
+    }
+
+    // The deleted, sealed or locked note goes from the pane that shows it. Job 1144: a page or a Mod+click while the
+    // write ran may have moved it into the other pane, or put another note in its place, which stays.
+    private void DropHeld(string name) => DropHeld(name, split);
+
+    private void DropHeld(string name, bool paned) => KeepingQuestion(name, () =>
+    {
+        if (string.Equals(name, openName, StringComparison.Ordinal))
+        {
+            DropNote(paned);
+        }
+        else if (OtherHolds(name))
+        {
+            InOther(() => DropNote(paned: true));
+        }
+    });
+
+    // Runs a change to the pane of the note changed. A discard question stays, with its request, when the change is to
+    // the other pane and the question is about the active one's note; else it goes with the note, and so does a request
+    // made in that note's pane.
+    private void KeepingQuestion(string changed, Action action)
+    {
+        bool before = questionStays;
+        questionStays = discarding && !pendingOther && !string.Equals(changed, openName, StringComparison.Ordinal);
+        try
+        {
+            action();
+        }
+        finally
+        {
+            questionStays = before;
+        }
+    }
+
+    // The active pane's note goes (deleted, locked, marked sensitive), and with it a request that waits for the discard
+    // question. Job 1144: in a split (paned), a page over it stays.
+    private void DropNote(bool paned)
+    {
+        if (!paned || !view.Covered)
+        {
+            ShowNote(null);
+            return;
+        }
+
+        if (string.Equals(decisionsOrigin.Note?.Name, openName, StringComparison.Ordinal))
+        {
+            decisionsOrigin = default;
+        }
+
+        journalNote?.Dispose();
+        journalNote = null;
+        openName = null;
+        openSensitive = false;
+        editor = null;
+        editorGeneration = ++generations;
+        outline = [];
+        openBodyEmpty = false;
+        openHeading = null;
+        openDecision = null;
+        openLine = null;
+        searchBack = null;
+        decisionsBack = null;
+        KeepEditing();
+        ResetEdits();
+        ShowStatus(string.Empty, string.Empty);
+    }
 
     // The Split view button shows while a note is open, no page shows and the view is not split.
-    private bool CanSplit => openName is not null && otherName is null && page == Page.None;
-
-    // The pane editors' references: each goes to editor or otherEditor, whichever stands for its side now.
-    private NoteEditor? LeftEditor
-    {
-        get => activeLeft ? editor : otherEditor;
-        set
-        {
-            if (activeLeft)
-            {
-                editor = value;
-            }
-            else
-            {
-                otherEditor = value;
-            }
-        }
-    }
-
-    private NoteEditor? RightEditor
-    {
-        get => activeLeft ? otherEditor : editor;
-        set
-        {
-            if (activeLeft)
-            {
-                otherEditor = value;
-            }
-            else
-            {
-                editor = value;
-            }
-        }
-    }
+    private bool CanSplit => openName is not null && !split && page == Page.None;
 
     // Whether the split shown differs from the one the last save settled, and both of them as SplitWatch's key.
     private bool SplitChanged => !Equals(CurrentSplit(), splitSettled);
 
     private string SplitKey => $"{CurrentSplit()}\n{splitSettled}";
 
-    // The split as it would be saved now: null when not split.
-    private SplitLayout? CurrentSplit() => openName is { } active && otherName is { } other
+    // The split as it would be saved now: null when not split, or while a pane has no note (job 1144).
+    private SplitLayout? CurrentSplit() => split && openName is { } active && otherName is { } other
         ? new SplitLayout(activeLeft ? active : other, activeLeft ? other : active, divider)
         : null;
 
@@ -5025,25 +5814,23 @@ else
     // journal opened is left alone, as it is not listed as a note. True when a pane closed.
     private bool ClosePanesGone()
     {
-        if (otherName is not { } other || openName is not { } active || running)
+        if (!split || running)
         {
             return false;
         }
 
-        if (otherLink is null && !NoteExists(other))
+        string? gone = otherName is { } other && otherLink is null && !NoteExists(other) ? other
+            : openName is { } active && journalNote is null && !NoteExists(active) ? active
+            : null;
+        if (gone is null)
         {
-            SwapPanes();
-            ShowNote(null);
-            return true;
+            return false;
         }
 
-        if (journalNote is null && !NoteExists(active))
-        {
-            ShowNote(null);
-            return true;
-        }
-
-        return false;
+        closeUnasked = true;
+        DropHeld(gone);
+        closeUnasked = false;
+        return true;
     }
 
     // Split view: the quick switcher, whose pick goes into a second pane.
@@ -5064,7 +5851,7 @@ else
     // (its editor moves into the pane); when that fails nothing splits and the editor shows why.
     private async Task OpenSplit(string name)
     {
-        if (openName is not { } open || otherName is not null || page != Page.None)
+        if (openName is not { } open || split || page != Page.None)
         {
             return;
         }
@@ -5075,7 +5862,7 @@ else
             return;
         }
 
-        if (await KeptUnsaved())
+        if (await KeptUnsaved(other: true))
         {
             return;
         }
@@ -5086,42 +5873,45 @@ else
     // The open note goes into the other pane and name opens in the new active pane, with a trail of its own.
     private void OpenSecondPane(string name, bool newOnLeft, int percent)
     {
-        otherName = openName;
-        otherSensitive = openSensitive;
-        otherLink = journalNote;
-        otherEditor = null;
-        otherTrail = trail;
-        otherGeneration = ++generations;
-        otherOutline = [];
-        otherBodyEmpty = false;
+        OpenEmptyPane(newOnLeft, percent);
+        ShowNote(name);
+    }
+
+    // What is shown goes into the other pane as it is, its editor and page included; the new active pane starts empty.
+    private void OpenEmptyPane(bool newOnLeft, int percent)
+    {
+        view.RegionScroll = splitScroll;
+        splitScroll = null;
+        split = true;
+        Exchange();
         openName = null;
         openSensitive = false;
         journalNote = null;
-        editor = null;
+        view = new PaneView();
         trail = new NoteTrail();
+        editorGeneration = ++generations;
+        outline = [];
+        openBodyEmpty = false;
         activeLeft = newOnLeft;
         divider = SplitLayout.Clamp(percent);
         applySplit = true;
-        ShowNote(name);
+        LeavePaneEdits();
     }
 
     // The other pane becomes the active one; nothing is mounted again. The edit fields and panels of the old one close.
     private void SwapPanes()
     {
-        if (otherName is null)
+        if (!split)
         {
             return;
         }
 
-        (openName, otherName) = (otherName, openName);
-        (openSensitive, otherSensitive) = (otherSensitive, openSensitive);
-        (journalNote, otherLink) = (otherLink, journalNote);
-        (editor, otherEditor) = (otherEditor, editor);
-        (trail, otherTrail) = (otherTrail, trail);
-        (editorGeneration, otherGeneration) = (otherGeneration, editorGeneration);
-        (outline, otherOutline) = (otherOutline, outline);
-        (openBodyEmpty, otherBodyEmpty) = (otherBodyEmpty, openBodyEmpty);
-        activeLeft = !activeLeft;
+        Exchange();
+        LeavePaneEdits();
+    }
+
+    private void LeavePaneEdits()
+    {
         openHeading = null;
         openDecision = null;
         openLine = null;
@@ -5129,15 +5919,26 @@ else
         subpaging = false;
         moving = false;
         historyShown = false;
-        searchBack = null;
+    }
+
+    private void Exchange()
+    {
+        (openName, otherName) = (otherName, openName);
+        (openSensitive, otherSensitive) = (otherSensitive, openSensitive);
+        (journalNote, otherLink) = (otherLink, journalNote);
+        (view, otherView) = (otherView, view);
+        (trail, otherTrail) = (otherTrail, trail);
+        (editorGeneration, otherGeneration) = (otherGeneration, editorGeneration);
+        (outline, otherOutline) = (otherOutline, outline);
+        (openBodyEmpty, otherBodyEmpty) = (otherBodyEmpty, openBodyEmpty);
+        activeLeft = !activeLeft;
     }
 
     // A press or the focus in a pane makes it active, unless a question is open or an action runs; a pane that is
     // already active renders nothing.
-    private void ActivatePane(bool left)
+    private void ActivatePane(PaneView pane)
     {
-        if (otherName is null || left == activeLeft || running || discarding || deleting || marking || unsealing || sharing
-            || AiDialogOpen || renameAsk is not null || restoring is not null || imageDelete is not null || thinPreview is not null || paletteOpen || switcherOpen)
+        if (!split || !ReferenceEquals(pane, otherView) || SwapBlocked)
         {
             quietEvent = true;
             return;
@@ -5146,17 +5947,25 @@ else
         SwapPanes();
     }
 
+    private bool SwapBlocked =>
+        running || discarding || deleting || marking || unsealing || sharing
+        || AiDialogOpen || renameAsk is not null || restoring is not null || imageDelete is not null || thinPreview is not null || paletteOpen || switcherOpen;
+
+    // Only a split's panes listen to presses and the focus, so without one a click renders nothing more.
+    private EventCallback<T> Activates<T>(PaneView pane) =>
+        split ? EventCallback.Factory.Create<T>(this, () => ActivatePane(pane)) : default;
+
     // A pane's close button: its unsaved text is saved first (the discard question asks when that fails), then the
     // other pane is the single page.
-    private async Task ClosePane(bool left)
+    private async Task ClosePane(PaneView pane)
     {
-        if (otherName is null || running || discarding || deleting || marking || unsealing || sharing || renameAsk is not null
+        if (!split || running || discarding || deleting || marking || unsealing || sharing || renameAsk is not null
             || AiDialogOpen || restoring is not null || imageDelete is not null || thinPreview is not null)
         {
             return;
         }
 
-        if (left != activeLeft)
+        if (!ReferenceEquals(pane, view))
         {
             SwapPanes();
         }
@@ -5169,59 +5978,55 @@ else
             return;
         }
 
-        await SaveOtherPane();
+        double? scroll = await RegionScrollTop(otherView);
+        if (disposed || !ReferenceEquals(pane, view))
+        {
+            return;
+        }
+
         ShowNote(null);
+        regionScroll = scroll;
     }
 
-    // The active pane closes: the other pane's note is the single page, with its own trail. Its editor mounts again
-    // there, so callers save its unsaved text first (SaveOtherPane).
+    // The active pane closes: the other pane is the single one, with its page, its note and its own trail; its editor stays
+    // mounted, unsaved text included, and takes the focus, or the layout does when a page shows; after a close nobody asked
+    // for only when nothing else holds the focus. A discard question goes with its request, unless the closed pane was
+    // the other one and the question is about the note of the pane that is left.
     private void CloseActivePane()
     {
         journalNote?.Dispose();
-        journalNote = otherLink;
-        openName = otherName;
-        openSensitive = otherSensitive;
-        trail = otherTrail;
-        editor = null;
-        editorGeneration = ++generations;
-        outline = [];
-        openBodyEmpty = false;
+        Exchange();
         otherName = null;
         otherSensitive = false;
         otherLink = null;
-        otherEditor = null;
+        otherView = new PaneView();
         otherTrail = new NoteTrail();
         otherOutline = [];
         otherBodyEmpty = false;
+        split = false;
         activeLeft = true;
         dividerDrag = null;
         openHeading = null;
         openDecision = null;
         openLine = null;
-        pendingHeading = null;
-        pendingDecision = null;
-        pendingLine = null;
-        ResetShown(openName, record: true);
+        if (!questionStays)
+        {
+            pendingHeading = null;
+            pendingDecision = null;
+            pendingLine = null;
+            pendingStep = null;
+        }
+
+        if (discarding)
+        {
+            KeepEditing();
+        }
+
+        ResetAsked(openName);
+        focusEditor = openName is not null && page == Page.None;
+        focusLayout = !focusEditor;
+        focusIfLost = closeUnasked;
         ShowStatus(string.Empty, string.Empty);
-    }
-
-    // Saves the other pane's unsaved text before its editor mounts again (a closed pane leaves it the single page). A
-    // failed save is shown by that editor.
-    private async Task SaveOtherPane()
-    {
-        if (otherName is not null && otherEditor is { } other)
-        {
-            await other.SaveFirstAsync();
-        }
-    }
-
-    // Reads the other pane's plain note again when it has no unsaved text (job 806: a rename changed links in it).
-    private async Task ReloadOtherPane()
-    {
-        if (otherName is not null && !otherSensitive && otherEditor is { } other && !await other.IsDirtyAsync())
-        {
-            await other.ReloadAsync();
-        }
     }
 
     // The one place the split is saved (SplitWatch calls it when the split changed since the last save): the latest
@@ -5281,7 +6086,7 @@ else
     // A primary-button press on the divider starts a drag over the split note area's box.
     private async Task StartDividerDrag(PointerEventArgs e)
     {
-        if (e.Button != 0 || otherName is null)
+        if (e.Button != 0 || !split)
         {
             return;
         }
@@ -5355,7 +6160,7 @@ else
     private void ShowOutline(int generation, IReadOnlyList<OutlineHeading> headings)
     {
         // Job 806: the other pane's report is kept for when that pane becomes active; nothing shows it now.
-        if (otherName is not null && generation == otherGeneration)
+        if (split && generation == otherGeneration)
         {
             otherOutline = headings;
             otherBodyEmpty = otherEditor?.OpenedBodyEmpty == true;
@@ -5383,33 +6188,30 @@ else
 
     // The session locked (Lock, idle, the window closing): the editor is taken down, and with it the note's text.
     // Job 806: while split, a sensitive note in either pane closes its pane; a plain note in the other stays open.
-    private async Task Locked()
+    private void Locked()
     {
-        string? lockedOther = otherName is not null && otherSensitive ? otherName : null;
-        if (lockedOther is not null && !openSensitive)
-        {
-            SwapPanes();
-            ShowNote(null);
-            ShowStatus($"Locked {DesktopText.OneLine(lockedOther)}.", "grey");
-            return;
-        }
-
-        if (openName is not { } name || !openSensitive)
+        bool paned = split;
+        string? own = openSensitive ? openName : null;
+        string? other = split && otherSensitive ? otherName : null;
+        if ((own ?? other) is not { } name)
         {
             return;
         }
 
-        if (lockedOther is not null)
+        closeUnasked = true;
+        if (other is not null)
         {
-            ShowNote(null);
-        }
-        else
-        {
-            await SaveOtherPane();
+            DropHeld(other, paned: true);
         }
 
-        // ShowNote(null) also drops openHeading and pendingHeading: no heading text of the locked note stays here.
-        ShowNote(null);
+        if (own is not null)
+        {
+            // This also drops openHeading and pendingHeading: no heading text of the locked note stays here.
+            DropHeld(own, paned);
+        }
+
+        closeUnasked = false;
+
         ShowStatus($"Locked {DesktopText.OneLine(name)}.", "grey");
     }
 

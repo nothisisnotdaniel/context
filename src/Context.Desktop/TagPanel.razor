@@ -38,6 +38,10 @@
 
     // The tag as the heading shows it; a long one is cut by CSS with the full text in the title (job 936).
     private string ShownTag => DesktopText.OneLine(TagParser.Format(Tag));
+
+    /// <summary>The panel's heading for a tag; also the label of its pane (job 1144).</summary>
+    internal static string HeadingFor(string tag) => $"Notes with {DesktopText.OneLine(TagParser.Format(tag))}";
+
     private bool loading = true;
     private string? loaded;
 

@@ -660,6 +660,27 @@ public sealed class DesktopSourceTests
         Assert.Contains("outline: none;", RuleBody(editorCss, ".note-editor-body"), StringComparison.Ordinal);
     }
 
+    // 1144 AC-1: while split each pane scrolls on its own; the column still scrolls without a split. The Journal's
+    // bottom marker is watched in what scrolls around it.
+    [Fact]
+    public void AppCss_SplitPane_ScrollsItself()
+    {
+        string wwwroot = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot");
+        string css = File.ReadAllText(Path.Combine(wwwroot, "app.css"));
+
+        string pane = RuleBody(css, "\n.note-pane");
+        Assert.Contains("overflow: auto;", pane, StringComparison.Ordinal);
+        Assert.Contains("position: relative;", pane, StringComparison.Ordinal);
+        // Room at the sides, so the pane doesn't cut the focus rings of what touches its edges.
+        Assert.Contains("padding-inline: 6px;", pane, StringComparison.Ordinal);
+        Assert.Contains("overflow-y: auto;", RuleBody(css, "\n.current-region"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-rows: minmax(0, 1fr);", RuleBody(css, "\n.note-area.split"), StringComparison.Ordinal);
+        Assert.Contains(
+            """marker.closest(".note-pane") ?? marker.closest(".current-region")""",
+            File.ReadAllText(Path.Combine(wwwroot, "journal.js")),
+            StringComparison.Ordinal);
+    }
+
     // 489 AC-1: the own .editor-bar rule is sticky at the top, opaque, below the popovers and as high as the shared
     // height variable; the shared .editor-bar/.panel-bar rule gains nothing and .panel-bar is never sticky.
     [Fact]
@@ -1877,7 +1898,7 @@ public sealed class DesktopSourceTests
         string text = File.ReadAllText(Path.Combine(RepoFiles.Root(), InteropFile));
         MatchCollection invokable = Regex.Matches(
             text,
-            @"\[JSInvokable\]\s*public\s+Task\s+(\w+)\((?:string raw|bool dirty|int count, DroppedFile\[\] files|string href|string url|)\)\s*=>\s*([^;]*);");
+            @"\[JSInvokable\]\s*public\s+Task\s+(\w+)\((?:string raw, bool other|bool dirty|int count, DroppedFile\[\] files|string href|string url|)\)\s*=>\s*([^;]*);");
 
         // 203: OnChanged (no parameters) only raises Changed; the editor decides when to save.
         Assert.Equal(
@@ -1926,11 +1947,16 @@ public sealed class DesktopSourceTests
         // 343, 349: OnDecision only raises DecisionClicked and OnCopiedDecision only DecisionCopied, each only for a
         // reference that parses; DecisionPicks only reads through DecisionPicksSource (DesktopState.DecisionPicks).
         string unix = text.Replace("\r\n", "\n", StringComparison.Ordinal);
-        foreach ((string method, string raised) in new[] { ("OnDecision", "DecisionClicked"), ("OnCopiedDecision", "DecisionCopied") })
+        foreach ((string method, string parameters, string raise) in new[]
+        {
+            // 1144: the click tells whether it asks for the split view's other pane.
+            ("OnDecision", "string reference, bool other", "PaneClick.During(other, () => DecisionClicked?.Invoke(parsed) ?? Task.CompletedTask)"),
+            ("OnCopiedDecision", "string reference", "DecisionCopied?.Invoke(parsed) ?? Task.CompletedTask"),
+        })
         {
             Assert.Contains(
-                $"public Task {method}(string reference) =>\n        reference is not null && reference.Length <= 30 && DecisionParser.TryParseReference(reference, out DecisionRef parsed)\n"
-                + $"            ? {raised}?.Invoke(parsed) ?? Task.CompletedTask\n            : Task.CompletedTask;",
+                $"public Task {method}({parameters}) =>\n        reference is not null && reference.Length <= 30 && DecisionParser.TryParseReference(reference, out DecisionRef parsed)\n"
+                + $"            ? {raise}\n            : Task.CompletedTask;",
                 unix,
                 StringComparison.Ordinal);
         }
@@ -1938,8 +1964,10 @@ public sealed class DesktopSourceTests
         Assert.Contains("public async Task<string> DecisionPicks(string query)", unix, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"\bActions\b|DesktopActions", unix);
         Assert.All(invokable, m => Assert.Matches(
-            @"^\s*(JournalBottom\?\.Invoke\(\)|TagClicked\?\.Invoke\(raw\)|LinkClicked\?\.Invoke\(raw\)|PersonClicked\?\.Invoke\(raw\)|DirtyChanged\?\.Invoke\(dirty\)"
-            + @"|FilesDropped\?\.Invoke\(new DroppedFiles\(count, files\)\)|ImagesPasted\?\.Invoke\(new DroppedFiles\(count, files\)\)|AttachmentClicked\?\.Invoke\(href\)|WebLinkClicked\?\.Invoke\(href\)|LinkPasted\?\.Invoke\(url\)|Changed\?\.Invoke\(\)) \?\? Task\.CompletedTask$",
+            @"^\s*(JournalBottom\?\.Invoke\(\)|DirtyChanged\?\.Invoke\(dirty\)"
+            + @"|FilesDropped\?\.Invoke\(new DroppedFiles\(count, files\)\)|ImagesPasted\?\.Invoke\(new DroppedFiles\(count, files\)\)|AttachmentClicked\?\.Invoke\(href\)|WebLinkClicked\?\.Invoke\(href\)|LinkPasted\?\.Invoke\(url\)|Changed\?\.Invoke\(\)) \?\? Task\.CompletedTask$"
+            // 1144: a click on a chip tells whether it asks for the split view's other pane.
+            + @"|^\s*PaneClick\.During\(other, \(\) => (Tag|Link|Person)Clicked\?\.Invoke\(raw\) \?\? Task\.CompletedTask\)$",
             m.Groups[2].Value));
         Assert.Equal(
             "DirtyChanged?.Invoke(dirty) ?? Task.CompletedTask",

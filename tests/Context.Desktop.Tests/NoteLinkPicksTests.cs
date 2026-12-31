@@ -112,7 +112,7 @@ public sealed class NoteLinkPicksTests : IDisposable
         cut.WaitForAssertion(() => Assert.True(cut.Instance.IsReady), Wait);
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[Plan \\[draft\\]]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[Plan \\[draft\\]]]", false));
 
         Assert.Equal(["Plan [draft]"], opened);
     }

@@ -4691,21 +4691,49 @@ ul.search-pop-hits mark {
     display: none;
 }
 
-/* Job 806: the split view. Two note panes side by side with a divider between them; the left pane's width comes from
-   --split-left (setSplit), 50% before it is set. The active pane has an accent top border. */
+/* Job 806: the split view. Two panes side by side with a divider between them; the left pane's width comes from
+   --split-left (setSplit), 50% before it is set. The active pane has an accent top border. Job 1144: the panes fill
+   the height the banners above them leave, and each scrolls on its own; the column itself scrolls only in a window
+   too low for the panes' smallest height. */
+.layout.split > .current-region {
+    display: flex;
+    flex-direction: column;
+}
+
+.layout.split > .current-region > * {
+    flex: none;
+}
+
 .note-area.split {
     display: grid;
     grid-template-columns: minmax(0, calc(var(--split-left, 50%) - 4px)) 8px minmax(0, 1fr);
-    align-items: start;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
 }
 
-.note-area.split[hidden] {
+.layout.split > .current-region > .note-area.split {
+    flex: 1 1 0;
+    min-height: 12rem;
+}
+
+.pane-note[hidden] {
     display: none;
 }
 
 .note-pane {
     min-width: 0;
+    overflow: auto;
+    /* Holds the absolutely positioned elements inside it, as .current-region does. */
+    position: relative;
+    scroll-padding-top: var(--editor-bar-height);
     border-top: 2px solid transparent;
+    /* Room for the focus rings and the text at the pane's edges, which overflow would cut. */
+    padding-inline: 6px;
+}
+
+/* The pane takes the focus when a note or page opens in it; its accent border marks it then. */
+.note-pane:focus {
+    outline: none;
 }
 
 .note-pane.active {

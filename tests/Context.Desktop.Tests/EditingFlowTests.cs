@@ -141,7 +141,7 @@ public sealed class EditingFlowTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
 
-        await cut.InvokeAsync(() => js.Page().OnTag("#work"));
+        await cut.InvokeAsync(() => js.Page().OnTag("#work", false));
 
         cut.WaitForAssertion(() => Assert.Equal(
             ["Alpha", "beta", "Plan"],
@@ -164,7 +164,7 @@ public sealed class EditingFlowTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
 
-        await cut.InvokeAsync(() => js.Page().OnLink("[[other]]"));
+        await cut.InvokeAsync(() => js.Page().OnLink("[[other]]", false));
 
         cut.WaitForAssertion(() => Assert.Equal("Other", cut.Find(".note-title").TextContent), Wait);
     }
@@ -333,7 +333,7 @@ public sealed class EditingFlowTests : IDisposable
             ["Alpha", "Plan"], cut.FindAll(".tag-panel .note-button").Select(b => b.TextContent).ToArray()), Wait);
         Assert.Equal("true", TagButton(cut, "#work").GetAttribute("aria-pressed"));
         Assert.Equal("false", TagButton(cut, "#[big project]").GetAttribute("aria-pressed"));
-        IElement region = cut.Find(".current-region");
+        IElement region = cut.Find(".current-region > .panes > .pane");
         Assert.True(region.Children.Index().Single(c => c.Item.ClassList.Contains("tags-panel")).Index
             < region.Children.Index().Single(c => c.Item.ClassList.Contains("tag-panel")).Index);
 

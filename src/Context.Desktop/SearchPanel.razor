@@ -219,6 +219,10 @@
     [Parameter]
     public string? Focus { get; set; }
 
+    /// <summary>Called with the text of each search started in the panel (job 1144: the pane's name says it).</summary>
+    [Parameter]
+    public EventCallback<string> OnSearched { get; set; }
+
     [Parameter]
     public EventCallback OnClose { get; set; }
 
@@ -272,7 +276,11 @@
     private static string RowText(string name) =>
         People.PersonOf(name) is { } person ? DesktopText.NoteName(person) : DesktopText.NoteName(name);
 
-    private string Heading => current.Trim().Length == 0 ? "Search" : $"Search: {DesktopText.OneLine(current.Trim())}";
+    private string Heading => HeadingFor(current);
+
+    /// <summary>The page's heading for a searched text; also the label of its pane (job 1144).</summary>
+    internal static string HeadingFor(string text) =>
+        text.Trim().Length == 0 ? "Search" : $"Search: {DesktopText.OneLine(text.Trim())}";
 
     // Results are shown: found or none found, for either kind of search, a work item query included.
     private bool Saveable => current.Trim().Length > 0
@@ -388,6 +396,7 @@
         saveOpen = false;
         saveName = string.Empty;
         Bar.Clear(savedId);
+        await OnSearched.InvokeAsync(current);
         await Start();
     }
 

@@ -39,7 +39,7 @@
     }
     else
     {
-        <VerdictOffers OnTaken="OnWritten" />
+        <VerdictOffers Guard="Guard" OnTaken="OnWritten" />
         <section class="open-questions" aria-labelledby="open-questions-heading">
             <h3 id="open-questions-heading">Open questions</h3>
             @if (view.Questions.Count == 0)
@@ -147,6 +147,10 @@
     /// <summary>Called with an open question's label (<c>1234</c>) when its label or headline is clicked (job 1125).</summary>
     [Parameter]
     public EventCallback<string> OnOpenQuestion { get; set; }
+
+    /// <summary>Asked with the note's name before a write into it: why it can't run now, or <c>null</c> when it can (job 1144).</summary>
+    [Parameter]
+    public Func<string, Task<string?>>? Guard { get; set; }
 
     /// <summary>Called with a note's name after a decision of Verdict was written into it (job 1138).</summary>
     [Parameter]
@@ -322,9 +326,13 @@
 
     private string Normalized => DecisionsView.TryNormalizeTag(Tag, out string tag) ? tag : string.Empty;
 
-    private string Heading => Normalized.Length == 0
-        ? "Decisions"
-        : $"Decisions: {DesktopText.OneLine(TagParser.Format(Normalized))}";
+    private string Heading => HeadingFor(Tag);
+
+    /// <summary>The view's heading for a tag as typed; also the label of its pane (job 1144).</summary>
+    internal static string HeadingFor(string tag) =>
+        DecisionsView.TryNormalizeTag(tag, out string valid) && valid.Length > 0
+            ? $"Decisions: {DesktopText.OneLine(TagParser.Format(valid))}"
+            : "Decisions";
 
     private string Empty => Normalized.Length == 0
         ? "No decisions yet."

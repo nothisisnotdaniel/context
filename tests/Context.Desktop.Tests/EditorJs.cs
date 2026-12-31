@@ -71,6 +71,7 @@ internal sealed class EditorJs
         Passage(string.Empty);
         js.Setup<bool>("ContextEditor.setWorkItemTip", _ => true).SetResult(true);
         Selected = string.Empty;
+        FocusLost = false;
         EscapeCleanup = NothingToClean;
     }
 
@@ -108,6 +109,14 @@ internal sealed class EditorJs
     }
 
     private string selected = string.Empty;
+
+    /// <summary>
+    /// Job 1144: what every later <c>ContextEditor.focusLost</c> call returns (no element holds the focus); false at first.
+    /// </summary>
+    public bool FocusLost
+    {
+        set => js.Setup<bool>("ContextEditor.focusLost", _ => true).SetResult(value);
+    }
 
     /// <summary>
     /// Job 343: when true, <c>ContextEditor.applyDecisionEdits</c> (and, job 599, <c>applyTodoMoves</c>) answers

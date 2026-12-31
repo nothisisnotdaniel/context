@@ -2480,6 +2480,47 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, bundle.Json($"ContextEditor.regionScrollTop({element})"));
     }
 
+    // 1144 AC-10: the focus is lost when no element holds it: none, the body, or one no longer in the page.
+    [Theory]
+    [InlineData("null", "true")]
+    [InlineData("body", "true")]
+    [InlineData("{ isConnected: false }", "true")]
+    [InlineData("{ isConnected: true }", "false")]
+    public void FocusLost_OnlyWithoutAHolder(string active, string expected)
+    {
+        string json = bundle.Json($$"""
+            (() => {
+              const body = {};
+              const before = globalThis.document;
+              globalThis.document = { body };
+              document.activeElement = {{active}};
+              const lost = ContextEditor.focusLost();
+              globalThis.document = before;
+              return lost;
+            })()
+            """);
+
+        Assert.Equal(expected, json);
+    }
+
+    // 1144 AC-1: while split, an element's own pane is what scrolls, not the column around both panes.
+    [Fact]
+    public void RegionScrollTop_InSplitPane_IsThePane()
+    {
+        string json = bundle.Json("""
+            (() => {
+              const column = { scrollTop: 7 };
+              const pane = { scrollTop: 40 };
+              const inner = { closest: s => s === ".note-pane" ? pane : s === ".current-region" ? column : null };
+              const before = ContextEditor.regionScrollTop(inner);
+              ContextEditor.setRegionScrollTop(inner, 90);
+              return [before, pane.scrollTop, column.scrollTop];
+            })()
+            """);
+
+        Assert.Equal("[40,90,7]", json);
+    }
+
     // 804 AC-9: setRegionScrollTop without a region (no closest, no element) does nothing and doesn't throw.
     [Fact]
     public void SetRegionScrollTop_NoRegion_DoesNothing()
@@ -3277,6 +3318,30 @@ public sealed class ChipTabBundleTests : IClassFixture<EditorBundle>
             JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.clickedChipJson({Js("x @[Ann] ⟦y")})"))!);
         Assert.False(text.RootElement.GetProperty("opened").GetBoolean());
         Assert.Empty(Calls(text.RootElement));
+    }
+
+    // 1144 AC-4: a click tells .NET whether the platform's key (Ctrl here, Cmd on macOS) was held; the other platform's
+    // key alone, no key and Enter mean the active pane.
+    [Theory]
+    [InlineData("x⟦ @[Ann]")]
+    [InlineData("x⟦ #work")]
+    [InlineData("x⟦ [[N]]")]
+    public void Click_OnChip_SaysOtherPane(string markdown)
+    {
+        Assert.False(OtherOf($"ContextEditor.clickedChipJson({Js(markdown)})"));
+        Assert.False(OtherOf($"ContextEditor.clickedChipJson({Js(markdown)}, {{ ctrlKey: false, metaKey: false }})"));
+        Assert.True(OtherOf($"ContextEditor.clickedChipJson({Js(markdown)}, {{ ctrlKey: true, metaKey: false }})"));
+        Assert.False(OtherOf($"ContextEditor.clickedChipJson({Js(markdown)}, {{ ctrlKey: false, metaKey: true }})"));
+
+        using JsonDocument enter = JsonDocument.Parse(
+            JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.chipKeyJson({Js(markdown)}, \"Enter\", true, false)"))!);
+        Assert.False(enter.RootElement.GetProperty("calls")[0][2].GetBoolean());
+    }
+
+    private bool OtherOf(string call)
+    {
+        using JsonDocument doc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(bundle.Json(call))!);
+        return doc.RootElement.GetProperty("calls")[0][2].GetBoolean();
     }
 
     private sealed record KeyResult(List<bool> Handled, string Markdown);

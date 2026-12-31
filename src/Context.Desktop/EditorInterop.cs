@@ -331,6 +331,9 @@ internal sealed class EditorInterop
     public ValueTask<bool> MarkCleanIfAsync(ElementReference element, string markdown) =>
         js.InvokeAsync<bool>("ContextEditor.markCleanIf", element, markdown);
 
+    /// <summary>Whether no element of the page holds the focus, as after the focused one was removed.</summary>
+    public ValueTask<bool> FocusLostAsync() => js.InvokeAsync<bool>("ContextEditor.focusLost");
+
     /// <summary>Puts the cursor in the editor.</summary>
     public ValueTask FocusAsync(ElementReference element) => js.InvokeVoidAsync("ContextEditor.focus", element);
 
@@ -591,17 +594,20 @@ internal sealed class EditorInterop
             ? TitleBarChanged?.Invoke(layout) ?? Task.CompletedTask
             : Task.CompletedTask;
 
-    /// <summary>Called by the editor when a tag is clicked.</summary>
+    /// <summary>Called by the editor when a tag is clicked; <paramref name="other"/>: for the other pane.</summary>
     [JSInvokable]
-    public Task OnTag(string raw) => TagClicked?.Invoke(raw) ?? Task.CompletedTask;
+    public Task OnTag(string raw, bool other) =>
+        PaneClick.During(other, () => TagClicked?.Invoke(raw) ?? Task.CompletedTask);
 
-    /// <summary>Called by the editor when a note link is clicked.</summary>
+    /// <summary>Called by the editor when a note link is clicked; <paramref name="other"/>: for the other pane.</summary>
     [JSInvokable]
-    public Task OnLink(string raw) => LinkClicked?.Invoke(raw) ?? Task.CompletedTask;
+    public Task OnLink(string raw, bool other) =>
+        PaneClick.During(other, () => LinkClicked?.Invoke(raw) ?? Task.CompletedTask);
 
-    /// <summary>Called by the editor when a person mention is clicked.</summary>
+    /// <summary>Called by the editor when a person mention is clicked; <paramref name="other"/>: for the other pane.</summary>
     [JSInvokable]
-    public Task OnPerson(string raw) => PersonClicked?.Invoke(raw) ?? Task.CompletedTask;
+    public Task OnPerson(string raw, bool other) =>
+        PaneClick.During(other, () => PersonClicked?.Invoke(raw) ?? Task.CompletedTask);
 
     /// <summary>Called by the editor when its text became changed or unchanged against the saved text.</summary>
     [JSInvokable]
@@ -693,11 +699,12 @@ internal sealed class EditorInterop
     [JSInvokable]
     public Task OnPasteLink(string url) => LinkPasted?.Invoke(url) ?? Task.CompletedTask;
 
-    /// <summary>Called by the editor when a decision reference is clicked; anything but a reference is ignored.</summary>
+    /// <summary>Called by the editor when a decision reference is clicked (<paramref name="other"/>: for the other
+    /// pane); anything but a reference is ignored.</summary>
     [JSInvokable]
-    public Task OnDecision(string reference) =>
+    public Task OnDecision(string reference, bool other) =>
         reference is not null && reference.Length <= 30 && DecisionParser.TryParseReference(reference, out DecisionRef parsed)
-            ? DecisionClicked?.Invoke(parsed) ?? Task.CompletedTask
+            ? PaneClick.During(other, () => DecisionClicked?.Invoke(parsed) ?? Task.CompletedTask)
             : Task.CompletedTask;
 
     /// <summary>Called by the editor when a Copy reference button copied; anything but a reference is ignored.</summary>

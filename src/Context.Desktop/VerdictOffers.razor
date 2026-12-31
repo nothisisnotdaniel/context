@@ -107,6 +107,10 @@ else if (acted)
     [Parameter]
     public string? Key { get; set; }
 
+    /// <summary>Asked with the note's name before a write into it: why it can't run now, or <c>null</c> when it can (job 1144).</summary>
+    [Parameter]
+    public Func<string, Task<string?>>? Guard { get; set; }
+
     /// <summary>Called with the note's name after a decision was written into it.</summary>
     [Parameter]
     public EventCallback<string> OnTaken { get; set; }
@@ -207,6 +211,16 @@ else if (acted)
         busy = true;
         move = null;
         await SetProblem(null);
+        // Saves the note's unsaved text before the dialog, so that what is confirmed there is made from the saved text.
+        if (Guard is not null && await Guard(offer.Place?.Note ?? VerdictArrivals.NoteName) is { } held)
+        {
+            busy = false;
+            await SetProblem(DesktopText.OneLine(held));
+            acted = true;
+            move = Moved(offer, takeButtons);
+            return;
+        }
+
         (ActionResult result, VerdictPreview? preview) = await Actions.PrepareVerdictDecision(offer);
         busy = false;
         asked = preview;
@@ -237,6 +251,16 @@ else if (acted)
 
         busy = true;
         FocusMove back = Moved(preview.Offer, takeButtons);
+        if (Guard is not null && await Guard(preview.Note) is { } held)
+        {
+            busy = false;
+            asked = null;
+            await SetProblem(DesktopText.OneLine(held));
+            acted = true;
+            move = back;
+            return;
+        }
+
         ActionResult result = await Actions.TakeVerdictDecision(preview, confirmed);
         busy = false;
         asked = null;

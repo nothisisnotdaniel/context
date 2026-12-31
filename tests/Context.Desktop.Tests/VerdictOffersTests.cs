@@ -67,6 +67,63 @@ public sealed class VerdictOffersTests : IDisposable
         Assert.Equal(Plan.Replace("?d ab12-42 Which one?", shown, StringComparison.Ordinal), Note());
     }
 
+    // 1144 AC-12: the note's unsaved text can't be saved, when the dialog should open or when its button writes: the offer
+    // is not written and the page says why.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Write_HeldBack_SaysWhy_WritesNothing(int heldAt)
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteDecision(data.VerdictFolder!, VerdictFiles.Decision("A"));
+        List<string> guarded = [];
+        IRenderedComponent<DecisionsPanel> cut = await Page();
+        cut.Render(p => p.Add(c => c.Guard, (string name) =>
+        {
+            guarded.Add(name);
+            return Task.FromResult(guarded.Count == heldAt ? $"Save {name} first." : null);
+        }));
+        Offers(cut, 1);
+
+        await StaleClick.ClickAsync(cut, "button.verdict-take");
+        if (heldAt == 2)
+        {
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-paragraph")), Wait);
+            await Confirm(cut);
+        }
+
+        cut.WaitForAssertion(() => Assert.Contains("Save Plan first.", cut.Markup, StringComparison.Ordinal), Wait);
+        Assert.Equal(Enumerable.Repeat("Plan", heldAt), guarded);
+        Assert.Empty(written);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(Plan, Note());
+        Offers(cut, 1);
+    }
+
+    // 1144 AC-12: the note's unsaved text is saved before the dialog opens, and the offer is then written below it.
+    [Fact]
+    public async Task Write_SavesFirst_ThenWrites()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteDecision(data.VerdictFolder!, VerdictFiles.Decision("A"));
+        string typed = Plan + "\nTyped\n";
+        IRenderedComponent<DecisionsPanel> cut = await Page();
+        cut.Render(p => p.Add(c => c.Guard, (string name) =>
+        {
+            data.WriteNote(name, typed);
+            return Task.FromResult<string?>(null);
+        }));
+        Offers(cut, 1);
+
+        await StaleClick.ClickAsync(cut, "button.verdict-take");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-paragraph")), Wait);
+        string shown = cut.Find(".verdict-paragraph").TextContent;
+        await Confirm(cut);
+
+        cut.WaitForAssertion(() => Assert.Equal(["Plan"], written), Wait);
+        Assert.Equal(typed.Replace("?d ab12-42 Which one?", shown, StringComparison.Ordinal), Note());
+    }
+
     // AC-8: Dismiss takes the offer away and changes no note and nothing of Verdict's.
     [Fact]
     public async Task Dismiss_ChangesNoNote()

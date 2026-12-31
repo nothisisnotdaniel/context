@@ -84,6 +84,38 @@ public sealed class DecisionPanelTests : IDisposable
         Assert.Empty(cut.FindAll(".verdict-error"));
     }
 
+    // 1144 AC-12: the note's unsaved text is saved first: the question is decided in the saved text, but not when the save
+    // changed the question or its options, since the choice was made in the old ones.
+    [Theory]
+    [InlineData("Which database?", true)]
+    [InlineData("Which server?", false)]
+    public async Task Decide_SavesFirst_ThenWritesSameQuestionOnly(string saved, bool writes)
+    {
+        string typed = Database.Replace("Which database?", saved, StringComparison.Ordinal) + "\nTyped\n";
+        IRenderedComponent<DecisionPanel> cut = await Shown(Database);
+        cut.Render(p => p.Add(c => c.Guard, (string name) =>
+        {
+            data.WriteNote(name, typed);
+            return Task.FromResult<string?>(null);
+        }));
+        await Choose(cut, 1);
+
+        await StaleClick.ClickAsync(cut, "button.give-verdict");
+
+        if (writes)
+        {
+            cut.WaitForAssertion(() => Assert.Equal(["Plan"], decided), Wait);
+            Assert.Equal(
+                typed.Replace("?d ab12-42 Which database?", "!d ab12-42 Which database? SQLite", StringComparison.Ordinal), Written());
+            return;
+        }
+
+        cut.WaitForAssertion(() => Assert.Equal(saved, cut.Find("h1.question").TextContent), Wait);
+        Assert.Single(cut.FindAll(".verdict-error[role=alert]"));
+        Assert.Empty(decided);
+        Assert.Equal(typed, Written());
+    }
+
     // AC-4: No longer needed closes the question with that outcome and the reason, whatever is chosen.
     [Fact]
     public async Task NoLongerNeeded_ClosesWithReason()

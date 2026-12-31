@@ -7,7 +7,8 @@ Read this before you change a desktop page (settings, review, board, people, tod
 **Pages (job 193):** `Main` holds one `page` (none, triage, people, tags, settings, appointment, board, search, todos; job 1005 added on this day, see [docs/on-this-day.md](on-this-day.md)); opening one replaces another. The note area
 (`div.note-area`: breadcrumb to `LinksPanel`, or with no note open only the grey `p.no-note` `No note open. Click
 Today to open today's note.`, job 216) gets `hidden` while a page shows, but stays mounted so
-unsaved editor text survives. Each page's root has class `page` and an icon-only `button.close` (aria-label and title
+unsaved editor text survives. In a split view a page covers only its own pane's note (job 1144,
+[split-view.md](split-view.md)). Each page's root has class `page` and an icon-only `button.close` (aria-label and title
 `Close`) last in `.panel-bar`; `TagPanel` keeps its text `Close`.
 Header (job 697): the page title (`.editor-bar .note-title, .panel-bar h2`) is 24px, bold, `letter-spacing: -0.02em`
 in `--accent-strong`, inside the unchanged 44px bar. A daily note (a top-level `yyyy-MM-dd` name), a meeting note
@@ -334,7 +335,7 @@ Today, a day or any page opens, the Search page included.
 `DecisionsPanel` (job 180, job 343, `/decisions [tag]`, or with no tag the exclamation-mark icon `button.decisions-open`
 in `NotesPanel`'s bar between Todos and Settings, `OnDecisions`, job 488; both go through `Main.ShowDecisions`;
 job 804: a page of its own, `Page.Decisions` with the tag in `Main`'s `decisionsShown`, `section.page.decisions-panel`
-in place of the note area, which is `hidden` while it shows; both sidebars stay as they are) has the
+in place of its pane's note, which is `hidden` while it shows; both sidebars stay as they are) has the
 heading `Decisions` (with a tag `Decisions: #tag`) and the icon-only `Close` x of every page (`aria-label` and `title`
 `Close`), and lists `DesktopState.Decisions(tag)`
 (`DecisionsView.Build` under `indexGate`, never throws) in two sections, the tag filtering both:
@@ -764,7 +765,8 @@ open, or while `running`. The default Ctrl/Cmd+Shift+F (see docs/key-bindings.md
 app, the editor, the web view or the OS, and U is in none of those lists (the reasons are in the job's spec).
 
 **Back and Forward while split (job 806):** each pane keeps its own `NoteTrail`; Back/Forward and `CanGoBack` use
-the active pane's trail (see [split-view.md](split-view.md)).
+the active pane's trail (see [split-view.md](split-view.md)). Job 1144: a step back to the Decisions view that the
+other pane shows makes that pane active.
 
 **Back and Forward (job 582):** `.top-bar-start` holds `button.note-back` and `button.note-forward` (icon-only arrows,
 `aria-label`/`title` `Back` and `Forward`, fixed texts only), `disabled` while `TopBar`'s `CanGoBack`/`CanGoForward`

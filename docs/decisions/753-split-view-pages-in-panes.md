@@ -1,6 +1,6 @@
 # 753 Split view: a page opens in one pane, Cmd+click means the other pane
 
-Status: accepted
+Status: done (backlog item #731, job 1144)
 From: Context #731, 2026-12-31
 Replaces: [729](729-split-view.md)
 

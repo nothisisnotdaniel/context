@@ -5,6 +5,7 @@
    1900..2100. A click or Return picks a day once; Esc or the backdrop asks the parent to close. With OnToday set, a
    Today button below the grid shows today. Job 948: while it is open, the grid prevents the browser's default (page
    scrolling) for exactly the keys DayKey moves by, through EditorInterop (keys.js); every other key keeps it. *@
+@inherits ClickComponent
 @implements IAsyncDisposable
 
 <div class="day-pick-backdrop" @onclick="Close"></div>

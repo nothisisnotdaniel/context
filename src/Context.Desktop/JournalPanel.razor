@@ -1,3 +1,4 @@
+@inherits ClickComponent
 @implements IAsyncDisposable
 
 <section class="page journal-panel" aria-label="Journal">
@@ -73,6 +74,8 @@
     [Parameter] public EventCallback<JournalNoteLink> OnOpen { get; set; }
     [Parameter] public EventCallback<(string Title, DateOnly Day)> OnAppointment { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
+    /// <summary>Whether the view is split: the journal then scrolls in its own pane, so a change watches the bottom anew (job 1144).</summary>
+    [Parameter] public bool Split { get; set; }
 
     internal Func<Journal, Task<IReadOnlyList<JournalDay>>> ReadBatchAsync { get; set; } = journal => Task.Run(journal.ReadBatch);
 
@@ -97,6 +100,7 @@
     private bool loading;
     private bool exhausted;
     private bool watch;
+    private bool watchedSplit;
     // Batches in a row without an entry; at EmptyBatchesBeforePause the panel waits for OlderText instead of loading on.
     private int emptyBatches;
     private bool paused;
@@ -226,6 +230,16 @@
         if (!disposed)
         {
             await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (watchedSplit != Split)
+        {
+            watchedSplit = Split;
+            // A load that is running watches again itself when it ends.
+            watch = watch || (entries.Count > 0 && !exhausted && !paused && !failed && !loading);
         }
     }
 
