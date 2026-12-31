@@ -15,11 +15,15 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
 - Each pane has `button.pane-close` (`Close pane`) in its `.pane-head`. `Main.ClosePane` makes that pane active,
   saves its unsaved text first (`KeptUnsaved`; when the save fails `Discard changes to <name>?` asks, and Discard
   closes it through `pendingPaneClose`), then `ShowNote(null)` collapses the split: the pane goes with its page, and
-  the other one is the single view with whatever it showed, its note, its page and its own trail.
+  the other one is the single view with whatever it showed, its note, its page and its own trail. It also takes the
+  keyboard focus: its editor, or the window's layout when a page shows there.
 - `ShowNote(null)` while split always closes the active pane instead of showing no note: a delete, a note marked
   sensitive, a lock (`Locked` closes each sensitive pane; an idle sensitive note in either pane locks after its
   text is saved), a journal note that can't be bound again. The survivor keeps its editor, with its unsaved text.
-  When a page covers the note that is deleted, locked or gone, the page stays and only the note leaves the pane.
+  When a page covers the note that is deleted, locked or gone, the page stays and only the note leaves the pane, with
+  a discard question that waited for it.
+- A delete and Mark sensitive close the note by its name in whichever pane holds it once they are done (`DropHeld`): a
+  page or note opened meanwhile stays.
 - A shown note deleted or renamed outside the app (`OnStateChangedAsync`, `ClosePanesGone`, not while an action
   runs) closes its pane; a note the journal opened is left alone.
 
@@ -42,7 +46,8 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
   and Mod+S follow the active pane; each editor saves only its own note.
 - Every plain open (sidebar, switcher, palette, link, Back/Forward, Today) goes into the active pane. A note never
   shows in both panes: opening the other pane's note makes that pane active (`RequestOpen` and `ShowNote`), also when a
-  page covers the note there or when it was clicked in the Journal.
+  page covers the note there or when it was clicked in the Journal. Nothing is saved or asked for that, also for a
+  person's mention and a link that creates its note.
 - Focus mode while split keeps both panes and hides the strip and both sidebars; `.layout.focus.split >
   .current-region` is not capped at 72ch.
 - After a rename or move of the active pane's note, the other pane reads its note again when it has no unsaved
@@ -55,7 +60,7 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
   active pane and `otherView`.
 - A page opens in the active pane and covers only that pane's note, which stays mounted. Closing the page shows the
   note again. A pane without a note (its note was deleted or locked, or the split was opened for the page) closes with
-  its page.
+  its page, and shows no "No note open" line below one of the four panels.
 - No page shows twice. Asked for again, it is shown in the pane that has it, and that pane becomes active. Search,
   Glossary, Decisions and Tags exist once and take the new text or tag. An appointment, a board, a tag, a find result
   and a question are the same page only for the same subject, so two boards can stand side by side.
@@ -67,8 +72,11 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
 - The outline, More actions and Focus mode need the active pane to show its note: with a page there they are gone, with
   only one of the four panels they stay. The theme preview lasts while Settings is open in either pane.
 - What a page writes into a note of either pane follows the rules for the open note: its unsaved text is saved first,
-  or the write is held back, and a clean note shows the written text. A question's page and Verdict's offers hold a
-  write into a note with unsaved text back (`Guard`: red `Save <name> first.`).
+  or the write is held back, and a clean note shows the written text. A question's page and Verdict's offers save
+  first (`Guard`, `QuestionHeld`) and hold the write back only when that save fails (red `Save <name> first.`). An offer
+  saves before its dialog opens, so the dialog shows what is written; a question whose text or options changed with the
+  save is not decided, and the page shows it as it is now. A review date and a merge are held back while the note has
+  unsaved text.
 
 ## Cmd+click: the other pane
 

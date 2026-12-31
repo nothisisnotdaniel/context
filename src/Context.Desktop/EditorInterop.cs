@@ -696,8 +696,8 @@ internal sealed class EditorInterop
     [JSInvokable]
     public Task OnPasteLink(string url) => LinkPasted?.Invoke(url) ?? Task.CompletedTask;
 
-    /// <summary>Called by the editor when a decision reference is clicked (<paramref name="other"/>: for the other pane); anything but
-    /// a reference is ignored.</summary>
+    /// <summary>Called by the editor when a decision reference is clicked (<paramref name="other"/>: for the other
+    /// pane); anything but a reference is ignored.</summary>
     [JSInvokable]
     public Task OnDecision(string reference, bool other) =>
         reference is not null && reference.Length <= 30 && DecisionParser.TryParseReference(reference, out DecisionRef parsed)

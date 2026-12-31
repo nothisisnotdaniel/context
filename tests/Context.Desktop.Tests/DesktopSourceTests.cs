@@ -671,6 +671,8 @@ public sealed class DesktopSourceTests
         string pane = RuleBody(css, "\n.note-pane");
         Assert.Contains("overflow: auto;", pane, StringComparison.Ordinal);
         Assert.Contains("position: relative;", pane, StringComparison.Ordinal);
+        // Room at the sides, so the pane doesn't cut the focus rings of what touches its edges.
+        Assert.Contains("padding-inline: 6px;", pane, StringComparison.Ordinal);
         Assert.Contains("overflow-y: auto;", RuleBody(css, "\n.current-region"), StringComparison.Ordinal);
         Assert.Contains("grid-template-rows: minmax(0, 1fr);", RuleBody(css, "\n.note-area.split"), StringComparison.Ordinal);
         Assert.Contains(

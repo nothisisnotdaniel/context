@@ -211,6 +211,16 @@ else if (acted)
         busy = true;
         move = null;
         await SetProblem(null);
+        // Saves the note's unsaved text before the dialog, so that what is confirmed there is made from the saved text.
+        if (Guard is not null && await Guard(offer.Place?.Note ?? VerdictArrivals.NoteName) is { } held)
+        {
+            busy = false;
+            await SetProblem(DesktopText.OneLine(held));
+            acted = true;
+            move = Moved(offer, takeButtons);
+            return;
+        }
+
         (ActionResult result, VerdictPreview? preview) = await Actions.PrepareVerdictDecision(offer);
         busy = false;
         asked = preview;

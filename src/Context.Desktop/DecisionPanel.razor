@@ -282,7 +282,8 @@
         }
 
         BeginWrite();
-        if (await HeldBack(note.Name) is { } held)
+        (note, string? held) = await SaveFirst(note);
+        if (held is not null)
         {
             decideMessage = held;
             return;
@@ -300,7 +301,8 @@
         }
 
         BeginWrite();
-        if (await HeldBack(note.Name) is { } held)
+        (note, string? held) = await SaveFirst(note);
+        if (held is not null)
         {
             decideMessage = held;
             return;
@@ -318,7 +320,8 @@
         }
 
         BeginWrite();
-        if (await HeldBack(note.Name) is { } held)
+        (note, string? held) = await SaveFirst(note);
+        if (held is not null)
         {
             addMessage = held;
             return;
@@ -376,12 +379,18 @@
         sendMessage = null;
     }
 
-    // Why the write into the note can't run now (its unsaved text in an editor); null when it can.
-    private async Task<string?> HeldBack(string name)
+    // Saves the note's unsaved text before a write into it. Gives the note to write into, or why the write can't run now.
+    private async Task<(EditableNote Note, string? Held)> SaveFirst(EditableNote note)
     {
-        if (Guard is null || await Guard(name) is not { } held)
+        if (Guard is null)
         {
-            return null;
+            return (note, null);
+        }
+
+        bool current = (await State.ReadForEdit(note.Name))?.Text == note.Text;
+        if (await Guard(note.Name) is not { } held)
+        {
+            return (current ? await AsSaved(note) : note, null);
         }
 
         writing = false;
@@ -390,8 +399,18 @@
             await Load();
         }
 
-        return DesktopText.OneLine(held);
+        return (note, DesktopText.OneLine(held));
     }
+
+    // The note as just saved, while the question and its options in it are still the ones shown here. Otherwise the note
+    // as this page read it, which the write then refuses as changed.
+    private async Task<EditableNote> AsSaved(EditableNote note) =>
+        DecisionParser.TryParseReference(Question, out DecisionRef reference)
+        && await State.OpenQuestion(reference) is { Note: { } saved, Question: { } now }
+        && string.Equals(saved.Name, note.Name, StringComparison.Ordinal)
+        && asked?.SameAs(now) == true
+            ? saved
+            : note;
 
     private async Task EndDecide(ActionResult result, string name)
     {

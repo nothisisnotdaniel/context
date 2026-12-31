@@ -4727,6 +4727,8 @@ ul.search-pop-hits mark {
     position: relative;
     scroll-padding-top: var(--editor-bar-height);
     border-top: 2px solid transparent;
+    /* Room for the focus rings and the text at the pane's edges, which overflow would cut. */
+    padding-inline: 6px;
 }
 
 /* The pane takes the focus when a note or page opens in it; its accent border marks it then. */

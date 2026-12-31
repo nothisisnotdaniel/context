@@ -272,6 +272,8 @@ public sealed class SplitPageTests : IDisposable
                 ("button.journal-page-open", "Journal"),
                 (".on-this-day-row[title='2026-09-29']", "2026-09-29"),
                 ("button.on-this-day-more", "On this day"),
+                (".day-pick button.day[aria-label='Wednesday, 28 October 2026']", "2026-10-28"),
+                (".search-pop button.note-button[title='Budget']", "Budget"),
             })
             {
                 foreach (bool mac in new[] { true, false })
@@ -301,6 +303,16 @@ public sealed class SplitPageTests : IDisposable
         {
             cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.note-todo")), Wait);
             await StaleClick.ChangeAsync(cut, "li.note-todo input[type=checkbox]", new ChangeEventArgs { Value = true });
+        }
+        else if (label == "2026-10-28")
+        {
+            await StaleClick.ClickAsync(cut, "button.day-pick-open");
+        }
+        else if (label == "Budget")
+        {
+            await StaleClick.ClickAsync(cut, "button.search-open");
+            await StaleClick.InputAsync(cut, ".search-pop input", new ChangeEventArgs { Value = "forecast" });
+            data.SearchPause.Elapse();
         }
 
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(selector)), Wait);
@@ -366,7 +378,17 @@ public sealed class SplitPageTests : IDisposable
         {
             Assert.Single(cut.FindAll(".tag-panel"));
         }
-        else if (!label.Contains(' ', StringComparison.Ordinal) || label.StartsWith("Twin", StringComparison.Ordinal))
+        else if (label == Question)
+        {
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".decision-panel")), Wait);
+            Assert.Empty(cut.FindAll(".decisions-panel"));
+        }
+        else if (label.StartsWith("Board", StringComparison.Ordinal))
+        {
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".board-panel")), Wait);
+            Assert.Empty(cut.FindAll(".tag-panel"));
+        }
+        else
         {
             cut.WaitForAssertion(() => Assert.Equal(label, cut.Find(".note-title").GetAttribute("title")), Wait);
             Assert.False(cut.Find(".note-area").HasAttribute("hidden"));
@@ -418,8 +440,7 @@ public sealed class SplitPageTests : IDisposable
         Assert.Empty(cut.FindAll(".note-pane"));
     }
 
-    // AC-4: links, mentions, tags and decision references in the text; the callback says whether the key was held, and
-    // an editor's pane is the clicked one also while the other pane is active.
+    // AC-4: links, mentions, tags and decision references in the text; the callback says whether the key was held.
     [Theory]
     [InlineData("[[Gamma]]", "Gamma")]
     [InlineData("[[Gamma#Part]]", "Gamma")]
@@ -950,6 +971,7 @@ public sealed class SplitPageTests : IDisposable
         data.WriteNote("Anna", $"# Anna\n#work\n{DesktopFixture.DecisionFolderLine}\n\n!d ab12-7 ship it\n");
         data.WriteNote("Ask", $"# Ask\n#work\n{DesktopFixture.DecisionFolderLine}\n\n?d ab12-9 Which question?\n\n- SQLite\n- Postgres\n");
         data.WriteNote("Gamma", "# Gamma\n\nrole:: writer\nreview:2026-10-01\n\n## Part\n");
+        data.WriteNote("Budget", "# Budget\n\nthe forecast\n");
         data.WriteNote("Terms", "# Terms\n\nKPI:: a number\nOKR:: a goal\n");
         foreach (string day in new[] { "2026-09-29", "2026-07-29", "2026-04-29", "2025-10-29", "2024-10-29", "2023-10-29", "2022-10-29" })
         {
@@ -1091,7 +1113,7 @@ public sealed class SplitPageTests : IDisposable
     }
 
     // AC-12: a page on the left (for review the sidebar) writes into the note on the right: a clean note shows the
-    // written text, unsaved text is saved first (triage, capture) or holds the write back.
+    // written text; unsaved text is saved first, or holds the write back (a review date, a merge).
     [Theory]
     [InlineData("triage", "Beta", false, "- call Anna")]
     [InlineData("triage", "Beta", true, "- call Anna")]
@@ -1102,9 +1124,9 @@ public sealed class SplitPageTests : IDisposable
     [InlineData("merge", "Project plan", false, "two")]
     [InlineData("merge", "Project plan", true, null)]
     [InlineData("question", "Ask", false, "!d ab12-9 Which question?")]
-    [InlineData("question", "Ask", true, null)]
+    [InlineData("question", "Ask", true, "!d ab12-9 Which question?")]
     [InlineData("option", "Ask", false, "- DuckDB")]
-    [InlineData("option", "Ask", true, null)]
+    [InlineData("option", "Ask", true, "- DuckDB")]
     public async Task PageWrite_NoteInOtherPane_FollowsOpenNoteRules(string write, string note, bool dirty, string? written)
     {
         WriteEverything();
@@ -1153,6 +1175,259 @@ public sealed class SplitPageTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(
             text, js.Calls("ContextEditor.mount").Last(c => (string?)c.Arguments[4] == note).Arguments[1]), Wait);
         Assert.Equal(note, Panes(cut)[1].QuerySelector(".note-title")!.GetAttribute("title"));
+    }
+
+    // AC-12: when the note's unsaved text can't be saved, a question's page writes nothing and says so.
+    [Theory]
+    [InlineData("question")]
+    [InlineData("option")]
+    public async Task QuestionWrite_SaveFails_HeldBack(string write)
+    {
+        WriteEverything();
+        data.WriteNote("Alpha", "# Alpha\n");
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenShownAsync("Alpha");
+        await SplitAsync(cut, js, "Ask");
+        await ActivateAsync(cut, 0);
+        await OpenPageAsync(cut, "question");
+        await WaitForPanes(cut, 0, Question, "Ask");
+        string before = File.ReadAllText(PathOf("Ask"));
+        js.EditUnsavable("# Ask\n\nUnsaved\n");
+        await cut.InvokeAsync(() => PageOf(js, "Ask").OnDirty(true));
+
+        await WriteAsync(cut, write);
+
+        cut.WaitForAssertion(() => Assert.Contains("Save Ask first.", cut.Find(".decision-panel").TextContent, StringComparison.Ordinal), Wait);
+        await SettledAsync(cut);
+        Assert.Equal(before, File.ReadAllText(PathOf("Ask")));
+        Assert.True(js.Dirty);
+    }
+
+    // AC-6: when a pane closes, the focus goes to the note left, or to the window when a page is left, so the keyboard
+    // still works: by Close pane, by closing the page of a pane without a note, and when the page is the other pane's.
+    [Theory]
+    [InlineData("pane", false)]
+    [InlineData("pane", true)]
+    [InlineData("page", false)]
+    [InlineData("back", true)]
+    public async Task PaneCloses_SurvivorGetsFocus(string close, bool page)
+    {
+        WriteEverything();
+        IRenderedComponent<Main> cut;
+        EditorJs js;
+        string button;
+        if (close == "back")
+        {
+            // The question's page stands beside Decisions, with no note in either pane.
+            js = new EditorJs(data.Bunit);
+            cut = await data.RenderAsync<Main>();
+            await ClickAsync(cut, "button.decisions-open");
+            cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".question-rows .decision-number button")), Wait);
+            await ClickAsync(cut, ".question-rows .decision-number button", mod: true);
+            await WaitForPanes(cut, 1, "Decisions", Question);
+            button = ".decision-panel button.close";
+        }
+        else if (close == "page")
+        {
+            (cut, js) = await OpenAsync("Alpha", "Beta");
+            await ClickAsync(cut, "button.settings-open", mod: true);
+            await WaitForPanes(cut, 1, "Alpha", "Settings");
+            button = ".settings-panel button.close";
+        }
+        else
+        {
+            (cut, js) = await SplitAlphaBetaAsync();
+            if (page)
+            {
+                await ActivateAsync(cut, 0);
+                await ClickAsync(cut, "button.settings-open");
+                await WaitForPanes(cut, 0, "Settings", "Beta");
+            }
+
+            button = ".note-pane.active .pane-close";
+            await ActivateAsync(cut, 1);
+        }
+
+        int layout = LayoutFocusCount(cut);
+        int editor = EditorFocusCount(js, "Alpha");
+
+        await ClickAsync(cut, button);
+
+        await WaitForSingle(cut);
+        cut.WaitForAssertion(() => Assert.True(page ? LayoutFocusCount(cut) > layout : EditorFocusCount(js, "Alpha") > editor), Wait);
+        Assert.Equal(page, cut.Find(".note-area").HasAttribute("hidden"));
+    }
+
+    // AC-10: closing the pane that is not active leaves the focus where it is.
+    [Fact]
+    public async Task InactivePaneCloses_FocusStays()
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await SplitAlphaBetaAsync();
+        int layout = LayoutFocusCount(cut);
+        int editor = EditorFocusCount(js, "Beta");
+
+        File.Delete(PathOf("Alpha"));
+        await data.State!.Refresh();
+
+        await WaitForSingle(cut);
+        Assert.Equal("Beta", cut.Find(".note-title").GetAttribute("title"));
+        Assert.Equal(layout, LayoutFocusCount(cut));
+        Assert.Equal(editor, EditorFocusCount(js, "Beta"));
+    }
+
+    // AC-10: a page or a note opened while a delete or Mark sensitive still writes: only the deleted or sealed note's
+    // editor goes, from whichever pane has it by then.
+    [Theory]
+    [InlineData("delete", "beside")]
+    [InlineData("delete", "other")]
+    [InlineData("delete", "replaced")]
+    [InlineData("mark-sensitive", "beside")]
+    [InlineData("mark-sensitive", "other")]
+    [InlineData("mark-sensitive", "replaced")]
+    public async Task OpenedWhileNoteGoes_OnlyItsEditorCloses(string action, string during)
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("Gamma", "# Gamma\n");
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Gamma", "Beta", "Alpha");
+        await OpenNoteOnce(cut, "Beta");
+        if (during != "beside")
+        {
+            await ClickAsync(cut, "button.settings-open", mod: true);
+            await WaitForPanes(cut, 1, "Beta", "Settings");
+            await NoteOpener.OpenAsync(cut, "Alpha");
+            await WaitForPanes(cut, 1, "Beta", "Alpha");
+            await ActivateAsync(cut, 0);
+        }
+
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        await MainTests.ChooseAsync(cut, action);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog] button.confirm")), Wait);
+        await SettledAsync(cut);
+        data.Actions!.BeforeWrite = () =>
+        {
+            entered.Set();
+            release.Wait(Wait);
+        };
+        Task confirmed = StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        try
+        {
+            Assert.True(entered.Wait(Wait), "waited for the write to start");
+            if (during == "replaced")
+            {
+                await ClickAsync(cut, ".notes-region button.name[title='Gamma']");
+                cut.WaitForAssertion(() => Assert.Equal("Gamma", Panes(cut)[0].GetAttribute("aria-label")), Wait);
+            }
+            else
+            {
+                await ClickAsync(cut, "button.settings-open", mod: true);
+                cut.WaitForAssertion(() => Assert.Equal("Settings", Panes(cut)[1].GetAttribute("aria-label")), Wait);
+            }
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await confirmed.WaitAsync(Wait);
+
+        if (during == "replaced")
+        {
+            await WaitForPanes(cut, 0, "Gamma", "Alpha");
+        }
+        else
+        {
+            await WaitForSingle(cut);
+            Assert.Single(cut.FindAll(".settings-panel"));
+        }
+
+        string[] shown = cut.FindComponents<NoteEditor>().Select(e => e.Instance.Name).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(during switch { "beside" => [], "other" => ["Alpha"], _ => new[] { "Alpha", "Gamma" } }, shown);
+        Assert.False(File.Exists(PathOf("Beta")));
+    }
+
+    // AC-10: a lock behind a page takes the waiting discard question with it, heading and all; the other note stays.
+    [Fact]
+    public async Task LockBehindPage_DropsWaitingRequest()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteSensitive("Beta", "# Beta\n");
+        data.WriteNote("Alpha", "# Alpha\n");
+        data.WriteNote("Gamma", "# Gamma\n\n## Part\n");
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenShownAsync("Alpha");
+        await SplitAsync(cut, js, "Beta");
+        await ClickAsync(cut, "button.settings-open");
+        await WaitForPanes(cut, 1, "Alpha", "Settings");
+        js.EditUnsavable("# Alpha\n\nUnsaved\n");
+        await cut.InvokeAsync(() => PageOf(js, "Alpha").OnDirty(true));
+        await cut.InvokeAsync(() => PageOf(js, "Beta").OnLink("[[Gamma#Part]]", true));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog] .question")), Wait);
+        Assert.Equal("Part", Pending(cut));
+
+        await cut.InvokeAsync(() => cut.FindComponents<NoteEditor>().Single(e => e.Instance.Name == "Beta").Instance.OnLocked.InvokeAsync());
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Null(Pending(cut));
+        Assert.Equal("Alpha", Assert.Single(cut.FindComponents<NoteEditor>()).Instance.Name);
+        Assert.Single(cut.FindAll(".settings-panel"));
+
+        static object? Pending(IRenderedComponent<Main> main) =>
+            typeof(Main).GetField("pendingHeading", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .GetValue(main.Instance);
+    }
+
+    // AC-11: a mention or a new link to a note that the other pane shows replaces nothing, so it asks nothing about
+    // unsaved text and makes that pane active.
+    [Theory]
+    [InlineData("people/Anna", true)]
+    [InlineData("Beta", false)]
+    public async Task HeldTarget_UnsavableNote_AsksNothing(string target, bool person)
+    {
+        data.WriteNote("Alpha", "# Alpha\n");
+        data.WriteNote("Beta", "# Beta\n");
+        data.WriteNote("people", "# people\n");
+        WriteSubpage("people/Anna", "# Anna\n");
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenShownAsync("Alpha");
+        await SplitAsync(cut, js, target);
+        await ActivateAsync(cut, 0);
+        js.EditUnsavable("# Alpha\n\nUnsaved\n");
+        await cut.InvokeAsync(() => PageOf(js, "Alpha").OnDirty(true));
+        NoteEditor alpha = cut.FindComponents<NoteEditor>().Single(e => e.Instance.Name == "Alpha").Instance;
+
+        await cut.InvokeAsync(() => person ? alpha.OnPerson.InvokeAsync("Anna") : alpha.OnCreateNote.InvokeAsync(target));
+
+        await WaitForPanes(cut, 1, "Alpha", target);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.True(js.Dirty);
+        Assert.Equal(2, js.Calls("ContextEditor.mount").Count);
+    }
+
+    // AC-1: a pane that shows a panel over no note has no "No note open" line under it.
+    [Fact]
+    public async Task PanelWithoutNote_NoEmptyLine()
+    {
+        WriteEverything();
+        data.WriteNote("Alpha", "# Alpha\n");
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenShownAsync("Alpha");
+
+        await cut.InvokeAsync(() => PageOf(js, "Alpha").OnTag("#work", true));
+
+        await WaitForPanes(cut, 1, "Alpha", "Notes with #work");
+        Assert.Single(Panes(cut)[1].QuerySelectorAll(".tag-panel"));
+        Assert.Empty(cut.FindAll(".no-note"));
+    }
+
+    // How often the layout, or the named note's editor, was given the focus so far.
+    private int LayoutFocusCount(IRenderedComponent<Main> cut)
+    {
+        string id = ElementRefs.Id<Main, Main>(cut, "layout");
+        return data.JsCalls().Count(i => i.Identifier == "Blazor._internal.domWrapper.focus" && i.Arguments[0] is ElementReference r && r.Id == id);
+    }
+
+    private static int EditorFocusCount(EditorJs js, string name)
+    {
+        string[] ids = js.Calls("ContextEditor.mount").Where(c => (string?)c.Arguments[4] == name)
+            .Select(c => ((ElementReference)c.Arguments[0]!).Id).ToArray();
+        return js.Calls("ContextEditor.focus").Count(c => ids.Contains(((ElementReference)c.Arguments[0]!).Id));
     }
 
     private async Task WriteAsync(IRenderedComponent<Main> cut, string write)
