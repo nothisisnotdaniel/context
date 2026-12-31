@@ -3123,7 +3123,8 @@ internal sealed class DesktopState
             return null;
         }
 
-        VerdictDecisionFiles files = VerdictDecision.ReadAll(folder);
+        DateTimeOffset now = new(DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc));
+        VerdictDecisionFiles files = VerdictDecision.ReadAll(folder, now);
         if (files.Decisions.Count == 0)
         {
             return new VerdictInbox { Refused = files.Refused };
@@ -3150,19 +3151,26 @@ internal sealed class DesktopState
             () => PrivateLinks(listed.Value, hidden.Value, PrivateText.TaggedInStore(notes, listed.Value)));
         Lazy<HashSet<string>> sent = new(SentToVerdict);
         VerdictNames names = VerdictNames.Read(folder);
-        VerdictArrivals arrivals = new(files.Decisions, taken);
+
+        // Each note is read and parsed once per load, however many decisions belong to it.
+        Dictionary<string, List<VerdictPlace>> read = new(StringComparer.Ordinal);
+        List<VerdictPlace> Places(string note) => read.TryGetValue(note, out List<VerdictPlace>? places)
+            ? places
+            : read[note] = PlacesIn(note);
+        Lazy<List<VerdictPlace>> entries = new(
+            () => Places(VerdictArrivals.NoteName).Where(p => p.Marker is { Open: false, Token: not null }).ToList());
+        VerdictArrivals arrivals = new(
+            files.Decisions, taken, key => VerdictPlacesOf(key, Places).Count > 0 || sent.Value.Contains(key));
         IReadOnlyList<VerdictOffer> offers = arrivals.Offers(
-            VerdictPlacesOf,
-            () => PlacesIn(VerdictArrivals.NoteName, m => !m.Open && m.Token is not null),
-            key => sent.Value.Contains(key),
+            token => VerdictPlacesOf(token, Places),
+            () => entries.Value,
             text => VerdictIntake.Line(text, links.Value),
             names,
-            Zone,
-            out int unknown);
+            Zone);
         Dictionary<VerdictRefusal, int> refused = new(files.Refused);
-        if (unknown > 0)
+        if (arrivals.Unknown > 0)
         {
-            refused[VerdictRefusal.UnknownQuestion] = unknown;
+            refused[VerdictRefusal.UnknownQuestion] = arrivals.Unknown;
         }
 
         return new VerdictInbox { Offers = offers, Refused = refused, Names = names, Arrivals = arrivals };
@@ -3182,8 +3190,8 @@ internal sealed class DesktopState
     }
 
     // The markers with this full token, as written, in the plain notes that own it: this folder's and those of folders
-    // with the same prefix.
-    private List<VerdictPlace> VerdictPlacesOf(string token)
+    // with the same prefix. placesIn gives a note's markers.
+    private List<VerdictPlace> VerdictPlacesOf(string token, Func<string, List<VerdictPlace>> placesIn)
     {
         if (!DecisionParser.TryParseReference(token, out DecisionRef reference) || reference.Prefix is not string prefix
             || DecisionParser.Label(prefix, reference.Number) != token)
@@ -3201,20 +3209,14 @@ internal sealed class DesktopState
                 .ToList();
         }
 
-        return owners.SelectMany(n => PlacesIn(n, m => m.Prefix == prefix && m.Number == reference.Number).Take(1)).ToList();
+        return owners
+            .SelectMany(n => placesIn(n).Where(p => p.Marker.Prefix == prefix && p.Marker.Number == reference.Number).Take(1))
+            .ToList();
     }
 
-    // The markers wanted in the plain note called name; none when it is gone.
-    private List<VerdictPlace> PlacesIn(string name, Func<ParsedDecision, bool> wanted)
-    {
-        if (!notes.TryFind(name, out NoteInfo? found))
-        {
-            return [];
-        }
-
-        string text = notes.ReadForEdit(found!).Text;
-        return DecisionParser.Markers(text).Where(wanted).Select(m => new VerdictPlace(found!.Name, text, m)).ToList();
-    }
+    // The markers in the plain note called name; none when it is gone.
+    private List<VerdictPlace> PlacesIn(string name) =>
+        notes.TryFind(name, out NoteInfo? found) ? VerdictPlace.All(found!.Name, notes.ReadForEdit(found!).Text) : [];
 
     /// <summary>
     /// A question's text as it leaves Context (job 1136): links to sealed notes are hidden like those to

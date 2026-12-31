@@ -16,6 +16,7 @@ public sealed class VerdictDecisionActionsTests : IDisposable
 
     public VerdictDecisionActionsTests()
     {
+        data.UtcNow = VerdictFiles.AfterDecisions.UtcDateTime;
         data.WriteDecisionFolder();
         VerdictFiles.Make(Verdict);
     }
@@ -256,6 +257,72 @@ public sealed class VerdictDecisionActionsTests : IDisposable
         Assert.False(File.Exists(RecordPath));
     }
 
+    // A decision whose own question Context doesn't have counts for nothing, also when it supersedes one that Context has
+    // and when its key sorts first: that one is still offered, and once taken it is not replaced.
+    [Theory]
+    [InlineData("zz99-7")]
+    [InlineData("aa00-1")]
+    public async Task UnknownQuestion_SupersedingAKnownOne_CountsForNothing(string unknown)
+    {
+        VerdictFiles.WriteDecision(Verdict, VerdictFiles.Decision("A"));
+        VerdictFiles.WriteDecision(Verdict, VerdictFiles.Decision(
+            "B", key: unknown, answer: "Green", at: "2026-12-31T08:00:00Z", supersedes: "A"));
+        VerdictFiles.WriteDecision(Verdict, VerdictFiles.Decision(
+            "B", key: unknown, answer: "Pink", round: 2, at: "2026-12-31T09:00:00Z", supersedes: "A"));
+        await Note(Plan);
+
+        Assert.Equal("A", (await Offer(VerdictOfferKind.Answer)).Decision.Request);
+        Assert.Equal([(VerdictRefusal.UnknownQuestion, 2)], (await Inbox()).Refused.Select(r => (r.Key, r.Value)));
+        await Take(VerdictOfferKind.Answer);
+
+        Assert.Empty((await Inbox()).Offers);
+    }
+
+    // Two questions stay two, whatever supersedes what, also over a decision without a question between them.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Supersedes_NeverJoinsTwoQuestions(bool between)
+    {
+        VerdictFiles.WriteDecision(Verdict, VerdictFiles.Decision("A"));
+        if (between)
+        {
+            VerdictFiles.WriteDecision(Verdict, VerdictFiles.Decision("M", key: null, at: "2026-12-30T11:00:00Z", supersedes: "A"));
+        }
+
+        VerdictFiles.WriteDecision(Verdict, VerdictFiles.Decision(
+            "B", key: "ab12-43", question: "When?", answer: "Now", at: "2026-12-31T08:00:00Z", supersedes: between ? "M" : "A"));
+        await Note(Plan);
+
+        IReadOnlyList<VerdictOffer> offers = (await Inbox()).Offers;
+
+        Assert.Equal(
+            [("B", "ab12-43", VerdictOfferKind.Answer), (between ? "M" : "A", "ab12-42", VerdictOfferKind.Answer)],
+            offers.Select(o => (o.Decision.Request, o.Token, o.Kind)));
+        VerdictPreview preview = await Prepared(offers[0]);
+        Assert.Equal(ActionKind.Done, (await data.Actions!.TakeVerdictDecision(preview, new Confirmation())).Kind);
+        Assert.Contains("?d ab12-42 Which\r\none?", Read("Plan"), StringComparison.Ordinal);
+        await Take(VerdictOfferKind.Answer);
+        Assert.Empty((await Inbox()).Offers);
+    }
+
+    // A decision that names a question belongs there, also when it supersedes one that is an entry of the note Decisions.
+    [Fact]
+    public async Task Supersedes_EntryOfDecisions_OwnQuestionIsAnswered()
+    {
+        VerdictFiles.WriteDecision(Verdict, VerdictFiles.Decision("A", key: null));
+        await Note(Plan);
+        await Take(VerdictOfferKind.New);
+        string entry = Read("Decisions");
+        VerdictFiles.WriteDecision(Verdict, VerdictFiles.Decision("B", answer: "Green", at: "2026-12-31T08:00:00Z", supersedes: "A"));
+
+        VerdictPreview preview = await Take(VerdictOfferKind.Answer);
+
+        Assert.Equal("Plan", preview.Note);
+        Assert.Equal(entry, Read("Decisions"));
+        Assert.Empty((await Inbox()).Offers);
+    }
+
     // AC-5, AC-9: the note, its place or the decision file changed while the dialog was open: nothing is written.
     [Theory]
     [InlineData("other text")]
@@ -397,6 +464,31 @@ public sealed class VerdictDecisionActionsTests : IDisposable
         Assert.Empty((await Inbox()).Offers);
     }
 
+    // AC-17: the same when a later decision replaced one that is in the record; the one after that replaces it again.
+    [Theory]
+    [InlineData("ab12-42")]
+    [InlineData(null)]
+    public async Task RecordWriteFails_OnReplace_NotOfferedAgain(string? key)
+    {
+        VerdictFiles.WriteDecision(Verdict, VerdictFiles.Decision("A", key: key));
+        await Note(Plan);
+        VerdictPreview first = await Take(key is null ? VerdictOfferKind.New : VerdictOfferKind.Answer);
+        byte[] record = File.ReadAllBytes(RecordPath);
+        VerdictFiles.WriteDecision(Verdict, VerdictFiles.Decision("A", key: key, answer: "Green", round: 2, at: "2026-12-31T08:00:00Z"));
+        data.Actions!.BeforeVerdictRecord = () => throw new IOException("private path");
+
+        VerdictPreview second = await Take(VerdictOfferKind.Replace);
+
+        data.Actions.BeforeVerdictRecord = null;
+        Assert.Equal(record, File.ReadAllBytes(RecordPath));
+        Assert.Empty((await Inbox()).Offers);
+        VerdictFiles.WriteDecision(Verdict, VerdictFiles.Decision("A", key: key, answer: "Pink", round: 3, at: "2026-12-31T09:00:00Z"));
+        VerdictPreview third = await Take(VerdictOfferKind.Replace);
+        Assert.Equal((first.Note, Number(first)), (third.Note, Number(third)));
+        Assert.DoesNotContain(second.Edit.Paragraph, Read(first.Note), StringComparison.Ordinal);
+        Assert.Empty((await Inbox()).Offers);
+    }
+
     // AC-17: a dismissal that can't be recorded says so, and the decision stays.
     [Fact]
     public async Task DismissWriteFails_StillOffered()
@@ -422,7 +514,7 @@ public sealed class VerdictDecisionActionsTests : IDisposable
 
         VerdictPreview preview = await Take(VerdictOfferKind.Answer);
 
-        Assert.Contains("＃private ((Plan)). Decided by ana (because !d ＠(Bo) https∶//a.de), ben", preview.Edit.Paragraph, StringComparison.Ordinal);
+        Assert.Contains("＃private ((Plan)). Decided by ana (because !d ＠‹Bo› https∶//a.de), ben", preview.Edit.Paragraph, StringComparison.Ordinal);
         Assert.Empty(TagParser.Parse(Read("Plan")));
         Assert.Empty(PersonParser.Parse(Read("Plan")));
     }

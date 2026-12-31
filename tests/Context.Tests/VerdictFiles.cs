@@ -12,6 +12,9 @@ internal static class VerdictFiles
 
     public static readonly DateTimeOffset Updated = new(2026, 10, 29, 9, 0, 0, TimeSpan.Zero);
 
+    /// <summary>After every date the decision files of the tests have (job 1138).</summary>
+    public static readonly DateTimeOffset AfterDecisions = new(2026, 12, 31, 12, 0, 0, TimeSpan.Zero);
+
     /// <summary>Makes the folder with its <c>intake</c>, <c>context-status</c> and <c>context-decisions</c>, as Verdict does at its start.</summary>
     public static void Make(string verdict)
     {

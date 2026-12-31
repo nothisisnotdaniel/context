@@ -16,6 +16,7 @@ public sealed class VerdictOffersTests : IDisposable
 
     public VerdictOffersTests()
     {
+        data.UtcNow = VerdictFiles.AfterDecisions.UtcDateTime;
         data.WriteDecisionFolder();
         data.WriteNote("Plan", Plan);
     }
@@ -27,7 +28,6 @@ public sealed class VerdictOffersTests : IDisposable
     public async Task NothingArrived_NoSection()
     {
         IRenderedComponent<DecisionsPanel> cut = await Page();
-        await data.State!.VerdictDecisions();
 
         Assert.Empty(cut.FindAll(".verdict-offers"));
         Assert.False(Directory.Exists(data.VerdictFolder));
@@ -211,6 +211,7 @@ public sealed class VerdictOffersTests : IDisposable
         {
             Assert.Equal(2, cut.FindAll(".question-rows > li").Count);
             Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
+            Assert.True(cut.FindComponent<VerdictOffers>().Instance.Loaded);
         }, Wait);
         return cut;
     }

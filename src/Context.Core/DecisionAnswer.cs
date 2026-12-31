@@ -178,9 +178,15 @@ internal static class DecisionAnswer
     /// The question or decision <paramref name="marker"/> of <paramref name="markdown"/> as it stands there: the raw
     /// paragraph from its marker to its last line (job 1138).
     /// </summary>
-    internal static string Paragraph(string markdown, ParsedDecision marker)
+    internal static string Paragraph(string markdown, ParsedDecision marker) =>
+        Paragraph(markdown, marker, DecisionParser.Lines(markdown));
+
+    /// <summary>
+    /// <see cref="Paragraph(string, ParsedDecision)"/> with the text's <paramref name="lines"/>, for many markers of one
+    /// text.
+    /// </summary>
+    internal static string Paragraph(string markdown, ParsedDecision marker, List<(int Start, string Line)> lines)
     {
-        List<(int Start, string Line)> lines = DecisionParser.Lines(markdown);
         (int start, string last) = lines[DecisionParser.ParagraphEnd(lines, marker.Line - 1) - 1];
         return markdown[marker.MarkerIndex..(start + last.Length)];
     }

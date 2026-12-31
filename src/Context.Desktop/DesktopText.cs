@@ -98,6 +98,7 @@ internal static class DesktopText
         VerdictRefusal.WrongName => "with a wrong name",
         VerdictRefusal.TooMany => "more than Context reads at once",
         VerdictRefusal.UnknownQuestion => "for a question Context doesn't know",
+        VerdictRefusal.Future => "dated in the future",
         _ => "not usable",
     };
 

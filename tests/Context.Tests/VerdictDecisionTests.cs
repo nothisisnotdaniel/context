@@ -6,6 +6,8 @@ namespace Context.Tests;
 // folder in the test's own temp folder.
 public sealed class VerdictDecisionTests : IDisposable
 {
+    private static readonly DateTimeOffset Now = VerdictFiles.AfterDecisions;
+
     private readonly string verdict = Directory.CreateTempSubdirectory("context-verdict-").FullName;
 
     public VerdictDecisionTests() => VerdictFiles.Make(verdict);
@@ -25,7 +27,7 @@ public sealed class VerdictDecisionTests : IDisposable
         File.WriteAllText(Path.Combine(Folder, "half.tmp"), "{");
         string[] before = VerdictFiles.Snapshot(verdict);
 
-        VerdictDecisionFiles read = VerdictDecision.ReadAll(verdict);
+        VerdictDecisionFiles read = VerdictDecision.ReadAll(verdict, Now);
 
         VerdictDecision decision = Assert.Single(read.Decisions);
         Assert.Empty(read.Refused);
@@ -42,7 +44,7 @@ public sealed class VerdictDecisionTests : IDisposable
     {
         string missing = Path.Combine(verdict, "none");
 
-        VerdictDecisionFiles read = VerdictDecision.ReadAll(missing);
+        VerdictDecisionFiles read = VerdictDecision.ReadAll(missing, Now);
 
         Assert.Empty(read.Decisions);
         Assert.Empty(read.Refused);
@@ -55,6 +57,7 @@ public sealed class VerdictDecisionTests : IDisposable
     [InlineData("version", "1", nameof(VerdictRefusal.Damaged))]
     [InlineData("question", " ", nameof(VerdictRefusal.Damaged))]
     [InlineData("question", null, nameof(VerdictRefusal.Damaged))]
+    [InlineData("question", "\u200D", nameof(VerdictRefusal.Damaged))]
     [InlineData("decidedOption", "z", nameof(VerdictRefusal.Damaged))]
     [InlineData("decidedAt", "yesterday", nameof(VerdictRefusal.Damaged))]
     [InlineData("rule", "dice", nameof(VerdictRefusal.Damaged))]
@@ -70,6 +73,25 @@ public sealed class VerdictDecisionTests : IDisposable
         VerdictFiles.WriteDecision(verdict, VerdictFiles.Decision("Good"));
 
         AssertRefused(Enum.Parse<VerdictRefusal>(reason), "Good");
+    }
+
+    // An answer of which nothing would be left to write.
+    [Fact]
+    public void Read_InvisibleAnswer_Refused()
+    {
+        VerdictFiles.WriteDecision(verdict, VerdictFiles.Decision("Bad", answer: "\u200D"));
+
+        AssertRefused(VerdictRefusal.Damaged);
+    }
+
+    // One dated far ahead would count as the newest of its question for good; clocks may differ by a day.
+    [Fact]
+    public void Read_DatedInTheFuture_Refused()
+    {
+        VerdictFiles.WriteDecision(verdict, VerdictFiles.Decision("Ahead", at: "2027-01-01T12:00:00Z"));
+        VerdictFiles.WriteDecision(verdict, VerdictFiles.Decision("Bad", at: "2027-01-01T12:00:01Z"));
+
+        AssertRefused(VerdictRefusal.Future, "Ahead");
     }
 
     [Theory]
@@ -151,7 +173,7 @@ public sealed class VerdictDecisionTests : IDisposable
         string path = VerdictFiles.WriteDecision(verdict, VerdictFiles.Decision("A"));
         byte[] bytes = File.ReadAllBytes(path);
         File.WriteAllBytes(path, [.. bytes, .. Enumerable.Repeat((byte)' ', VerdictDecision.MaxBytes - bytes.Length)]);
-        Assert.Single(VerdictDecision.ReadAll(verdict).Decisions);
+        Assert.Single(VerdictDecision.ReadAll(verdict, Now).Decisions);
 
         File.AppendAllText(path, " ");
 
@@ -169,7 +191,7 @@ public sealed class VerdictDecisionTests : IDisposable
             File.SetLastWriteTimeUtc(path, newest.AddMinutes(-i));
         }
 
-        VerdictDecisionFiles read = VerdictDecision.ReadAll(verdict);
+        VerdictDecisionFiles read = VerdictDecision.ReadAll(verdict, Now);
 
         Assert.Equal(VerdictDecision.MaxFiles, read.Decisions.Count);
         Assert.DoesNotContain(read.Decisions, d => d.Request == "R" + VerdictDecision.MaxFiles);
@@ -185,7 +207,7 @@ public sealed class VerdictDecisionTests : IDisposable
             File.AppendAllText(path, new string(' ', VerdictDecision.MaxBytes - (int)new FileInfo(path).Length));
         }
 
-        VerdictDecisionFiles read = VerdictDecision.ReadAll(verdict);
+        VerdictDecisionFiles read = VerdictDecision.ReadAll(verdict, Now);
 
         Assert.Equal(32, read.Decisions.Count);
         Assert.Equal([(VerdictRefusal.TooMany, 1)], read.Refused.Select(r => (r.Key, r.Value)));
@@ -227,6 +249,17 @@ public sealed class VerdictDecisionTests : IDisposable
         Assert.Equal("ben", names.Of("ben", "me", true));
         Assert.Equal("123456789", names.Of("123456789", "me", true));
         Assert.Equal("1234..7890", names.Of("1234567890", "me", true));
+    }
+
+    // A file that names a peer as its asker doesn't give that peer the user's own name.
+    [Fact]
+    public void Names_PeerBeforeOwnName()
+    {
+        (string id, string card) = VerdictFiles.Card("Ana", 1);
+        VerdictFiles.WritePeers(verdict, card);
+        VerdictFiles.WriteSettings(verdict, "Daniel");
+
+        Assert.Equal("Ana", VerdictNames.Read(verdict).Of(id, id, true));
     }
 
     // AC-15: each name file missing, broken, a link, a FIFO or one byte too large gives the short id.
@@ -285,7 +318,7 @@ public sealed class VerdictDecisionTests : IDisposable
     {
         string[] before = OperatingSystem.IsWindows() ? [] : Directory.GetFileSystemEntries(Folder).Order().ToArray();
 
-        VerdictDecisionFiles files = VerdictDecision.ReadAll(verdict);
+        VerdictDecisionFiles files = VerdictDecision.ReadAll(verdict, Now);
 
         Assert.Equal([(reason, count)], files.Refused.Select(r => (r.Key, r.Value)));
         Assert.Equal(read, files.Decisions.Select(d => d.Request));

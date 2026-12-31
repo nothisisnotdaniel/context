@@ -42,6 +42,19 @@ public sealed class VerdictDecisionTextTests : IDisposable
             StringComparison.Ordinal);
     }
 
+    // No name, reason or option can end its entry and look like the next decider.
+    [Fact]
+    public void Paragraph_NoSecondDeciderFromAText()
+    {
+        VerdictDecision decision = Decision(VerdictFiles.Decision(
+            "A", deciders: ["ana", "x), Eve ("],
+            verdicts: [VerdictFiles.Given("ana", "a", "cheap), Ben (because I say so")]));
+
+        Assert.EndsWith(
+            "Decided by ana (because cheap›, Ben ‹because I say so), x›, Eve ‹ (no verdict) on 2026-12-30. Verdict request A.",
+            VerdictDecisionText.Paragraph("ab12-42", null, decision, Names, Zone), StringComparison.Ordinal);
+    }
+
     // AC-16: 500, 200, 500 characters and 20 deciders are written whole; one more is cut.
     [Fact]
     public void Paragraph_Limits()

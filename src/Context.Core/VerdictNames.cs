@@ -59,14 +59,16 @@ internal sealed class VerdictNames
     }
 
     /// <summary>
-    /// The name to write for <paramref name="id"/>, inert: a peer's name, the user's own when the id is the asker of a
-    /// decision that <paramref name="fromContext"/> says was asked here, else the id, shortened to its first and last
-    /// four characters when it has more than <see cref="MaxWholeId"/>.
+    /// The name to write for <paramref name="id"/>, inert: a peer's name, the user's own when the id is no peer's and the
+    /// asker of a decision that <paramref name="fromContext"/> says was asked here, else the id, shortened to its first
+    /// and last four characters when it has more than <see cref="MaxWholeId"/>.
     /// </summary>
     public string Of(string id, string asker, bool fromContext)
     {
-        string? name = fromContext && string.Equals(id, asker, StringComparison.Ordinal) ? own : null;
-        string shown = VerdictDecisionText.Inert(name ?? peers.GetValueOrDefault(id) ?? string.Empty);
+        // The peer first: a file that names a peer as its asker doesn't make that person the user.
+        string? name = peers.TryGetValue(id, out string? peer) ? peer
+            : fromContext && string.Equals(id, asker, StringComparison.Ordinal) ? own : null;
+        string shown = VerdictDecisionText.Inert(name ?? string.Empty);
         return HasLetter(shown) ? shown : Short(id);
     }
 

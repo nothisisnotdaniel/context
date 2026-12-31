@@ -87,7 +87,7 @@ internal static class VerdictDecisionText
     // "Ana", "Ana (because cheap)", "Ana (for Postgres, because known)" or "Ana (no verdict)".
     private static string Person(VerdictDecision decision, VerdictDecider decider, VerdictNames names, Func<string, string> text)
     {
-        string name = text(Cut(names.Of(decider.Id, decision.Asker, decision.Key is not null), MaxNameLength));
+        string name = text(NoBrackets(Cut(names.Of(decider.Id, decision.Asker, decision.Key is not null), MaxNameLength)));
         if (decider.Option is not string option)
         {
             return $"{name} (no verdict)";
@@ -96,10 +96,10 @@ internal static class VerdictDecisionText
         List<string> said = [];
         if (!string.Equals(option, decision.Answer, StringComparison.Ordinal))
         {
-            said.Add("for " + text(Cut(Inert(option), MaxAnswerLength)));
+            said.Add("for " + text(NoBrackets(Cut(Inert(option), MaxAnswerLength))));
         }
 
-        string reason = Cut(Inert(decider.Reason ?? string.Empty), MaxReasonLength);
+        string reason = NoBrackets(Cut(Inert(decider.Reason ?? string.Empty), MaxReasonLength));
         if (reason.Length > 0)
         {
             said.Add("because " + text(reason));
@@ -107,6 +107,9 @@ internal static class VerdictDecisionText
 
         return said.Count == 0 ? name : $"{name} ({string.Join(", ", said)})";
     }
+
+    // Within one decider's entry only its own brackets are round, so no text can end it and look like the next person's.
+    private static string NoBrackets(string inert) => inert.Replace('(', '‹').Replace(')', '›');
 
     /// <summary>
     /// <paramref name="text"/> as one line that means nothing to Markdown or to the app's own parsers: control and

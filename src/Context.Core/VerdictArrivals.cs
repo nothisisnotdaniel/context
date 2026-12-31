@@ -28,11 +28,26 @@ internal enum VerdictOfferKind
 /// <summary>A numbered question or decision in a plain note, as the note is on disk now.</summary>
 internal sealed record VerdictPlace
 {
+    private readonly Lazy<string> paragraph;
+
     public VerdictPlace(string note, string markdown, ParsedDecision marker)
+        : this(note, markdown, marker, new Lazy<List<(int Start, string Line)>>(() => DecisionParser.Lines(markdown)))
+    {
+    }
+
+    private VerdictPlace(string note, string markdown, ParsedDecision marker, Lazy<List<(int Start, string Line)>> lines)
     {
         Note = note;
         Markdown = markdown;
         Marker = marker;
+        paragraph = new Lazy<string>(() => DecisionAnswer.Paragraph(markdown, marker, lines.Value));
+    }
+
+    /// <summary>Every marker of the note, in its order; the note is parsed and split into lines once for all.</summary>
+    public static List<VerdictPlace> All(string note, string markdown)
+    {
+        Lazy<List<(int Start, string Line)>> lines = new(() => DecisionParser.Lines(markdown));
+        return DecisionParser.Markers(markdown).Select(m => new VerdictPlace(note, markdown, m, lines)).ToList();
     }
 
     /// <summary>Returns only the type name: the text is raw note text.</summary>
@@ -47,7 +62,7 @@ internal sealed record VerdictPlace
     public ParsedDecision Marker { get; }
 
     /// <summary>The marker's paragraph as it stands there.</summary>
-    public string Paragraph => DecisionAnswer.Paragraph(Markdown, Marker);
+    public string Paragraph => paragraph.Value;
 }
 
 /// <summary>One decision from Verdict to show (job 1138), with where it goes or why it can't.</summary>
@@ -127,8 +142,9 @@ internal sealed record VerdictInbox
 
 /// <summary>
 /// Which decisions of Verdict to offer (job 1138): of each question, and of each chain of rounds and <c>supersedes</c>,
-/// only the newest, and only while it was neither taken nor dismissed and doesn't say the same as the one taken. Reads
-/// only.
+/// only the newest, and only while it was neither taken nor dismissed and doesn't say the same as the one taken. A
+/// decision that names a question Context doesn't have counts for nothing, and one chain never joins two questions: a
+/// decision belongs to the question it names itself, and one that names none to the question of its chain. Reads only.
 /// </summary>
 internal sealed class VerdictArrivals
 {
@@ -138,78 +154,92 @@ internal sealed class VerdictArrivals
     private readonly IReadOnlyList<VerdictTakenDecision> taken;
     private readonly Dictionary<string, string> parents = new(StringComparer.Ordinal);
     private readonly ILookup<string, VerdictDecision> groups;
+    private readonly ILookup<string, VerdictTakenDecision> takenGroups;
+
+    // The key of each group that has one, by the group's root.
     private readonly Dictionary<string, string> keys = new(StringComparer.Ordinal);
 
-    public VerdictArrivals(IReadOnlyList<VerdictDecision> decisions, IReadOnlyList<VerdictTakenDecision> taken)
+    /// <summary>
+    /// Groups <paramref name="decisions"/> with what was <paramref name="taken"/>. <paramref name="inContext"/> says
+    /// whether a key is a question of Context: one in a note, or ever sent to Verdict from here.
+    /// </summary>
+    public VerdictArrivals(
+        IReadOnlyList<VerdictDecision> decisions, IReadOnlyList<VerdictTakenDecision> taken, Func<string, bool> inContext)
     {
         this.taken = taken;
-        foreach ((string request, string? key, string? supersedes) in decisions.Select(d => (d.Request, d.Key, d.Supersedes))
-            .Concat(taken.Select(t => (t.Request, t.Key, t.Supersedes))))
-        {
-            // A key can't be mistaken for a request: no request has a space.
-            Join(request, key is null ? null : "key " + key);
-            Join(request, supersedes);
-        }
 
-        foreach ((string request, string key) in decisions.Where(d => d.Key is not null).Select(d => (d.Request, d.Key!))
-            .Concat(taken.Where(t => t.Key is not null).Select(t => (t.Request, t.Key!))))
-        {
-            string group = Root(request);
-            if (!keys.TryGetValue(group, out string? known) || string.CompareOrdinal(key, known) < 0)
-            {
-                keys[group] = key;
-            }
-        }
+        // A key in the record was one of Context when it was written there.
+        HashSet<string> known = taken.SelectMany(t => new[] { t.Key, t.Written?.Token }).OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+        known.UnionWith(decisions.Select(d => d.Key).OfType<string>().Distinct(StringComparer.Ordinal)
+            .Where(k => !known.Contains(k) && inContext(k)).ToList());
+        List<VerdictDecision> usable = decisions.Where(d => d.Key is null || known.Contains(d.Key)).ToList();
+        Unknown = decisions.Count - usable.Count;
 
-        groups = decisions.ToLookup(d => Root(d.Request), StringComparer.Ordinal);
+        Group(usable.Select(d => (d.Request, d.Key, d.Supersedes))
+            .Concat(taken.Select(t => (t.Request, t.Key, t.Supersedes))));
+        groups = usable.ToLookup(d => Root(Node(d.Request, d.Key)), StringComparer.Ordinal);
+        takenGroups = taken.ToLookup(t => Root(Node(t.Request, t.Key)), StringComparer.Ordinal);
     }
+
+    /// <summary>How many decisions name a question that Context doesn't have; none of them is used.</summary>
+    public int Unknown { get; }
 
     /// <summary>
     /// The offers, newest decision first. <paramref name="find"/> gives the markers of a full token in the plain notes
-    /// (more than one only when another folder's note has the same token), <paramref name="decisionsNote"/> the places of the decisions note's markers, <paramref name="sent"/> whether a key
-    /// was ever sent to Verdict from here, and <paramref name="clean"/> a question as it is sent. A decision whose key is
-    /// in no note and was never sent is counted in <paramref name="unknown"/> instead.
+    /// (more than one only when another folder's note has the same token), <paramref name="decisionsNote"/> the places
+    /// of the decisions note's markers, and <paramref name="clean"/> a question as it is sent.
     /// </summary>
     public IReadOnlyList<VerdictOffer> Offers(
         Func<string, IReadOnlyList<VerdictPlace>> find,
         Func<IReadOnlyList<VerdictPlace>> decisionsNote,
-        Func<string, bool> sent,
         Func<string, string> clean,
         VerdictNames names,
-        TimeZoneInfo zone,
-        out int unknown)
+        TimeZoneInfo zone)
     {
         List<VerdictOffer> offers = [];
-        unknown = 0;
         foreach (IGrouping<string, VerdictDecision> group in groups)
         {
             VerdictDecision newest = Newest(group);
-            List<VerdictTakenDecision> known = taken.Where(t => Root(t.Request) == group.Key).ToList();
+            List<VerdictTakenDecision> known = takenGroups[group.Key].ToList();
             if (known.Exists(t => t.Is(newest) || t.DecidedAt >= newest.DecidedAt))
             {
                 continue;
             }
 
+            // What was written elsewhere, by a decision without a key in the same chain, isn't this question's answer.
             string? key = keys.GetValueOrDefault(group.Key);
+            VerdictTakenDecision? last = known.FindLast(t => t.Written is { } text && (key is null || text.Token == key));
+            Lazy<List<(string Origin, VerdictDecision Decision)>> origins = new(
+                () => group.Select(d => (VerdictDecisionText.Origin(d), d)).ToList());
             VerdictPlace? place = null;
-            VerdictTakenDecision? last = known.FindLast(t => t.Written is not null);
             if (last?.Written is { } written)
             {
                 IReadOnlyList<VerdictPlace> places = find(written.Token);
-                place = places.FirstOrDefault(p => VerdictTaken.HashOf(p.Paragraph) == written.Hash) ?? places.FirstOrDefault();
+                place = places.FirstOrDefault(p => VerdictTaken.HashOf(p.Paragraph) == written.Hash);
+                if (place is null && places.Count > 0)
+                {
+                    // A later decision may have been written there without a record; else the paragraph was edited.
+                    place = places[0];
+                    if (Recognized(origins.Value, place, key, clean, names, zone) is { } later
+                        && (later.Request != last.Request || later.Round != last.Round))
+                    {
+                        last = later;
+                    }
+                }
             }
             else if (key is not null)
             {
                 IReadOnlyList<VerdictPlace> places = find(key);
                 place = places.FirstOrDefault(p => p.Marker.Open
                     && SameQuestion(DecisionAnswer.Asked(p.Markdown, p.Marker), newest, clean)) ?? places.FirstOrDefault();
-                last = place is null ? null : Recognized(group, place, key, clean, names, zone);
+                last = place is null ? null : Recognized(origins.Value, place, key, clean, names, zone);
             }
             else
             {
                 foreach (VerdictPlace entry in decisionsNote())
                 {
-                    if (Recognized(group, entry, null, clean, names, zone) is { } found)
+                    if (Recognized(origins.Value, entry, null, clean, names, zone) is { } found)
                     {
                         (place, last) = (entry, found);
                     }
@@ -219,12 +249,6 @@ internal sealed class VerdictArrivals
             if (last is not null
                 && (last.Is(newest) || string.Equals(last.Answer, VerdictTaken.HashOf(newest.Answer), StringComparison.Ordinal)))
             {
-                continue;
-            }
-
-            if (place is null && last is null && key is not null && !sent(key))
-            {
-                unknown++;
                 continue;
             }
 
@@ -242,11 +266,15 @@ internal sealed class VerdictArrivals
     /// <c>null</c>: what it replaces goes, the entry comes last. A dismissal keeps what was taken earlier, since that is
     /// still in a note.
     /// </summary>
-    public IReadOnlyList<VerdictTakenDecision> With(VerdictDecision decision, VerdictTakenText? written) =>
-    [
-        .. taken.Where(t => Root(t.Request) != Root(decision.Request) || (written is null && t.Written is not null)),
-        VerdictTakenDecision.For(decision, written),
-    ];
+    public IReadOnlyList<VerdictTakenDecision> With(VerdictDecision decision, VerdictTakenText? written)
+    {
+        string group = Root(Node(decision.Request, decision.Key));
+        return
+        [
+            .. taken.Where(t => Root(Node(t.Request, t.Key)) != group || (written is null && t.Written is not null)),
+            VerdictTakenDecision.For(decision, written),
+        ];
+    }
 
     private static VerdictDecision Newest(IEnumerable<VerdictDecision> group) => group
         .OrderByDescending(d => d.DecidedAt)
@@ -304,7 +332,12 @@ internal sealed class VerdictArrivals
     // The entry for the paragraph of place when it was written from a decision of the group but not recorded: it ends with
     // that request and round. A paragraph that isn't exactly what would be written counts as edited since.
     private static VerdictTakenDecision? Recognized(
-        IEnumerable<VerdictDecision> group, VerdictPlace place, string? key, Func<string, string> clean, VerdictNames names, TimeZoneInfo zone)
+        List<(string Origin, VerdictDecision Decision)> origins,
+        VerdictPlace place,
+        string? key,
+        Func<string, string> clean,
+        VerdictNames names,
+        TimeZoneInfo zone)
     {
         if (place.Marker.Open || place.Marker.Token is not string token)
         {
@@ -313,8 +346,7 @@ internal sealed class VerdictArrivals
 
         string paragraph = place.Paragraph;
         int from = place.Marker.MarkerEnd - place.Marker.MarkerIndex + 1;
-        VerdictDecision? decision = group.FirstOrDefault(
-            d => paragraph.EndsWith(VerdictDecisionText.Origin(d), StringComparison.Ordinal));
+        VerdictDecision? decision = origins.Find(o => paragraph.EndsWith(o.Origin, StringComparison.Ordinal)).Decision;
         if (decision is null)
         {
             return null;
@@ -322,29 +354,89 @@ internal sealed class VerdictArrivals
 
         string rest = VerdictDecisionText.Rest(decision, names, zone);
         int end = paragraph.Length - rest.Length;
+        VerdictTakenDecision edited = VerdictTakenDecision.For(
+            decision, new VerdictTakenText(token, 1, VerdictTaken.HashOf(string.Empty)));
         if (end <= from || !paragraph.EndsWith(rest, StringComparison.Ordinal))
         {
-            return VerdictTakenDecision.For(decision, new VerdictTakenText(token, 1, VerdictTaken.HashOf(string.Empty)));
+            return edited;
         }
 
-        // The separator is " " or ": "; a question may end in a colon itself.
-        string asked = paragraph[from..end].TrimEnd(' ');
-        if (asked.EndsWith(':') && !(key is not null && clean(asked) == clean(decision.Question)))
+        string asked;
+        if (key is null)
         {
-            asked = asked[..^1];
+            // The question is Verdict's own there.
+            asked = VerdictDecisionText.Question(decision);
+            if (paragraph[from..end] != asked + DecisionAnswer.Separator(asked))
+            {
+                return edited;
+            }
+        }
+        else
+        {
+            // The separator is " " or ": "; a question may end in a colon itself.
+            asked = paragraph[from..end].TrimEnd(' ');
+            if (asked.EndsWith(':') && clean(asked) != clean(decision.Question))
+            {
+                asked = asked[..^1];
+            }
         }
 
         return VerdictTakenDecision.For(
             decision, new VerdictTakenText(token, Math.Max(asked.Length, 1), VerdictTaken.HashOf(paragraph)));
     }
 
-    // Requests, keys and what they supersede, joined into groups (a union by path halving, so it is close to linear).
-    private void Join(string request, string? other)
+    // What is grouped: a question with everything that names it, or a request's rounds that name none. A key can't be
+    // mistaken for a request, as neither has a space.
+    private static string Node(string request, string? key) => key is null ? "request " + request : "key " + key;
+
+    // Joins the rounds of each request, then what each supersedes. A decision without a key goes first, so that it stays
+    // with the one it supersedes when a later one names another question. The order of the files changes nothing.
+    private void Group(IEnumerable<(string Request, string? Key, string? Supersedes)> decisions)
     {
-        string one = Root(request);
-        if (other is not null)
+        List<(string Request, string? Key, string? Supersedes)> all = decisions
+            .Distinct()
+            .OrderBy(d => d.Key is not null)
+            .ThenBy(d => d.Request, StringComparer.Ordinal)
+            .ThenBy(d => d.Key, StringComparer.Ordinal)
+            .ThenBy(d => d.Supersedes, StringComparer.Ordinal)
+            .ToList();
+        foreach (string key in all.Select(d => d.Key).OfType<string>())
         {
-            parents[Root(other)] = one;
+            keys[Node(string.Empty, key)] = key;
+        }
+
+        Dictionary<string, List<string>> nodes = all.GroupBy(d => d.Request, StringComparer.Ordinal).ToDictionary(
+            r => r.Key,
+            r => r.Select(d => Node(d.Request, d.Key)).Distinct(StringComparer.Ordinal).ToList(),
+            StringComparer.Ordinal);
+        foreach (List<string> rounds in nodes.Values)
+        {
+            rounds.ForEach(n => Join(rounds[0], n));
+        }
+
+        foreach ((string request, string? key, string? supersedes) in all.Where(d => d.Supersedes is not null))
+        {
+            foreach (string earlier in nodes.GetValueOrDefault(supersedes!) ?? [Node(supersedes!, null)])
+            {
+                Join(Node(request, key), earlier);
+            }
+        }
+    }
+
+    // Makes one group of two, unless each has a key: no chain makes two questions one. A union by path halving, so it is
+    // close to linear.
+    private void Join(string item, string other)
+    {
+        (string one, string two) = (Root(item), Root(other));
+        if (one == two || (keys.ContainsKey(one) && keys.ContainsKey(two)))
+        {
+            return;
+        }
+
+        parents[two] = one;
+        if (keys.TryGetValue(two, out string? key))
+        {
+            keys[one] = key;
         }
     }
 

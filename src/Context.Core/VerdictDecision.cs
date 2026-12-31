@@ -33,6 +33,9 @@ internal enum VerdictRefusal
 
     /// <summary>Its question's key is in no note and was never sent from here.</summary>
     UnknownQuestion,
+
+    /// <summary>Decided more than <see cref="VerdictDecision.MaxAhead"/> after now.</summary>
+    Future,
 }
 
 /// <summary>One decider of a <see cref="VerdictDecision"/> and that person's verdict, if any. All texts are raw.</summary>
@@ -93,6 +96,12 @@ internal sealed record VerdictDecision
 
     /// <summary>The most bytes read per load, all files together (32 MiB).</summary>
     public const long MaxTotalBytes = 32L * 1024 * 1024;
+
+    /// <summary>
+    /// How far after now a decision may be dated, for clocks that differ. One dated later would count as the newest of
+    /// its question for good.
+    /// </summary>
+    public static readonly TimeSpan MaxAhead = TimeSpan.FromDays(1);
 
     private const string Extension = ".json";
     private const int MaxIdLength = 100;
@@ -162,22 +171,25 @@ internal sealed record VerdictDecision
     /// <summary>
     /// Every usable decision in <paramref name="verdict"/>'s <c>context-decisions</c>, of the <see cref="MaxFiles"/>
     /// files written last and at most <see cref="MaxTotalBytes"/> together, newest file first, and what was refused.
-    /// Files without <c>.json</c> (Verdict's unfinished <c>.tmp</c>) don't count. Never throws and never writes.
+    /// Files without <c>.json</c> (Verdict's unfinished <c>.tmp</c>) don't count. <paramref name="now"/> is the current
+    /// time, for <see cref="MaxAhead"/>. Never throws and never writes.
     /// </summary>
-    public static VerdictDecisionFiles ReadAll(string verdict)
+    public static VerdictDecisionFiles ReadAll(string verdict, DateTimeOffset now)
     {
         List<VerdictDecision> decisions = [];
         Dictionary<VerdictRefusal, int> refused = [];
         void Refuse(VerdictRefusal reason, int count = 1) => refused[reason] = refused.GetValueOrDefault(reason) + count;
 
+        string path = Path.Combine(verdict, FolderName);
+        VerdictDecisionFiles Linked() => new([], new Dictionary<VerdictRefusal, int> { [VerdictRefusal.LinkedFolder] = 1 });
+
         List<FileSystemInfo> files;
         try
         {
-            DirectoryInfo folder = new(Path.Combine(verdict, FolderName));
+            DirectoryInfo folder = new(path);
             if (folder.LinkTarget is not null)
             {
-                Refuse(VerdictRefusal.LinkedFolder);
-                return new VerdictDecisionFiles(decisions, refused);
+                return Linked();
             }
 
             if (!folder.Exists)
@@ -208,17 +220,30 @@ internal sealed record VerdictDecision
             }
 
             (VerdictDecision? decision, VerdictRefusal reason) = Read(files[i], ref left);
-            if (decision is not null)
-            {
-                decisions.Add(decision);
-            }
-            else
+            if (decision is null)
             {
                 Refuse(reason);
             }
+            else if (decision.DecidedAt - now > MaxAhead)
+            {
+                Refuse(VerdictRefusal.Future);
+            }
+            else
+            {
+                decisions.Add(decision);
+            }
         }
 
-        return new VerdictDecisionFiles(decisions, refused);
+        // The files were opened by path, so a folder that became a link meanwhile spoils all of them.
+        try
+        {
+            return new DirectoryInfo(path).LinkTarget is null ? new VerdictDecisionFiles(decisions, refused) : Linked();
+        }
+        catch (Exception e) when (IsReadError(e))
+        {
+            Refuse(VerdictRefusal.Unreadable);
+            return new VerdictDecisionFiles([], refused);
+        }
     }
 
     // One file, reading at most left bytes, which it takes off.
@@ -318,7 +343,8 @@ internal sealed record VerdictDecision
 
         string answer = options[Text(root, "decidedOption")];
         List<string> deciders = Texts(root, "deciders");
-        Require(!string.IsNullOrWhiteSpace(question) && !string.IsNullOrWhiteSpace(answer));
+        // Something has to be left to show and to write.
+        Require(VerdictDecisionText.Inert(question).Length > 0 && VerdictDecisionText.Inert(answer).Length > 0);
         Require(deciders.Count > 0 && deciders.Distinct(StringComparer.Ordinal).Count() == deciders.Count);
         Require(verdicts.Keys.All(deciders.ToHashSet(StringComparer.Ordinal).Contains));
         return new VerdictDecision(

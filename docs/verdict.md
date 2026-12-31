@@ -88,19 +88,23 @@ in the desktop app.
 
 `<request>.json` for the first round, `<request>@<round>.json` from the second one. The files are untrusted and never
 written, renamed or deleted. A linked `context-decisions` is refused as a whole. A file is refused when it is not a
-regular file, over 1 MiB, damaged, of another version than 1, or not named like its `id` and `round`; so is a decision
-whose question is in no note and was never sent from here. Only the 1000 files written last and 32 MiB in all are read.
+regular file, over 1 MiB, damaged (also when nothing visible is left of its question or answer), of another version than
+1, not named like its `id` and `round`, or dated more than a day ahead, as it would count as the newest for good. So is
+a decision that names a question which is in no note, was never sent from here and is not in the record; it then counts
+for nothing, whatever it supersedes. Only the 1000 files written last and 32 MiB in all are read.
 The page shows the refused ones as one line with a count and fixed reasons, never a text of a file. Reading never
 throws.
 
-A decider's name comes from `peers.json` (at most 1 MiB, only cards whose check fits), and in a decision that was asked
-in Context the asker's own name from `settings.json` (at most 64 KiB). Without a usable name the id is shown, one over 9
-characters as its first 4, `..` and its last 4.
+A decider's name comes from `peers.json` (at most 1 MiB, only cards whose check fits). For an id that is no peer's, a
+decision that was asked in Context takes the asker's own name from `settings.json` (at most 64 KiB). Without a usable
+name the id is shown, one over 9 characters as its first 4, `..` and its last 4.
 
 ### What is offered
 
-`VerdictArrivals` groups the decisions of one question, and of one chain of rounds and `supersedes`. Of each group only
-the newest is offered, and only while it was neither taken nor dismissed and has another answer than the one taken:
+`VerdictArrivals` groups the decisions of one question, and of one chain of rounds and `supersedes`. A decision that
+names a question belongs to that question only, so a chain never joins two of them; one that names none belongs to the
+question of its chain. Of each group only the newest is offered, and only while it was neither taken nor dismissed and
+has another answer than the one taken:
 
 | Kind | When | Can be written |
 |---|---|---|
@@ -122,7 +126,8 @@ One line: `!d ab12-42 <question><sep><answer>. Decided by Ana (because cheap to 
 known) on 2026-12-30. Verdict request Zk3x_9aQ, round 2.` The question of a note stays as the note has it. Everything
 that comes from Verdict goes through `VerdictDecisionText.Inert`: control and invisible characters are replaced, and
 characters that could start a tag, person, link, marker, attribute, URL, HTML or formatting become ones that look alike
-(`＃`, `＠`, `(`). As a second guard `CreatesNothing` compares what the app's parsers find in the edited note with what
+(`＃`, `＠`, `(`). Round brackets in a name, an option or a reason become `‹` and `›`, so that none of them can look like
+the next decider. As a second guard `CreatesNothing` compares what the app's parsers find in the edited note with what
 they find when each text is a plain word; a difference refuses the write. An answer and a question that started in
 Verdict are cut at 500 characters, a reason at 200 and a name at 100, each with `…`; after 20 deciders comes
 `and <n> more`.
@@ -137,7 +142,8 @@ shown. The old text is kept as a history version, and every byte outside the par
 `<root>/verdict-decisions.json` (owner only) records what was taken or dismissed: ids, numbers, times and hashes, no
 text; at most 1000 decisions and 1 MiB, a save drops the oldest. While it can't be read nothing can be taken or
 dismissed, and it is left as it is. It is written after the note. When that fails, the next read knows the paragraph by
-the request at its end and doesn't offer the decision again. It is in the [backup](backup.md).
+the request at its end, also when the record still has the decision it replaced, and doesn't offer the decision again.
+It is in the [backup](backup.md).
 
 ## Limit
 

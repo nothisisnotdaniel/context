@@ -77,6 +77,9 @@
     private bool busy;
     private int request;
 
+    /// <summary>True once the first read is there, also when it brought nothing to show.</summary>
+    internal bool Loaded { get; private set; }
+
     /// <summary>The marker token of the one question to show (<c>ab12-1234</c>), or <c>null</c> for all decisions.</summary>
     [Parameter]
     public string? Key { get; set; }
@@ -121,6 +124,7 @@
         if (mine == request && !Disposed)
         {
             inbox = read;
+            Loaded = true;
         }
     }
 
