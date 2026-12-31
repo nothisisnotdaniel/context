@@ -326,7 +326,8 @@ public sealed class DecisionPanelTests : IDisposable
         VerdictFiles.Make(data.VerdictFolder!);
         IRenderedComponent<DecisionPanel> cut = await Shown(Database);
         await Choose(cut, 1);
-        Assert.Empty(cut.FindAll(".verdict-status, .verdict-blocker-note, .verdict-options"));
+        Assert.Empty(cut.FindAll(".verdict-blocker-note, .verdict-options"));
+        Assert.Empty(cut.Find(".verdict-status[role=status]").TextContent);
 
         await StaleClick.ClickAsync(cut, "button.verdict-send");
 

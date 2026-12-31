@@ -9,7 +9,8 @@ is no schedule and no CLI command, and nothing deletes an old backup.
 
 Every regular file under the data folder's real path, dot folders included (`.attachments/`, `.history/`,
 `.templates/`, `.themes/`), whatever its type. Each file is copied byte for byte; entry names are relative paths with
-`/`. Sealed notes (`.ctxs`) are copied as they are: nothing opens them and the key store is not asked. Left out
+`/`. Sealed notes (`.ctxs`) are copied as they are: nothing opens them and the key store is not asked.
+`verdict-sent.json`, the record of the questions sent to Verdict (job 1136, [verdict.md](verdict.md)), goes in. Left out
 (`GraphBackup.IsExcluded`, names compared ignoring case):
 
 - in the root: `calendar-link.txt` and `calendar-link.ics` (the link is a bearer secret), `context.db` and

@@ -15,6 +15,11 @@
         <h2 class="cut" title="@Heading">@Heading</h2>
         <button type="button" class="close" aria-label="Close" title="Close" @onclick="() => OnClose.InvokeAsync()"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
     </div>
+    @if (refused is { } lost && !RowShown(lost.Label))
+    {
+        @* The row went with the reload (the question was decided, its note is gone), so the refusal shows up here. *@
+        <p class="red verdict-refusal" role="alert">Question @lost.Label: @lost.Text</p>
+    }
     @if (!Valid)
     {
         <p class="red" role="status">Type /decisions [tag].</p>
@@ -281,6 +286,11 @@
             await Load();
         }
     }
+
+    // Whether a row with this label is in the list with its Verdict line, which then shows the refusal itself.
+    private bool RowShown(string label) =>
+        view is { Kind: not (DecisionsViewKind.IndexUnreadable or DecisionsViewKind.InvalidTag) } shown
+        && standings.ContainsKey(label) && shown.Questions.Take(MaxRows).Any(q => q.Label == label);
 
     private void Toggle((string Note, int Line) key)
     {

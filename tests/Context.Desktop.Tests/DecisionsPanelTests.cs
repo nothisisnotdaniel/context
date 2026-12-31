@@ -1,4 +1,5 @@
 using System.Reflection;
+using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components.Web;
 
@@ -548,7 +549,7 @@ public sealed class DecisionsPanelTests : IDisposable
         data.WriteNote("Plan", "?d ab12-42 Which *database*,\nfor now?\n\n- SQLite\n  - + small\n\n?d not numbered\n");
         IRenderedComponent<DecisionsPanel> cut = await Questions(2);
         Assert.Equal("Send to Verdict: Question 42", Assert.Single(cut.FindAll("button.verdict-send")).GetAttribute("aria-label"));
-        Assert.Empty(cut.FindAll(".verdict-status"));
+        Assert.Empty(cut.Find(".verdict-status[role=status]").TextContent);
 
         await StaleClick.ClickAsync(cut, "button.verdict-send");
 
@@ -588,17 +589,89 @@ public sealed class DecisionsPanelTests : IDisposable
 
         await StaleClick.ClickAsync(cut, "button.verdict-send[aria-label$='42']");
 
-        // The row of a decided question goes with the reload; its refusal is then no longer in the list.
-        if (text == DesktopActions.VerdictNoteChangedText)
+        // The row of a decided question goes with the reload; its refusal then shows above the list, naming it.
+        bool stays = text == DesktopActions.VerdictNoteChangedText;
+        cut.WaitForAssertion(() =>
         {
-            cut.WaitForAssertion(() => Assert.Equal(text, cut.Find(".verdict-refusal").TextContent), Wait);
+            Assert.Equal(stays ? 2 : 1, cut.FindAll(".question-rows > li").Count);
+            IElement refusal = Assert.Single(cut.FindAll(".verdict-refusal[role=alert]"));
+            Assert.Equal(stays ? text : "Question 42: " + text, refusal.TextContent);
+            Assert.Equal(stays, refusal.Closest(".question-rows") is not null);
+        }, Wait);
+        Assert.Empty(VerdictFiles.Intake(data.VerdictFolder!));
+    }
+
+    // 1136 AC-6, AC-8: the refusal shows too when its question was the only one, so the list is empty after it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Send_FromRow_LastRowGone_RefusalShows(bool decided)
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        data.WriteNote("Plan", "?d ab12-42 one?\n");
+        IRenderedComponent<DecisionsPanel> cut = await Questions(1);
+        if (decided)
+        {
+            data.WriteNote("Plan", "!d ab12-42 one? yes\n");
         }
         else
         {
-            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".question-rows > li")), Wait);
+            File.Delete(Path.Combine(data.Root, "Plan.md"));
         }
 
+        await StaleClick.ClickAsync(cut, "button.verdict-send");
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Single(cut.FindAll(".no-questions"));
+            Assert.Equal(
+                "Question 42: " + DesktopActions.VerdictQuestionNotOpenText,
+                Assert.Single(cut.FindAll(".verdict-refusal[role=alert]")).TextContent);
+        }, Wait);
         Assert.Empty(VerdictFiles.Intake(data.VerdictFolder!));
+    }
+
+    // 1136: after a send with the keyboard the status, which replaces the button, takes the focus; a refused send and
+    // one with the mouse move nothing.
+    [Theory]
+    [InlineData(true, 0, 1)]
+    [InlineData(true, 1, 0)]
+    [InlineData(false, 0, 0)]
+    public async Task Send_FromRow_Focus(bool sent, int clicks, int focused)
+    {
+        if (sent)
+        {
+            VerdictFiles.Make(data.VerdictFolder!);
+        }
+
+        data.WriteNote("Plan", "?d ab12-42 one?\n");
+        IRenderedComponent<DecisionsPanel> cut = await Questions(1);
+
+        await StaleClick.ClickAsync(cut, "button.verdict-send", new MouseEventArgs { Detail = clicks });
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(sent ? "Sent, waiting for Verdict" : string.Empty, cut.Find(".verdict-status").TextContent);
+            Assert.Equal(sent ? 0 : 1, cut.FindAll(".verdict-refusal").Count);
+        }, Wait);
+        await cut.InvokeAsync(() => { });
+        Assert.Equal("-1", cut.Find(".verdict-status").GetAttribute("tabindex"));
+        Assert.Equal(focused, data.JsCalls().Count(i => i.Identifier == "Blazor._internal.domWrapper.focus"));
+    }
+
+    // 1136: the row's grey status is readable on the page in light, dark and Cream (whose middle column has its own
+    // colours).
+    [Theory]
+    [InlineData(":root")]
+    [InlineData(":root[data-theme=\"dark\"]")]
+    [InlineData(":root[data-theme=\"cream\"] .dialog")]
+    public void RowStatus_HasContrast(string theme)
+    {
+        Assert.Contains("color: var(--grey);", ThemeContrastCssTests.Body(".question-rows .verdict-status"), StringComparison.Ordinal);
+        string body = ThemeContrastCssTests.Body(theme);
+        double ratio = ThemeContrastCssTests.Contrast(
+            ThemeContrastCssTests.Var(body, "--grey"), ThemeContrastCssTests.Var(body, "--background"));
+        Assert.True(ratio >= 4.5, theme + " " + ratio);
     }
 
     // 1136 AC-3, AC-5, AC-6, AC-12: the row's status text and button for each state; the note's title in the file is

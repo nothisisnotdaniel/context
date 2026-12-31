@@ -125,7 +125,10 @@ internal sealed record VerdictStatus
         }
     }
 
-    /// <summary>The status in <paramref name="bytes"/>, the file of <paramref name="stem"/>, or <c>null</c> when it isn't strictly of the format.</summary>
+    /// <summary>
+    /// The status in <paramref name="bytes"/>, the file of <paramref name="stem"/>, or <c>null</c> when it isn't strictly
+    /// of the format.
+    /// </summary>
     internal static VerdictStatus? Parse(byte[] bytes, string stem)
     {
         try

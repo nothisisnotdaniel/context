@@ -3,13 +3,11 @@
    (DesktopText.VerdictStatusText); the panel around it sends and gives the refusal back. *@
 
 <div class="verdict-line">
-    @if (Status.Length > 0)
-    {
-        <span class="verdict-status" role="status">@Status</span>
-    }
+    @* Always in the page, also empty: a screen reader only announces a change in a status it already knows. *@
+    <span class="verdict-status" role="status" tabindex="-1" @ref="statusElement">@Status</span>
     @if (CanSend)
     {
-        <button type="button" class="verdict-send" aria-label="Send to Verdict: @Label" disabled="@Sending" @onclick="() => OnSend.InvokeAsync()">Send to Verdict</button>
+        <button type="button" class="verdict-send" aria-label="Send to Verdict: @Label" disabled="@Sending" @onclick="Send">Send to Verdict</button>
     }
     @if (Refusal is string refusal)
     {
@@ -18,6 +16,11 @@
 </div>
 
 @code {
+    private ElementReference statusElement;
+
+    // The question sent with the keyboard whose status takes the focus once the button is gone.
+    private string? focusAfter;
+
     /// <summary>The status (<see cref="DesktopText.VerdictStatusText"/>); empty when the question was never sent.</summary>
     [Parameter, EditorRequired]
     public string Status { get; set; } = string.Empty;
@@ -40,4 +43,37 @@
 
     [Parameter]
     public EventCallback OnSend { get; set; }
+
+    // A click made with the keyboard counts no mouse clicks (Detail 0). With the mouse the focus stays where it is.
+    private Task Send(MouseEventArgs e)
+    {
+        focusAfter = e.Detail == 0 ? Label : null;
+        return OnSend.InvokeAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusAfter is null || Sending)
+        {
+            return;
+        }
+
+        if (Refusal is not null || focusAfter != Label)
+        {
+            focusAfter = null;
+        }
+        else if (!CanSend)
+        {
+            // The button that had the focus is gone; without this a keyboard user starts again at the top of the page.
+            focusAfter = null;
+            try
+            {
+                await statusElement.FocusAsync(preventScroll: true);
+            }
+            catch (Exception e) when (e is Microsoft.JSInterop.JSException or Microsoft.JSInterop.JSDisconnectedException or TaskCanceledException)
+            {
+                // The line left the page meanwhile; there is nothing to focus.
+            }
+        }
+    }
 }

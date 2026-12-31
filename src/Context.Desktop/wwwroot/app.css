@@ -1640,12 +1640,27 @@ input[type="password"]:disabled {
     align-items: baseline;
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 8px;
+    row-gap: 4px;
+}
+
+/* Not a column gap: the status is in the page while it is empty too, and takes no room then. */
+.verdict-line > :not(:empty):not(:last-child) {
+    margin-right: 8px;
 }
 
 .question-rows .verdict-line {
     flex-basis: 100%;
     padding-left: 24px;
+}
+
+/* Grey, so that it doesn't read like one more option of the question. */
+.question-rows .verdict-status {
+    color: var(--grey);
+}
+
+.question-rows .verdict-send {
+    font-size: 0.85em;
+    padding: 0 8px;
 }
 
 /* Job 1125: Verdict's decision screen (the package's decision.css, linked before this file) in Context's colours. Every
