@@ -15,6 +15,19 @@ public sealed class AppointmentPanelTests : IDisposable
 
     private const string CloseButton = "section.appointment-page.page > .panel-bar button.close";
 
+    // The parts of the page whose order Before checks.
+    private const string PanelBar = ".appointment-page .panel-bar";
+
+    private const string Topics = ".appointment-page section.topics";
+
+    private const string MeetingTodos = ".appointment-page > section.meeting-todos";
+
+    private const string NotesHeading = ".appointment-page > h3";
+
+    private const string NotesList = ".appointment-page ul.appointment-notes";
+
+    private const string CreateLink = ".appointment-page button.create-note-link";
+
     private const string NotADatabase = "this is not a database, just some text that fills the header....";
 
     private const string ThreeHeadings =
@@ -101,12 +114,10 @@ public sealed class AppointmentPanelTests : IDisposable
         IElement heading = Assert.Single(cut.FindAll(".appointment-page > h3"));
         Assert.Equal("Notes", heading.TextContent);
         IElement list = cut.Find(".appointment-page ul.appointment-notes");
-        IElement bar = cut.Find(".appointment-page .panel-bar");
-        IElement todos = cut.Find(".appointment-page > section.meeting-todos");
-        Assert.True(Before(bar, heading));
-        Assert.True(Before(heading, list));
-        Assert.True(Before(bar, todos));
-        Assert.True(Before(todos, heading));
+        Assert.True(await Before(cut, PanelBar, NotesHeading));
+        Assert.True(await Before(cut, NotesHeading, NotesList));
+        Assert.True(await Before(cut, PanelBar, MeetingTodos));
+        Assert.True(await Before(cut, MeetingTodos, NotesHeading));
         Assert.False(string.IsNullOrEmpty(heading.Id));
         Assert.Equal(heading.Id, list.GetAttribute("aria-labelledby"));
     }
@@ -123,7 +134,7 @@ public sealed class AppointmentPanelTests : IDisposable
 
         IElement heading = Assert.Single(cut.FindAll(".appointment-page > h3"));
         Assert.Equal("Notes", heading.TextContent);
-        Assert.True(Before(heading, cut.Find(".appointment-page button.create-note-link")));
+        Assert.True(await Before(cut, NotesHeading, CreateLink));
     }
 
     // 219 AC-4: with no related note and nothing to create from (no appointment of the day has the title), the heading
@@ -144,7 +155,7 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.Equal("No related notes.", line.TextContent);
         IElement heading = Assert.Single(cut.FindAll(".appointment-page > h3"));
         Assert.Equal("Notes", heading.TextContent);
-        Assert.True(Before(heading, line));
+        Assert.True(await Before(cut, NotesHeading, ".appointment-page p.grey"));
     }
 
     // 697 AC-6: the page shows the day as one grey subtitle right after its bar; the subtitle has no grey class, so
@@ -185,7 +196,7 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.Equal("Can't read the related notes.", line.TextContent);
         IElement heading = Assert.Single(cut.FindAll(".appointment-page > h3"));
         Assert.Equal("Notes", heading.TextContent);
-        Assert.True(Before(heading, line));
+        Assert.True(await Before(cut, NotesHeading, ".appointment-page p.red"));
     }
 
     // 219 AC-6: the heading rule exists and uses no colour literal.
@@ -464,7 +475,7 @@ public sealed class AppointmentPanelTests : IDisposable
         IElement link = Assert.Single(cut.FindAll(".appointment-page button.create-note-link"));
         Assert.Equal("Create a new note", link.TextContent);
         Assert.Equal("button", link.GetAttribute("type"));
-        Assert.True(Before(cut.Find(".appointment-page ul.appointment-notes"), link));
+        Assert.True(await Before(cut, NotesList, CreateLink));
         Assert.Empty(cut.FindAll(".appointment-page > p.grey"));
         Assert.Empty(cut.FindAll(".appointment-page .create-note-entry"));
     }
@@ -547,7 +558,7 @@ public sealed class AppointmentPanelTests : IDisposable
             cut.FindAll(".appointment-page .create-note-entry > *").Select(e => e.ClassName ?? string.Empty).ToArray());
         Assert.Equal("Create note", cut.Find(".create-note-entry button.create-note-confirm").TextContent);
         Assert.Equal("Cancel", cut.Find(".create-note-entry button.create-note-cancel").TextContent);
-        Assert.True(Before(cut.Find(".appointment-page button.create-note-link"), cut.Find(".appointment-page .create-note-entry")));
+        Assert.True(await Before(cut, CreateLink, ".appointment-page .create-note-entry"));
         Assert.Equal(before, FileSnapshot.Take(data.Root, ".desktop"));
 
         await Click(cut, () => cut.Find(".create-note-entry button.create-note-confirm"));
@@ -735,7 +746,7 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.Equal("appointment-topics-heading", section.GetAttribute("aria-labelledby"));
         Assert.Equal("Topics", section.QuerySelector("h3")!.TextContent);
         Assert.Equal(["Anna: budget", "anna: hiring", "Bob: travel"], TopicRows(cut));
-        Assert.True(Before(section, cut.Find("#appointment-notes-heading")));
+        Assert.True(await Before(cut, Topics, "#appointment-notes-heading"));
 
         await TickFirstTopic(cut);
         await ConfirmBudget(cut);
@@ -860,21 +871,25 @@ public sealed class AppointmentPanelTests : IDisposable
         return cut;
     }
 
-    // True when a and b are children of the same element and a comes first. bUnit wraps found elements and re-finds
-    // them after each render, so both are unwrapped to the DOM nodes of one render; a's parent is read once and b's
-    // parent must be that same node. Each index among the parent's element children (no text nodes) is found by node
-    // identity, never by markup, so two siblings with the same markup can't be mixed up.
-    private static bool Before(IElement a, IElement b)
-    {
-        IElement first = Raw(a);
-        IElement second = Raw(b);
-        IElement parent = first.ParentElement!;
-        Assert.Same(parent, second.ParentElement);
-        IElement[] children = parent.Children.ToArray();
-        int firstIndex = Array.FindIndex(children, c => ReferenceEquals(c, first));
-        int secondIndex = Array.FindIndex(children, c => ReferenceEquals(c, second));
-        return firstIndex >= 0 && secondIndex >= 0 && firstIndex < secondIndex;
-    }
+    // True when the elements the selectors a and b find are children of the same element and a's comes first. Every
+    // render parses the markup into new DOM nodes, so both are found and compared in one dispatcher call: no render
+    // can come in between, and both are nodes of one tree. It takes selectors, as an element found earlier may be of
+    // an older tree. a's parent is read once and b's parent must be that same node. Each index among the parent's
+    // element children (no text nodes) is found by node identity, never by markup, so two siblings with the same
+    // markup can't be mixed up.
+    private static Task<bool> Before<T>(IRenderedComponent<T> cut, string a, string b)
+        where T : IComponent =>
+        cut.InvokeAsync(() =>
+        {
+            IElement first = Raw(cut.Find(a));
+            IElement second = Raw(cut.Find(b));
+            IElement parent = first.ParentElement!;
+            Assert.Same(parent, second.ParentElement);
+            IElement[] children = parent.Children.ToArray();
+            int firstIndex = Array.FindIndex(children, c => ReferenceEquals(c, first));
+            int secondIndex = Array.FindIndex(children, c => ReferenceEquals(c, second));
+            return firstIndex >= 0 && secondIndex >= 0 && firstIndex < secondIndex;
+        });
 
     // The DOM node a bUnit wrapper stands for right now (the element itself when it isn't wrapped).
     private static IElement Raw(IElement element) =>
@@ -907,8 +922,8 @@ public sealed class AppointmentPanelTests : IDisposable
         }, Wait);
 
     // ".appointment-page shows no Loading… and contains section.meeting-todos with its h3 Todos": both of the page's own
-    // Task.Run loads (the related notes and MeetingTodosPanel's appointments) have rendered, so no later render can
-    // change the markup an assertion reads.
+    // Task.Run loads (the related notes and MeetingTodosPanel's appointments) have rendered, so no later one changes
+    // the page's markup. The window may still render again and give the same markup new DOM nodes (see Before).
     private static void WaitForPage(IRenderedComponent<Main> cut) =>
         cut.WaitForAssertion(() =>
         {
@@ -1209,8 +1224,8 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.False(string.IsNullOrEmpty(heading.Id));
         Assert.Equal(heading.Id, section.GetAttribute("aria-labelledby"));
         Assert.Equal(heading.Id, section.QuerySelector("ul")!.GetAttribute("aria-labelledby"));
-        Assert.True(Before(cut.Find(".appointment-page .panel-bar"), section));
-        Assert.True(Before(section, cut.Find(".appointment-page section.topics")));
+        Assert.True(await Before(cut, PanelBar, ".appointment-page section.appointment-people"));
+        Assert.True(await Before(cut, ".appointment-page section.appointment-people", Topics));
         Assert.Equal(
             [("Ann Lee", "Ann Lee", "Organizer"), ("Bob", "Bob", "Required"), ("Cy", "Cy", "Required"), ("Dee", "Dee", "Optional")],
             PeopleRows(cut));
@@ -1405,7 +1420,7 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.Equal(heading.Id, section.GetAttribute("aria-labelledby"));
         Assert.Equal(heading.Id, section.QuerySelector("ul.series-notes")!.GetAttribute("aria-labelledby"));
         Assert.Single(cut.FindAll(".appointment-page > h3"));
-        Assert.True(Before(section, cut.Find(".appointment-page > section.meeting-todos")));
+        Assert.True(await Before(cut, ".appointment-page > section.series-history", MeetingTodos));
         Assert.Equal(["2026-11-12", "2026-11-05", "2026-10-29"], SeriesRows(cut));
         foreach (IElement button in cut.FindAll(".appointment-page button.series-note"))
         {

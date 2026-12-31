@@ -139,7 +139,8 @@ public sealed class SplitActionsTests : IDisposable
         TodoItem todo = Assert.Single(before.Todos);
         data.Actions!.BeforeWrite = () => throw new InvalidOperationException("test");
 
-        ActionResult thrown = await (splitThrows ? data.Actions.SetSplit(Layout) : data.Actions.CompleteTodo(todo)).WaitAsync(Wait);
+        Task<ActionResult> throwing = splitThrows ? data.Actions.SetSplit(Layout) : data.Actions.CompleteTodo(todo);
+        ActionResult thrown = await throwing.WaitAsync(Wait);
 
         Assert.Equal((ActionKind.Failed, DesktopActions.FailedText), (thrown.Kind, thrown.Text));
         data.Actions.BeforeWrite = null;

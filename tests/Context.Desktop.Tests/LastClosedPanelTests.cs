@@ -87,7 +87,8 @@ public sealed class LastClosedPanelTests : IDisposable
             await data.State.ReloadsSettled().WaitAsync(Wait);
             Assert.False(cut.Instance.SplitSaved);
 
-            Task tick = StaleClick.ChangeAsync(cut, "li.note-todo input[type=checkbox]", new ChangeEventArgs { Value = true });
+            ChangeEventArgs ticked = new ChangeEventArgs { Value = true };
+            Task tick = StaleClick.ChangeAsync(cut, "li.note-todo input[type=checkbox]", ticked);
             // The dispatcher runs its work in order, so after this empty call the tick has reached its action.
             await cut.InvokeAsync(() => { });
             Assert.NotEqual(DesktopActions.BusyText, data.StatusBar.Shown.Message.Text);
