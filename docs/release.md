@@ -29,9 +29,10 @@ the strong-name signing, the hang timeout or a timing test.
   GitHub Packages needs a token for reading too. It comes from the environment variable
   `NuGetPackageSourceCredentials_github` (`Username=<name>;Password=<token>`) and is in no file: on a developer's machine
   a `read:packages` token (README, Building Context), in both workflows `github.token` with `packages: read`, in the
-  `env:` of the restore steps only. A command that runs the repository's code after it uses `--no-restore` or
-  `--no-build`. One setup step by hand: the package's settings, `Manage Actions access`, must give the Context
-  repository read access.
+  `env:` of the restore steps only. In `release.yml` that token can also write (`contents: write`, for the release), so
+  its three restore steps hold more than reading needs; it goes only to GitHub, and only the released code runs there.
+  A command that runs the repository's code after it uses `--no-restore` or `--no-build`. One setup step by hand: the
+  package's settings, `Manage Actions access`, must give the Context repository read access.
 - **Security pin (job 591):** NuGetAudit stays on at its default level and no advisory is suppressed
   (`PackageLockTests` fails on any `NuGetAudit*` setting or `NU1903` in a warning list). `Context.Desktop.Tests`
   pins `Microsoft.Extensions.Validation` 10.0.16 directly (GHSA-rqwp-67g9-2w53: bunit 2.13.3 brings 10.0.13);

@@ -57,10 +57,11 @@ internal enum DecisionAnswerKind
 /// <summary>An open question as its note has it (job 1125): where it is, its text and its options.</summary>
 internal sealed record DecisionQuestion
 {
-    public DecisionQuestion(ParsedDecision marker, DecisionOptions options)
+    public DecisionQuestion(ParsedDecision marker, string asked, DecisionOptionPlaces places)
     {
         Marker = marker;
-        Options = options;
+        Asked = asked;
+        Places = places;
     }
 
     /// <summary>Returns only the type name: the texts are raw note text.</summary>
@@ -69,12 +70,26 @@ internal sealed record DecisionQuestion
     /// <summary>The question's marker and paragraph.</summary>
     public ParsedDecision Marker { get; }
 
-    /// <summary>Its options, in note order.</summary>
-    public DecisionOptions Options { get; }
+    /// <summary>The question's whole raw text, never cut, its lines joined with one space.</summary>
+    public string Asked { get; }
 
-    /// <summary>Whether <paramref name="other"/> asks the same with the same options, wherever it stands.</summary>
+    /// <summary>Where its options stand, with their whole raw texts.</summary>
+    public DecisionOptionPlaces Places { get; }
+
+    /// <summary>Its options, in note order.</summary>
+    public DecisionOptions Options => Places.Options;
+
+    /// <summary>
+    /// Whether <paramref name="other"/> asks the same with the same options, wherever it stands. The question and the
+    /// option texts are compared whole, since a decision writes them whole; only whitespace makes no difference.
+    /// </summary>
     public bool SameAs(DecisionQuestion other) =>
-        string.Equals(Marker.Text, other.Marker.Text, StringComparison.Ordinal) && DecisionAnswer.SameOptions(Options, other.Options);
+        SameText(Asked, other.Asked)
+        && DecisionAnswer.SameOptions(Options, other.Options)
+        && Places.Texts.Zip(other.Places.Texts).All(p => SameText(p.First, p.Second));
+
+    private static bool SameText(string one, string other) =>
+        string.Equals(TagParser.CollapseWhitespace(one), TagParser.CollapseWhitespace(other), StringComparison.Ordinal);
 }
 
 /// <summary>
@@ -96,7 +111,20 @@ internal static class DecisionAnswer
         ParsedDecision? marker = DecisionParser.MayHaveMarker(markdown)
             ? DecisionParser.Parse(markdown).FirstOrDefault(d => Matches(d, prefix, number))
             : null;
-        return marker is null ? null : new DecisionQuestion(marker, DecisionOptions.Read(markdown, [marker.Line])[0]);
+        return marker is null
+            ? null
+            : new DecisionQuestion(marker, Asked(markdown, marker), DecisionOptions.Locate(markdown, marker.Line));
+    }
+
+    // The question's paragraph after its marker, its lines joined with one space.
+    private static string Asked(string markdown, ParsedDecision marker)
+    {
+        List<(int Start, string Line)> lines = DecisionParser.Lines(markdown);
+        int first = marker.Line - 1;
+        int end = DecisionParser.ParagraphEnd(lines, first);
+        List<string> parts = [lines[first].Line[(marker.MarkerEnd - lines[first].Start)..]];
+        parts.AddRange(lines.Skip(first + 1).Take(end - first - 1).Select(l => l.Line));
+        return string.Join(' ', parts.Select(p => p.Trim()).Where(p => p.Length > 0));
     }
 
     /// <summary>
@@ -115,7 +143,7 @@ internal static class DecisionAnswer
         string answer = NoLongerNeeded;
         if (option is int chosen)
         {
-            IReadOnlyList<string> texts = DecisionOptions.Locate(markdown, question.Marker.Line).Texts;
+            IReadOnlyList<string> texts = question.Places.Texts;
             if (chosen < 0 || chosen >= texts.Count)
             {
                 return (DecisionAnswerKind.NoOption, null);
@@ -136,11 +164,8 @@ internal static class DecisionAnswer
 
         List<(int Start, string Line)> lines = DecisionParser.Lines(markdown);
         ParsedDecision marker = question.Marker;
-        int first = marker.Line - 1;
-        int end = DecisionParser.ParagraphEnd(lines, first);
-        List<string> parts = [lines[first].Line[(marker.MarkerEnd - lines[first].Start)..]];
-        parts.AddRange(lines.Skip(first + 1).Take(end - first - 1).Select(l => l.Line));
-        string asked = string.Join(' ', parts.Select(p => p.Trim()).Where(p => p.Length > 0));
+        int end = DecisionParser.ParagraphEnd(lines, marker.Line - 1);
+        string asked = question.Asked;
         string separator = asked[^1] is '?' or '!' or '.' or ':' ? " " : ": ";
         string token = markdown[(marker.MarkerIndex + DecisionParser.OpenMarker.Length)..marker.MarkerEnd];
         string written = $"{DecisionParser.Marker}{token} {asked}{separator}{answer}{(why.Length > 0 ? ", because " + why : string.Empty)}";
@@ -188,7 +213,7 @@ internal static class DecisionAnswer
             return (DecisionAnswerKind.TooLong, null);
         }
 
-        DecisionOptionPlaces places = DecisionOptions.Locate(markdown, question.Marker.Line);
+        DecisionOptionPlaces places = question.Places;
         if (places.Items >= DecisionOptions.MaxOptions)
         {
             return (DecisionAnswerKind.TooManyOptions, null);

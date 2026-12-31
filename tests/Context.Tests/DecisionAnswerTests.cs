@@ -89,6 +89,23 @@ public sealed class DecisionAnswerTests
         Assert.Equal($"!d ab12-42 {question}: {option}\n- {option}\n", Decide($"?d ab12-42 {question}\n- {option}\n", 0).Text);
     }
 
+    // AC-14: a change past the length the page shows is a change too, since the whole text is written; one of whitespace
+    // or of the lines around the question is not.
+    [Theory]
+    [InlineData("?d ab12-42 {q}\n- {o}\n", true)]
+    [InlineData("# Plan\n\n?d ab12-42 {q}\n-   {o}\n", true)]
+    [InlineData("?d ab12-42 {q}x\n- {o}\n", false)]
+    [InlineData("?d ab12-42 {q}\n- {o}x\n", false)]
+    public void SameAs_ComparesWholeTexts(string changed, bool same)
+    {
+        string question = new('q', DecisionParser.MaxTextLength + 50);
+        string option = new('o', DecisionOptions.MaxTextLength + 50);
+        DecisionQuestion Read(string note) => DecisionAnswer.Find(
+            note.Replace("{q}", question, StringComparison.Ordinal).Replace("{o}", option, StringComparison.Ordinal), "ab12", 42)!;
+
+        Assert.Equal(same, Read("?d ab12-42 {q}\n- {o}\n").SameAs(Read(changed)));
+    }
+
     // AC-19: what the parsers and the screen clean stays raw in the note.
     [Fact]
     public void Decide_KeepsHiddenCharactersRaw()

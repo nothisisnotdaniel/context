@@ -1686,6 +1686,14 @@ input[type="password"]:disabled {
     min-width: 0;
 }
 
+/* The package cuts the question and the option titles to one line; they are read here to decide, so they wrap. */
+.decision-screen .decision-title.truncate,
+.decision-screen .option-name.truncate {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
 /* What was typed for a question that is no longer open. */
 .question-typed dd {
     margin: 0 0 8px;

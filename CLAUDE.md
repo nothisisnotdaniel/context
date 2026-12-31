@@ -53,15 +53,16 @@ Every factory agent reads this file before working on Context. Keep it short and
   builds `net10.0` too, for macOS and every test), self-contained and unpackaged (see
   [docs/release.md](docs/release.md)). `Verdict.DecisionUi` 0.2.0 (FSL-1.1-ALv2, from GitHub Packages; the screen of
   an open question, record 750), `Context.Desktop` only: restoring it needs a `read:packages` token in the environment
-  ([README.md](README.md), Building Context); changes to that screen are made in Verdict. Editor bundle: `src/Context.Desktop/editor/` is an npm project (exact versions in
-  `package.json`, `package-lock.json`; ProseMirror + prosemirror-markdown/markdown-it, esbuild; licenses in
-  `THIRD-PARTY-LICENSES.txt`, update it when a package changes). After changing `editor/src/*`, run
-  `cd src/Context.Desktop/editor && npm install && npm run build` (Node from `brew install node`) and commit the
-  rebuilt `wwwroot/editor/editor.js` and `editor.css`, and `wwwroot/mermaid/mermaid-frame.js` (the build's second
-  bundle, `mermaid` 12.3.0 MIT, from `src/mermaid-frame.js`; `THIRD-PARTY-LICENSES.txt` has a second part for it that
-  lists every package with bytes in that bundle, nested copies included, so regenerate that part when `mermaid`
-  changes); `dotnet build` and `dotnet test` never need Node. `node_modules` is ignored and `editor/**` is excluded
-  from the C# project. What the editor bundle does is in [docs/desktop-editor.md](docs/desktop-editor.md).
+  ([README.md](README.md), Building Context); changes to that screen are made in Verdict.
+  Editor bundle: `src/Context.Desktop/editor/` is an npm project (exact versions in `package.json`, `package-lock.json`;
+  ProseMirror + prosemirror-markdown/markdown-it, esbuild; licenses in `THIRD-PARTY-LICENSES.txt`, update it when a
+  package changes). After changing `editor/src/*`, run `cd src/Context.Desktop/editor && npm install && npm run build`
+  (Node from `brew install node`) and commit the rebuilt `wwwroot/editor/editor.js` and `editor.css`, and
+  `wwwroot/mermaid/mermaid-frame.js` (the build's second bundle, `mermaid` 12.3.0 MIT, from `src/mermaid-frame.js`;
+  `THIRD-PARTY-LICENSES.txt` has a second part for it that lists every package with bytes in that bundle, nested copies
+  included, so regenerate that part when `mermaid` changes); `dotnet build` and `dotnet test` never need Node.
+  `node_modules` is ignored and `editor/**` is excluded from the C# project. What the editor bundle does is in
+  [docs/desktop-editor.md](docs/desktop-editor.md).
 - **Build:** `dotnet build` (must stay at 0 warnings)
 - **Test command:** `dotnet test`
 - **Run:** `dotnet run --project src/Context -- help` (command line; any `Cli` command after `--`),

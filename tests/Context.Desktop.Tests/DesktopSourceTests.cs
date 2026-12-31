@@ -321,8 +321,10 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("https:", html, StringComparison.OrdinalIgnoreCase);
     }
 
+    private const string WrappedTitles = ".decision-screen .decision-title.truncate,.decision-screen .option-name.truncate";
+
     // 1125 AC-7: the build serves the decision screen's stylesheet from the restored package, and no source of the app
-    // holds a copy of it or of the screen's markup: app.css only sets tokens and three small corrections.
+    // holds a copy of it or of the screen's markup: app.css only sets tokens and four small corrections.
     [Fact]
     public void DecisionScreen_ServedFromPackage_NotCopied()
     {
@@ -337,10 +339,30 @@ public sealed class DesktopSourceTests
             f => Assert.DoesNotMatch("option-card|option-radio|suggest-form|verdict-box|pro-con-", Read(root, f)));
         Assert.Contains("<DecisionScreen ", Read(root, "src/Context.Desktop/DecisionPanel.razor"), StringComparison.Ordinal);
         Assert.Equal(
-            [".decision-screen", ".decision-screen h2", ".decision-screen .input,.decision-screen .textarea", ".decision-screen .option-card"],
+            [
+                ".decision-screen", ".decision-screen h2", ".decision-screen .input,.decision-screen .textarea",
+                ".decision-screen .option-card", WrappedTitles,
+            ],
             CssRules(Read(root, "src/Context.Desktop/wwwroot/app.css"))
                 .Where(r => r.Selector.Contains(".decision-screen", StringComparison.Ordinal))
                 .Select(r => Regex.Replace(r.Selector.Trim(), ",\\s+", ",")));
+    }
+
+    // 1125 AC-1: the package cuts the question and the option titles to one line; app.css wraps both, so that they can be
+    // read whole. The selector has more classes than the package's rule, which must still be the one it overrides.
+    [Fact]
+    public void DecisionScreen_QuestionAndOptionTitlesWrap()
+    {
+        Assert.Contains(
+            CssRules(File.ReadAllText(DecisionCss())),
+            r => r.Selector.Trim() == ".decision-screen .truncate" && r.Body.Contains("nowrap", StringComparison.Ordinal));
+
+        string body = Assert.Single(
+            CssRules(Read(RepoFiles.Root(), "src/Context.Desktop/wwwroot/app.css")),
+            r => Regex.Replace(r.Selector.Trim(), ",\\s+", ",") == WrappedTitles).Body;
+        Assert.Matches(@"white-space:\s*normal;", body);
+        Assert.Matches(@"overflow:\s*visible;", body);
+        Assert.Matches(@"overflow-wrap:\s*anywhere;", body);
     }
 
     // 1125 AC-17: every colour token of the package's stylesheet, and the shadows made of one, is set on the screen from
