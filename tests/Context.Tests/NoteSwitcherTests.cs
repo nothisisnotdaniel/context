@@ -102,4 +102,36 @@ public sealed class NoteSwitcherTests
     {
         Assert.Empty(NoteSwitcher.Match(None, ["Gone"], ["Gone"], ""));
     }
+
+    // Job 1156 AC-10: the pages stand after the recent and pinned notes and before the others, by the same match rule; a
+    // note and a page of the same name are two rows.
+    [Fact]
+    public void MatchWithPages_Order()
+    {
+        string[] names = ["Alpha", "Beta", "Todos", "Zeta"];
+        string[] pages = ["People", "Todos", "Done log"];
+
+        Assert.Equal(
+            ["Zeta", "Beta", "People*", "Todos*", "Done log*", "Alpha", "Todos"],
+            Rows(NoteSwitcher.MatchWithPages(names, ["Zeta"], ["Beta"], pages, "")));
+        Assert.Equal(["Todos*", "Done log*", "Todos"], Rows(NoteSwitcher.MatchWithPages(names, [], [], pages, "do")));
+        Assert.Equal(["Todos*", "Todos"], Rows(NoteSwitcher.MatchWithPages(names, [], [], pages, " TOD ")));
+        Assert.Empty(NoteSwitcher.MatchWithPages(names, [], [], pages, "xyz"));
+    }
+
+    // Job 1156 AC-10: the cap cuts notes, never pages, and without pages the rows are the notes as before.
+    [Fact]
+    public void MatchWithPages_CapCutsNotesOnly()
+    {
+        string[] names = Enumerable.Range(1, 60).Select(i => $"N{i:00}").ToArray();
+        string[] pages = ["Notes page", "Nine"];
+
+        IReadOnlyList<SwitcherRow> rows = NoteSwitcher.MatchWithPages(names, names, None, pages, "n");
+
+        Assert.Equal(NoteSwitcher.MaxRows, rows.Count(r => !r.IsPage));
+        Assert.Equal(pages, rows.Where(r => r.IsPage).Select(r => r.Name));
+        Assert.Equal(NoteSwitcher.Match(names, ["N07"], None, "0"), NoteSwitcher.MatchWithPages(names, ["N07"], None, None, "0").Select(r => r.Name));
+    }
+
+    private static string[] Rows(IReadOnlyList<SwitcherRow> rows) => rows.Select(r => r.IsPage ? r.Name + "*" : r.Name).ToArray();
 }

@@ -390,12 +390,7 @@ public sealed class PageHistoryTests : IDisposable
         Assert.Equal(1, data.Outlook.MailCalls);
 
         using ManualResetEventSlim release = new ManualResetEventSlim();
-        int writes = 0;
-        data.Actions!.BeforeWrite = () =>
-        {
-            Interlocked.Increment(ref writes);
-            Assert.True(release.Wait(Wait));
-        };
+        data.Actions!.BeforeWrite = () => Assert.True(release.Wait(Wait));
         Task accept = ClickAsync(cut, "button.digest-accept");
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("button.digest-accept[disabled]").Count), Wait);
         await StepAsync(cut, Forward, -1, "Beta");
@@ -404,7 +399,8 @@ public sealed class PageHistoryTests : IDisposable
         release.Set();
         await accept.WaitAsync(Wait);
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("button.digest-accept:not([disabled])")), Wait);
-        Assert.Equal(1, Volatile.Read(ref writes));
+        // Accepted once; the steps themselves only save the shown page (job 1156).
+        Assert.Single(data.Todos!.List());
     }
 
     // AC-16: a dialog opened while a step still reads the scroll place stops the step, also one to the other pane.
@@ -970,7 +966,7 @@ public sealed class PageHistoryTests : IDisposable
         await ShowsAsync(cut, -1, ".decision-panel");
         await StaleClick.ChangeAsync(cut, "input.verdict-reason", Typed("zebra7reason"));
         await OpenNote(cut, js, "Beta");
-        SortedDictionary<string, string> files = FileSnapshot.Take(data.Root, "context.db", "recent.json");
+        SortedDictionary<string, string> files = LayoutSnapshot.Take(cut, data.Root, "context.db", "recent.json");
 
         await StepAsync(cut, Back, -1, ".decision-panel");
         await StepAsync(cut, Back, -1, ".decisions-panel");
@@ -978,7 +974,7 @@ public sealed class PageHistoryTests : IDisposable
         await StepAsync(cut, Back, -1, ".search-panel");
         await StepAsync(cut, Forward, -1, ".glossary-panel");
 
-        Assert.Equal(files, FileSnapshot.Take(data.Root, "context.db", "recent.json"));
+        Assert.Equal(files, LayoutSnapshot.Take(cut, data.Root, "context.db", "recent.json"));
         foreach (string path in Directory.EnumerateFiles(data.Root, "*", SearchOption.AllDirectories))
         {
             using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

@@ -50,6 +50,28 @@ internal static class NoteSwitcher
         return rows;
     }
 
+    /// <summary>
+    /// The rows of the Split view list (job 1156): the notes as <see cref="Match"/> gives them, with the matching
+    /// <paramref name="pages"/> after the recent and pinned notes. Those that contain the trimmed query as one run come
+    /// first, else they keep their order. <see cref="MaxRows"/> counts the notes only, so no page is ever cut.
+    /// </summary>
+    public static IReadOnlyList<SwitcherRow> MatchWithPages(
+        IReadOnlyList<string> names, IReadOnlyList<string> recent, IReadOnlyList<string> pinned, IReadOnlyList<string> pages, string query)
+    {
+        string trimmed = query.Trim();
+        string letters = string.Concat(trimmed.Where(c => !char.IsWhiteSpace(c)));
+        IReadOnlyList<string> notes = Match(names, recent, pinned, query);
+        HashSet<string> first = new(recent.Concat(pinned), StringComparer.Ordinal);
+        List<SwitcherRow> rows = notes.TakeWhile(first.Contains).Select(name => new SwitcherRow(name, isPage: false)).ToList();
+        int top = rows.Count;
+        rows.AddRange(pages
+            .Where(name => IsMatch(name, letters))
+            .OrderBy(name => name.Contains(trimmed, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .Select(name => new SwitcherRow(name, isPage: true)));
+        rows.AddRange(notes.Skip(top).Select(name => new SwitcherRow(name, isPage: false)));
+        return rows;
+    }
+
     // True when every character of letters appears in name in order, each compared ignoring case (ordinal).
     private static bool IsMatch(string name, string letters)
     {
@@ -64,4 +86,22 @@ internal static class NoteSwitcher
 
         return next == letters.Length;
     }
+}
+
+/// <summary>One row of the quick switcher: a note, or in the Split view list also a page (job 1156).</summary>
+internal readonly record struct SwitcherRow
+{
+    public SwitcherRow(string name, bool isPage)
+    {
+        Name = name;
+        IsPage = isPage;
+    }
+
+    /// <summary>The note's full name or the page's title.</summary>
+    public string Name { get; }
+
+    public bool IsPage { get; }
+
+    /// <summary>The type name only, so no note name ends up in a log by accident.</summary>
+    public override string ToString() => nameof(SwitcherRow);
 }

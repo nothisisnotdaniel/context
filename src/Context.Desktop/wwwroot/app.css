@@ -3078,7 +3078,8 @@ ul.search-pop-hits .line {
     min-width: 0;
 }
 
-.switcher-row .locked {
+.switcher-row .locked,
+.switcher-row .is-page {
     flex: none;
 }
 
@@ -3277,6 +3278,8 @@ ul.search-pop-hits .line {
 .graph-row .graph-name {
     flex: none;
     font-weight: 600;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 
 .graph-row .graph-folder {
@@ -3416,15 +3419,17 @@ ul.search-pop-hits .line {
     padding: 0;
 }
 
+/* Job 1156: in a narrow pane the row's buttons move below the name or the rename field as a group. */
 .settings-panel .theme-row {
     align-items: center;
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     padding: 2px 0;
 }
 
 .settings-panel .theme-row .theme-name {
-    flex: 1 1 auto;
+    flex: 1 1 160px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3433,6 +3438,15 @@ ul.search-pop-hits .line {
 
 .settings-panel .theme-row .theme-rename-field {
     flex: 1 1 200px;
+    min-width: 0;
+}
+
+.settings-panel .theme-row-buttons {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: 100%;
 }
 
 .settings-panel .theme-tools {
@@ -3460,6 +3474,7 @@ ul.search-pop-hits .line {
 
 .settings-panel .theme-name-field {
     margin-right: 6px;
+    max-width: 100%;
     width: 240px;
 }
 
@@ -3472,7 +3487,7 @@ ul.search-pop-hits .line {
 .settings-panel .theme-card-colours {
     display: grid;
     gap: 6px 16px;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
     margin: 8px 0;
 }
 
@@ -3498,6 +3513,7 @@ ul.search-pop-hits .line {
 
 .settings-panel .theme-editor-buttons {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: 8px;
 }
@@ -3713,7 +3729,7 @@ ul.search-pop-hits .line {
     flex: 1 0 180px;
     flex-direction: column;
     max-width: 280px;
-    min-width: 0;
+    min-width: 180px;
     padding: 8px;
 }
 
@@ -4359,7 +4375,8 @@ ul.search-pop-hits mark {
 .triage-item {
     align-items: baseline;
     display: flex;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 0 10px;
     margin: 8px 0 2px;
     min-width: 0;
 }
@@ -4369,7 +4386,9 @@ ul.search-pop-hits mark {
     font-variant-numeric: tabular-nums;
 }
 
+/* Job 1156: in a narrow pane the text moves below its time stamp. */
 .triage-item .text {
+    flex: 1 1 180px;
     min-width: 0;
     overflow-wrap: anywhere;
 }
@@ -4391,8 +4410,9 @@ ul.search-pop-hits mark {
     border-color: var(--accent-strong);
 }
 
+/* Job 1156: 120px, so in a narrow pane a field moves below the one before it instead of being squeezed. */
 .triage-form input {
-    flex: 1 1 0;
+    flex: 1 1 120px;
     min-width: 0;
 }
 

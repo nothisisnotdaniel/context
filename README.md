@@ -190,6 +190,10 @@ must appear in that order, ignoring case (`mtg` finds `Meeting notes`). Recently
 notes, then the rest. Up and Down pick a note, Enter opens it, Esc closes the box. A name that matches no note offers
 `Create "<name>"`, which creates the note and opens it.
 
+The same box opens from `Split view` in the top bar. There it also offers pages, such as Todos, Search or Settings,
+each marked `page`; the one you pick opens to the right of your note. After a restart Context brings back both sides with
+their notes and pages, or the page that was open alone. Pages come back fresh, without your search text or filters.
+
 ### Saving
 
 The desktop app saves the open note by itself one second after you stop typing; the line under the note says

@@ -18,6 +18,10 @@ public abstract class PageComponent : StateComponent
     [Parameter]
     public PageSlot? Slot { get; set; }
 
+    /// <summary>Job 1156: the page came back beside the active pane, so it doesn't take the focus as it opens.</summary>
+    [Parameter]
+    public bool Quiet { get; set; }
+
     /// <summary>Whether the first load has ended, so a render now shows its result.</summary>
     protected abstract bool PageLoaded { get; }
 

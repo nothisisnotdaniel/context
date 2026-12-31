@@ -135,7 +135,7 @@ public sealed class OnThisDayPanelTests : IDisposable
         WriteNotes(7);
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await OpenPageAsync();
-        SortedDictionary<string, string> before = Files();
+        SortedDictionary<string, string> before = LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
         Assert.Empty(cut.FindAll("section.on-this-day"));
         Assert.Single(cut.FindAll(".page"));
@@ -147,7 +147,7 @@ public sealed class OnThisDayPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
         Assert.Empty(cut.FindAll("section.on-this-day-panel"));
         Assert.Single(js.Calls("ContextEditor.mount"));
-        Assert.Equal(before, Files());
+        Assert.Equal(before, LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, RecentNotesStore.FileName));
     }
 
     // AC-13: with unsaved changes that can't be saved, a row asks through the discard dialog first.

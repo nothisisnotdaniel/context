@@ -1519,7 +1519,9 @@ public sealed class SettingsPanelTests : IDisposable
         await WaitForTheme(c => c == "[\"system\"]");
         Assert.Empty(cut.FindAll("div.theme-editor"));
         Assert.False(Directory.Exists(Path.Combine(data.Root, ThemeStore.FolderName)));
-        Assert.False(File.Exists(SettingsPath));
+        // Only the open Settings page is saved (job 1156).
+        LayoutSnapshot.WaitSaved(cut);
+        Assert.Equal("{}", LayoutSnapshot.Settings(data.Root));
     }
 
     // 579 AC-7: leaving Settings while the editor previews colours puts the saved theme back.

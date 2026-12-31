@@ -340,6 +340,10 @@
     [Parameter]
     public EventCallback OnMenuOpen { get; set; }
 
+    /// <summary>Job 1156: the note came back at start beside the active pane, so its editor mounts without the focus.</summary>
+    [Parameter]
+    public bool Quiet { get; set; }
+
     /// <summary>Gives the More actions pill the focus after the next render in which it is enabled.</summary>
     public void FocusMenuButton() => pageMenu?.FocusMenuButton();
 
@@ -994,13 +998,16 @@
 
         if (mounted)
         {
-            try
+            if (!Quiet)
             {
-                await Interop.FocusAsync(host);
-            }
-            catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
-            {
-                // The editor is mounted and works; it only didn't take the focus.
+                try
+                {
+                    await Interop.FocusAsync(host);
+                }
+                catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+                {
+                    // The editor is mounted and works; it only didn't take the focus.
+                }
             }
 
             CloseFirstRow();

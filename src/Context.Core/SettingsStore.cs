@@ -371,6 +371,12 @@ internal sealed class SettingsStore
     private const string DividerKey = "divider";
     private const string LeftKey = "left";
     private const string RightKey = "right";
+    private const string LeftPagesKey = "leftPages";
+    private const string RightPagesKey = "rightPages";
+    private const string PagesKey = "pages";
+    private const string PageKey = "page";
+    private const string SubjectKey = "subject";
+    private const string DayKey = "day";
     private const string WidthKey = "width";
     private const string CollapsedKey = "collapsed";
     private const string KeyBindingsKey = "keyBindings";
@@ -965,26 +971,33 @@ internal sealed class SettingsStore
     }
 
     /// <summary>
-    /// The saved split view (job 806): <c>"split":{"left":"&lt;name&gt;","right":"&lt;name&gt;","divider":N}</c>. A
-    /// missing file or key, a value that isn't an object, or a missing, empty, non-string or equal pair of names gives
-    /// null; a <c>divider</c> that isn't an integer in bounds gives <see cref="SplitLayout.Default"/>. Throws
-    /// <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object.
+    /// The saved layout (jobs 806 and 1156, see <see cref="SplitLayout"/>). A missing file or key, or a value that isn't an
+    /// object, gives null; a <c>divider</c> that isn't an integer in bounds gives <see cref="SplitLayout.Default"/>. Without
+    /// a pages property it takes two different non-empty names, as older versions wrote them. With one, a name or page that
+    /// is missing, malformed or already in the left pane is left out, so a pane may come back empty; null when all are.
+    /// Throws <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object.
     /// </summary>
     public SplitLayout? ReadSplit() => SplitOf(ReadRoot());
 
     /// <summary>
-    /// Writes <c>"split":{"left":"&lt;name&gt;","right":"&lt;name&gt;","divider":N}</c>, or removes the key when
-    /// <paramref name="layout"/> is null, keeping every other property. Throws <see cref="ArgumentException"/>
-    /// (nothing read or written) for an empty or equal pair of names, otherwise like <see cref="SaveSidebars"/>.
+    /// Writes <paramref name="layout"/> as <c>"split"</c>, or removes the key when it is null, keeping every other property.
+    /// Throws <see cref="ArgumentException"/> (nothing read or written) for an empty name, a pane with neither a note nor a
+    /// page, or the same note in both panes, otherwise like <see cref="SaveSidebars"/>.
     /// </summary>
     public void SaveSplit(SplitLayout? layout)
     {
-        if (layout is not null && (layout.Left.Length == 0 || layout.Right.Length == 0))
+        if (layout is not null && (layout.Left?.Length == 0 || layout.Right?.Length == 0))
         {
             throw new ArgumentException("A pane's note name is empty.", nameof(layout));
         }
 
-        if (layout is not null && string.Equals(layout.Left, layout.Right, StringComparison.OrdinalIgnoreCase))
+        if (layout is not null
+            && ((layout.Left is null && layout.LeftPages.Count == 0) || (layout.IsSplit && layout.Right is null && layout.RightPages.Count == 0)))
+        {
+            throw new ArgumentException("A pane shows nothing.", nameof(layout));
+        }
+
+        if (layout is { Left: not null } && string.Equals(layout.Left, layout.Right, StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException("Both panes show the same note.", nameof(layout));
         }
@@ -997,12 +1010,7 @@ internal sealed class SettingsStore
         }
         else
         {
-            document[SplitKey] = new JsonObject
-            {
-                [LeftKey] = layout.Left,
-                [RightKey] = layout.Right,
-                [DividerKey] = layout.Divider,
-            };
+            document[SplitKey] = SplitNode(layout);
         }
 
         Write(document);
@@ -1686,8 +1694,64 @@ internal sealed class SettingsStore
         return folded;
     }
 
-    // The stored split; null unless it is an object with two different non-empty string names. A divider that isn't an
-    // integer in bounds gets the default.
+    private static JsonObject SplitNode(SplitLayout layout)
+    {
+        JsonObject section = [];
+        if (!layout.IsSplit)
+        {
+            section[PagesKey] = PagesNode(layout.LeftPages);
+            return section;
+        }
+
+        if (layout.Left is { } left)
+        {
+            section[LeftKey] = left;
+        }
+
+        if (layout.Right is { } right)
+        {
+            section[RightKey] = right;
+        }
+
+        section[DividerKey] = layout.Divider;
+        if (layout.LeftPages.Count > 0)
+        {
+            section[LeftPagesKey] = PagesNode(layout.LeftPages);
+        }
+
+        if (layout.RightPages.Count > 0)
+        {
+            section[RightPagesKey] = PagesNode(layout.RightPages);
+        }
+
+        return section;
+    }
+
+    // Each page as {"page":"<word>"}, with "subject" and "day" where it has them.
+    private static JsonArray PagesNode(IReadOnlyList<SplitPage> pages)
+    {
+        JsonArray array = [];
+        foreach (SplitPage page in pages)
+        {
+            JsonObject entry = new JsonObject { [PageKey] = page.Word };
+            if (page.Subject is { } subject)
+            {
+                entry[SubjectKey] = subject;
+            }
+
+            if (page.Day is { } day)
+            {
+                entry[DayKey] = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
+
+            array.Add(entry);
+        }
+
+        return array;
+    }
+
+    // The stored layout; null unless it is an object with something to show. Without a pages property only two different
+    // non-empty string names count, as before job 1156. A divider that isn't an integer in bounds gets the default.
     private static SplitLayout? SplitOf(JsonObject document)
     {
         if (!document.TryGetPropertyValue(SplitKey, out JsonNode? node) || node is not JsonObject section)
@@ -1697,14 +1761,49 @@ internal sealed class SettingsStore
 
         string? left = section.TryGetPropertyValue(LeftKey, out JsonNode? leftNode) ? StringOf(leftNode) : null;
         string? right = section.TryGetPropertyValue(RightKey, out JsonNode? rightNode) ? StringOf(rightNode) : null;
-        if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right)
-            || string.Equals(left, right, StringComparison.OrdinalIgnoreCase))
+        left = string.IsNullOrEmpty(left) ? null : left;
+        right = string.IsNullOrEmpty(right) || string.Equals(left, right, StringComparison.OrdinalIgnoreCase) ? null : right;
+        IReadOnlyList<SplitPage> leftPages = PagesOf(section, LeftPagesKey);
+        IReadOnlyList<SplitPage> rightPages = PagesOf(section, RightPagesKey).Where(p => !leftPages.Contains(p)).ToList();
+        bool paged = section.ContainsKey(LeftPagesKey) || section.ContainsKey(RightPagesKey);
+        if ((left is not null && right is not null) || (paged && (left ?? right) is not null) || leftPages.Count > 0 || rightPages.Count > 0)
+        {
+            int divider = IntOf(section, DividerKey) is { } stored && SplitLayout.IsDivider(stored) ? stored : SplitLayout.Default;
+            return new SplitLayout(left, leftPages, right, rightPages, divider);
+        }
+
+        IReadOnlyList<SplitPage> alone = PagesOf(section, PagesKey);
+        return alone.Count == 0 ? null : SplitLayout.Alone(alone);
+    }
+
+    // A pane's stored pages; whatever isn't a well-formed known page is ignored, and so is one over the pane's most.
+    private static IReadOnlyList<SplitPage> PagesOf(JsonObject section, string key) =>
+        section.TryGetPropertyValue(key, out JsonNode? node) && node is JsonArray array
+            ? SplitPage.InPane(array.Select(PageOf).OfType<SplitPage>())
+            : [];
+
+    private static SplitPage? PageOf(JsonNode? node)
+    {
+        if (node is not JsonObject entry)
         {
             return null;
         }
 
-        int divider = IntOf(section, DividerKey) is { } stored && SplitLayout.IsDivider(stored) ? stored : SplitLayout.Default;
-        return new SplitLayout(left, right, divider);
+        try
+        {
+            string? word = entry.TryGetPropertyValue(PageKey, out JsonNode? wordNode) ? StringOf(wordNode) : null;
+            string? subject = entry.TryGetPropertyValue(SubjectKey, out JsonNode? subjectNode) ? StringOf(subjectNode) : null;
+            string? dayText = entry.TryGetPropertyValue(DayKey, out JsonNode? dayNode) ? StringOf(dayNode) : null;
+            DateOnly? day = DateOnly.TryParseExact(dayText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly parsed)
+                ? parsed
+                : null;
+            return SplitPage.Of(word, subject, day);
+        }
+        catch (InvalidOperationException)
+        {
+            // Half a surrogate pair in a text.
+            return null;
+        }
     }
 
     // The stored key bindings; every entry that isn't a known id with a well-formed, unreserved string is ignored.

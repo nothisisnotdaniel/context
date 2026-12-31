@@ -1,6 +1,6 @@
 # 755 Pages come back after a restart, without search text or filters
 
-Status: accepted
+Status: done (backlog item #886, job 1156)
 From: Context #886, 2026-12-31
 
 ## Context

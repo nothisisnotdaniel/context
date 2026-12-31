@@ -35,6 +35,10 @@ public sealed class QuickSwitcherTests : IDisposable
         Assert.Equal("Note name", input.GetAttribute("aria-label"));
         Assert.Equal("Type a note name", input.GetAttribute("placeholder"));
         Assert.Equal("listbox", cut.Find(".switcher ul").GetAttribute("role"));
+        // 1156 AC-10: pages stand only in the Split view list.
+        Assert.Equal("Notes", cut.Find(".switcher ul").GetAttribute("aria-label"));
+        Assert.Equal("Plan", Assert.Single(cut.FindAll(".switcher-row")).QuerySelector(".name")!.TextContent);
+        Assert.Empty(cut.FindAll(".is-page"));
         AssertFocused<QuickSwitcher>(cut, "input");
     }
 

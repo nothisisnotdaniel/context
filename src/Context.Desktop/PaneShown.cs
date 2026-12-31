@@ -6,6 +6,33 @@ namespace Context;
 /// </summary>
 internal sealed record PaneShown
 {
+    // The stored word of each page (job 1156); Page's own names and numbers never reach the disk.
+    private static readonly IReadOnlyDictionary<Page, string> Words = new Dictionary<Page, string>
+    {
+        [Page.Triage] = SplitPage.Triage,
+        [Page.People] = SplitPage.People,
+        [Page.Tags] = SplitPage.Tags,
+        [Page.Settings] = SplitPage.Settings,
+        [Page.Appointment] = SplitPage.Appointment,
+        [Page.Board] = SplitPage.Board,
+        [Page.Search] = SplitPage.Search,
+        [Page.MailDigest] = SplitPage.MailDigest,
+        [Page.Journal] = SplitPage.Journal,
+        [Page.Done] = SplitPage.Done,
+        [Page.Todos] = SplitPage.Todos,
+        [Page.Glossary] = SplitPage.Glossary,
+        [Page.Decisions] = SplitPage.Decisions,
+        [Page.Decide] = SplitPage.Question,
+        [Page.OnThisDay] = SplitPage.OnThisDay,
+    };
+
+    /// <summary>The pages the Split view list offers (job 1156), in its order: all that need no subject, by title.</summary>
+    internal static readonly IReadOnlyList<(string Title, PaneShown Shown)> Offered = new[]
+    {
+        SplitPage.Triage, SplitPage.People, SplitPage.Tags, SplitPage.Settings, SplitPage.Search, SplitPage.MailDigest, SplitPage.Journal,
+        SplitPage.Done, SplitPage.Todos, SplitPage.Glossary, SplitPage.Decisions, SplitPage.OnThisDay, SplitPage.Review, SplitPage.Similar,
+    }.Select(word => Fresh([SplitPage.Of(word)!])).Select(shown => (TitleOf(shown), shown)).ToList();
+
     /// <summary>The note, also the one under a page; null while none is open.</summary>
     public string? Note { get; init; }
 
@@ -74,6 +101,39 @@ internal sealed record PaneShown
             Appointment = view.AppointmentShown,
             Glossary = view.GlossaryShown,
         };
+
+    /// <summary>The stored word of a page (job 1156); null for <see cref="Page.None"/>.</summary>
+    public static string? WordOf(Page page) => Words.GetValueOrDefault(page);
+
+    /// <summary>Saved or picked pages of one pane as they come up (job 1156): fresh, without a text, filter or note.</summary>
+    public static PaneShown Fresh(IReadOnlyList<SplitPage> pages)
+    {
+        PaneShown shown = new PaneShown();
+        foreach (SplitPage saved in pages)
+        {
+            shown = saved.Word switch
+            {
+                SplitPage.Review => shown with { Review = true },
+                SplitPage.Tag => shown with { Tag = saved.Subject },
+                SplitPage.Similar => shown with { Similar = true },
+                SplitPage.Board => shown with { Page = Page.Board, Board = saved.Subject },
+                SplitPage.Appointment => shown with { Page = Page.Appointment, Appointment = (saved.Subject!, saved.Day!.Value) },
+                SplitPage.Question => shown with { Page = Page.Decide, Question = saved.Subject },
+                SplitPage.Search => shown with { Page = Page.Search, Search = string.Empty },
+                SplitPage.Decisions => shown with { Page = Page.Decisions, Decisions = string.Empty },
+                _ => shown with { Page = Words.First(w => w.Value == saved.Word).Key },
+            };
+        }
+
+        return shown;
+    }
+
+    private static string TitleOf(PaneShown shown)
+    {
+        PaneView pane = new PaneView();
+        shown.ApplyTo(pane);
+        return pane.Title!;
+    }
 
     /// <summary>
     /// Whether <paramref name="other"/> is the same stop: the same note, or the same page with the same subject. The text

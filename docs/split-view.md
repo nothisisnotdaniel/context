@@ -2,7 +2,8 @@
 
 Job 806 (story #729, decision record [729](decisions/729-split-view.md)): two panes side by side in the desktop app.
 Job 1144 (story #731, decision record [753](decisions/753-split-view-pages-in-panes.md)): a page opens in one pane, and
-Cmd+click (Ctrl+click outside macOS) opens in the other one.
+Cmd+click (Ctrl+click outside macOS) opens in the other one. Job 1156 (backlog item #886, decision record
+[755](decisions/755-pages-come-back-after-a-restart.md)): the pages come back after a restart.
 
 ## Opening and closing
 
@@ -12,6 +13,11 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
   note it creates (`SwitchCreate`) goes through `Main.OpenSplit`: the open note moves to the left pane and the pick
   opens in the right pane, which becomes active, 50/50. Picking the open note only focuses it. Esc or a click
   outside (`CloseSwitcher`) splits nothing and saves nothing.
+- That list also offers the pages that need no subject (`PaneShown.Offered`), each row marked `page`: Inbox triage,
+  People, Tags, Settings, Search, Mail digest, Journal, Done log, Todos, Glossary, Decisions, On this day, Week review
+  and Similar notes. A picked page (`SwitchToPage`, `OpenSplitPage`) opens fresh in the right pane, once the open note's
+  unsaved text is saved; when that save fails, nothing splits. Week review or Similar notes that already stand above
+  the open note are not opened twice: nothing splits, and the note takes the focus.
 - Each pane has `button.pane-close` (`Close pane`) in its `.pane-head`. `Main.ClosePane` makes that pane active,
   saves its unsaved text first (`KeptUnsaved`; when the save fails `Discard changes to <name>?` asks, and Discard
   closes it through `pendingPaneClose`), then `ShowNote(null)` collapses the split: the pane goes with its page, and
@@ -117,26 +123,46 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
 
 ## The saved layout
 
-- `settings.json` holds `"split":{"left":"<name>","right":"<name>","divider":N}` (`SplitLayout` in Core,
-  `SettingsStore.ReadSplit`/`SaveSplit`; every other property kept, null removes it). `SaveSplit` refuses an empty
-  name or the same note twice (names compared ignoring case). `ReadSplit` gives null for a missing or malformed
-  split and the default divider 50 for one out of bounds or not a whole number.
-- Only notes are saved, also those a page covers; while a pane has no note, no split is saved.
+- `settings.json` holds `"split":{"left":"<name>","right":"<name>","divider":N,"leftPages":[…],"rightPages":[…]}`
+  (`SplitLayout` in Core, `SettingsStore.ReadSplit`/`SaveSplit`; every other property kept, null removes it). A pane
+  without a note has no name, one without a page no pages property, so a split of two notes looks as it did before
+  job 1156. Without a split only the open pages are saved, as `"split":{"pages":[…]}`; a note alone is not saved.
+- A page is `{"page":"<word>"}` (`SplitPage`, whose words are fixed and not the names of `Page`). A board, a tag panel,
+  an appointment and a question also have `"subject"`, an appointment `"day":"yyyy-MM-dd"`. The order is the page, then
+  Week review, the tag panel and Similar notes.
+- What is typed or chosen in a page is never saved: no search text or date, filter, chosen tag or form. A Find result
+  is not saved either: its pane keeps its note, and one with nothing else is left out. The Journal is saved without the
+  page it was opened over.
+- `SaveSplit` refuses an empty name, a pane with neither a note nor a page, and the same note twice (names compared
+  ignoring case). `ReadSplit` never trusts the file: an unknown page, a subject that is missing, malformed or over 500
+  characters, more than one page with its three panels in a pane, and a page the left pane has already are left out; a
+  divider out of bounds or not a whole number becomes 50; null when nothing is left.
 - `SplitWatch` (renders nothing) runs after each render of `Main` and calls `Main.SaveSplitAsync` once whenever the
-  split shown (`CurrentSplit()`) differs from the one the last save settled (`splitSettled`): split opened, a pane's
-  note changed, a rename or move of a shown note, the divider moved (once at the end of a drag), a pane closed
-  (saves null). `SaveSplitAsync` writes through `DesktopActions.SetSplit` (no refresh) and writes again when the
-  split changed meanwhile. A refused or failed save shows red `Can't save the split view.` in the status bar and
-  keeps the split for the session; the next change tries again.
+  layout shown (`CurrentSplit()`) differs from the one the last save settled (`splitSettled`): split opened, a pane's
+  note or page changed, a rename or move of a shown note, the divider moved (once at the end of a drag), a pane or the
+  last page closed (saves null when a note alone is left). `SaveSplitAsync` writes through `DesktopActions.SetSplit` (no
+  refresh) and writes again when the layout changed meanwhile. `SetSplit` is never `Busy`: it waits for an action that
+  runs, and an action started meanwhile waits for it. A refused or failed save shows red `Can't save the split view.`
+  in the status bar and keeps the layout for the session; the next change tries again.
 - At start (`TakeSplit`, once the first snapshot is there and before today's start note is offered,
-  `DesktopState.SplitSetting`, which never throws): both notes exist (`Snapshot.Notes` or `Snapshot.Sensitive`)
-  → the split comes back with the left pane active and the saved divider, and the start note is not opened; one
-  exists → it opens as the single page and the saved split becomes null; neither → the start is the same as
-  without a saved split (the stale value stays in the file).
+  `DesktopState.SplitSetting`, which never throws) each pane gets its pages and its note, if that exists
+  (`Snapshot.Notes` or `Snapshot.Sensitive`). Both panes have something → the split comes back with the left pane active
+  and the saved divider, and the start note is not opened; one has → it is the single pane, and that is saved; neither
+  → the start is the same as without a saved layout (the stale value stays in the file). A page whose board, appointment
+  or question is gone shows its own empty or closed state. Coming back writes nothing by itself, not to the recent notes
+  either, and the inactive pane takes no focus (`PaneView.Quiet`).
+- Pages that come back alone get today's start note under them (`PutUnder`), so closing them shows it. While a page
+  that came back still shows (`RestoredShown`), the automatic briefing doesn't take its place: the status bar says
+  `Today's briefing is ready: …`.
+
+## Narrow panes
+
+- From 280 to 479px, Settings, Search and Triage scroll only down: rows wrap and their buttons and fields move below. A
+  board keeps its columns side by side, at least 180px each, and only `.board-columns` scrolls sideways. The rules in
+  `app.css` are plain flex wrapping; `container-type` on a pane would keep Settings' and Triage's confirmations inside
+  it, and they cover the whole window.
 
 ## Known limits
 
 - A drop or paste into the inactive pane without a press first acts on the active note.
-- Pages are not saved: after a restart both panes show their notes. The trails and
-  what pages keep for Back and Forward are gone too.
-- A save that runs into another action gets `Busy` and shows the red line; the next change saves again.
+- After a restart pages come back fresh, and the trails and what pages keep for Back and Forward are gone.

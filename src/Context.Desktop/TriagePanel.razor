@@ -194,7 +194,7 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender || focusPanel)
+        if ((firstRender && !Quiet) || focusPanel)
         {
             focusPanel = false;
             await panel.FocusAsync();

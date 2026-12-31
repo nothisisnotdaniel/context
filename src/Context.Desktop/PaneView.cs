@@ -77,6 +77,12 @@ internal sealed class PaneView
 
     public int GlossaryRequest { get; set; }
 
+    /// <summary>
+    /// Job 1156: the pane came back at start beside the active one, so its page and its editor don't take the focus as
+    /// they load, which would make the pane active; ends when the pane becomes active.
+    /// </summary>
+    public bool Quiet { get; set; }
+
     /// <summary>The scroll top the pane gets after the next render (its note's editor stayed mounted).</summary>
     public double? RegionScroll { get; set; }
 
@@ -137,6 +143,34 @@ internal sealed class PaneView
         _ when SimilarShown => "Similar notes",
         _ => null,
     };
+
+    /// <summary>
+    /// Job 1156: what of the pane is saved: its page and panels with their subject, without any typed text or filter, so no
+    /// Find result, no chosen tag of the Tags page and nothing the journal hides.
+    /// </summary>
+    public IReadOnlyList<SplitPage> SavedPages()
+    {
+        if (!Covered)
+        {
+            return [];
+        }
+
+        string? word = PaneShown.WordOf(Page);
+        SplitPage?[] pages =
+        [
+            Page switch
+            {
+                Page.Board => SplitPage.Of(word, BoardShown),
+                Page.Appointment => SplitPage.Of(word, AppointmentShown?.Title, AppointmentShown?.Day),
+                Page.Decide => SplitPage.Of(word, QuestionShown),
+                _ => SplitPage.Of(word),
+            },
+            ReviewShown && PanelsShown ? SplitPage.Of(SplitPage.Review) : null,
+            PanelsShown && Page != Page.Tags ? SplitPage.Of(SplitPage.Tag, TagShown) : null,
+            SimilarShown && PanelsShown ? SplitPage.Of(SplitPage.Similar) : null,
+        ];
+        return SplitPage.InPane(pages.OfType<SplitPage>());
+    }
 
     /// <summary>
     /// Whether this pane's page is the one <paramref name="view"/> has or returns to as <paramref name="page"/>: most

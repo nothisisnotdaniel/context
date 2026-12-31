@@ -40,7 +40,7 @@ public sealed class SimilarPanelTests : IDisposable
         data.WriteNote("Kappa", Words("p", 16) + " " + Words("k", 4));
         data.WriteNote("Sigma", Words("p", 16) + " " + Words("g", 4));
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        SortedDictionary<string, string> before = Files();
+        SortedDictionary<string, string> before = LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
         await ShowAsync(cut);
 
@@ -60,7 +60,7 @@ public sealed class SimilarPanelTests : IDisposable
         Assert.Equal("Keep Budget plan", row.QuerySelector("button.keep-first")!.TextContent);
         Assert.Equal("Keep budget plans", row.QuerySelector("button.keep-second")!.TextContent);
         Assert.All(cut.FindAll(".similar-panel button"), b => Assert.Equal("button", b.GetAttribute("type")));
-        Assert.Equal(before, Files());
+        Assert.Equal(before, LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, RecentNotesStore.FileName));
 
         await StaleClick.ClickAsync(cut, ".similar-panel button.close");
 
@@ -169,13 +169,13 @@ public sealed class SimilarPanelTests : IDisposable
 
         await StaleClick.ClickAsync(cut, ".similar-panel button.close");
         File.WriteAllText(Path.Combine(data.Root, TagIndex.FileName), NotADatabase);
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        SortedDictionary<string, string> before = LayoutSnapshot.Take(cut, data.Root);
 
         await ShowAsync(cut);
 
         cut.WaitForAssertion(() => Assert.Equal("Can't read the notes index.", cut.Find(".similar-panel p[role=status]").TextContent), Wait);
         Assert.True(cut.Find(".similar-panel p[role=status]").ClassList.Contains("red"));
-        Assert.Equal(before, FileSnapshot.Take(data.Root));
+        Assert.Equal(before, LayoutSnapshot.Take(cut, data.Root));
     }
 
     // AC-5: a Keep button asks with the count of notes whose links change (focus on Cancel); Cancel writes nothing.
