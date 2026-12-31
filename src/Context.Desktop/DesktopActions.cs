@@ -112,11 +112,18 @@ internal sealed record ActionResult
 
     internal NoteInfo? RelocatedNote { get; init; }
     internal IReadOnlyList<string> RecoveryFiles { get; init; } = [];
+
+    /// <summary>Recovery files on disk whose check could not be done; never among <see cref="RecoveryFiles"/>.</summary>
+    internal IReadOnlyList<string> NotCheckedFiles { get; init; } = [];
+
+    /// <summary>Those of <see cref="RecoveryFiles"/> that may differ from the original.</summary>
+    internal IReadOnlyList<string> ChangedFiles { get; init; } = [];
     internal string? RecoveryFolder { get; init; }
     internal bool HasRecoveryDetails { get; init; }
     internal bool RecoveryFolderNeedsDisclosure => RecoveryFolder is { } folder && DesktopText.OneLine(folder) != folder;
-    internal IReadOnlyList<string> RecoveryPaths => RecoveryFolder is { } folder && (RecoveryFiles.Count == 0 || RecoveryFolderNeedsDisclosure)
-        ? [.. RecoveryFiles, folder] : RecoveryFiles;
+    internal RecoveryPathList RecoveryPaths => new(
+        RecoveryFolder is { } folder && (RecoveryFiles.Count == 0 || RecoveryFolderNeedsDisclosure) ? [.. RecoveryFiles, folder] : RecoveryFiles,
+        NotCheckedFiles, ChangedFiles);
 
     /// <summary>
     /// For a <see cref="DesktopActions.SaveNote"/> that numbered <c>!d</c> or <c>?d</c> markers or turned a <c>?d</c>
@@ -1180,6 +1187,12 @@ internal sealed class DesktopActions
     /// <summary>The red line when a delete fails.</summary>
     public static string DeleteFailedText(string name) => $"Can't delete {name}.";
 
+    /// <summary>
+    /// The red line when the files of a note can't be read before the delete question (job 1148), so nothing is asked.
+    /// </summary>
+    public static string DeleteCaptureFailedText(string name) =>
+        $"Can't prepare {name} for deletion. Nothing was deleted. Close other programs that use the note, then try again.";
+
     /// <summary>The red line when a delete is refused because a read attachment grew while it was being removed.</summary>
     public static string AttachmentChangedDeleteText(string name) => $"Can't delete {name}: an attachment changed while deleting. Nothing was removed.";
 
@@ -1264,32 +1277,58 @@ internal sealed class DesktopActions
         string filesText = literalFiles.Length > 0 ? $"Readable recovery files remain at {string.Join(", ", literalFiles)}. " : string.Empty;
         string disclosure = result.RecoveryFolderNeedsDisclosure || literalFiles.Length < result.RecoveryFiles.Count
             ? "Open Recovery paths for the exact locations. " : string.Empty;
-        return filesText + disclosure;
+        string notChecked = result.NotCheckedFiles.Count > 0 ? NotCheckedFilesText + " " : string.Empty;
+        return filesText + disclosure + notChecked;
     }
 
     private static ActionResult RecoveryFailed(string operation, JournalDirectory.Edit.RecoveryFailure recovery) =>
         Failed(ActionReason.WriteFailed, $"Couldn't {operation}. " + (recovery.EarlierHistory
             ? "An earlier history recovery is still pending." : "Recovery is incomplete.")
-            + RecoveryLocationText(recovery.Locations, recovery.Changed))
-            with { HasRecoveryDetails = true, RecoveryFiles = recovery.Locations };
+            + RecoveryLocationText(new RecoveryPathList(recovery.Locations, recovery.NotChecked, recovery.Changed)))
+            with
+            {
+                HasRecoveryDetails = true, RecoveryFiles = recovery.Locations, NotCheckedFiles = recovery.NotChecked,
+                ChangedFiles = recovery.Changed,
+            };
+
+    private const string NotCheckedFilesText =
+        "Some files couldn't be checked. Open Recovery paths to see them, and look at each one before you delete it.";
 
     // What to look for after an incomplete recovery, and what is safe to remove. Only paths that read as one plain line
     // without bidi controls go into the sentence; the others are named only under Recovery paths. A location can be a
-    // copy (of the bytes a retained file held), so the sentence never calls it the original; when one is known to have
-    // changed, it says that a recovered file may differ from the original.
-    internal static string RecoveryLocationText(IReadOnlyList<string> paths, bool changed = false)
+    // copy (of the bytes a retained file held), so the sentence never calls it the original; one that is known to have
+    // changed is named again as a file that may differ. A file that was not checked is never called recovered.
+    internal static string RecoveryLocationText(RecoveryPathList paths)
     {
-        string[] distinct = paths.Distinct(StringComparer.Ordinal).ToArray();
-        if (distinct.Length == 0)
+        IReadOnlyList<string> distinct = paths.Verified;
+        string notChecked = paths.NotChecked.Count > 0 ? " " + NotCheckedFilesText : string.Empty;
+        if (distinct.Count == 0 && notChecked.Length > 0)
+        {
+            return notChecked;
+        }
+        if (distinct.Count == 0)
         {
             return " No recovery location could be verified. Look for hidden .tmp files next to the note, in its history "
                 + "and attachments folders and at the top of the notes folder, and keep them until you have copied what you need.";
         }
-        string[] literal = distinct.Where(path => DesktopText.NoteName(path) == path).ToArray();
+        string[] literal = distinct.Where(RecoveryPathList.IsLiteral).ToArray();
         string kept = literal.Length > 0 ? $" Recovered files are kept at {string.Join(", ", literal)}." : " Recovered files are kept.";
-        string disclosure = literal.Length < distinct.Length ? " Open Recovery paths for the exact locations." : string.Empty;
-        string differs = changed ? " A recovered file may differ from the original." : string.Empty;
-        return kept + differs + disclosure + " Copy back what you need; delete a kept file only once you have it.";
+        string disclosure = literal.Length < distinct.Count ? " Open Recovery paths for the exact locations." : string.Empty;
+        return kept + disclosure + ChangedFilesText(paths.Changed)
+            + " Copy back what you need; delete a kept file only once you have it." + notChecked;
+    }
+
+    private static string ChangedFilesText(IReadOnlyList<string> changed)
+    {
+        if (changed.Count == 0)
+        {
+            return string.Empty;
+        }
+        string[] literal = changed.Where(RecoveryPathList.IsLiteral).ToArray();
+        string named = literal.Length > 0 ? $" May differ from the original: {string.Join(", ", literal)}." : string.Empty;
+        string marked = literal.Length < changed.Count
+            ? " Recovery paths marks each file that may differ from the original." : string.Empty;
+        return named + marked + " Compare before deleting.";
     }
 
     /// <summary>The red line when a sensitive note must be open for the action.</summary>
@@ -2448,8 +2487,7 @@ internal sealed class DesktopActions
         int versions = 0;
         int thinned = 0;
         int failed = 0;
-        List<string> recoveryFiles = [];
-        bool recoveryChanged = false;
+        List<string> recoveryFiles = [], notCheckedFiles = [], changedFiles = [];
         foreach (ThinnableNote note in history.Notes)
         {
             int removed = 0;
@@ -2461,7 +2499,8 @@ internal sealed class DesktopActions
             catch (JournalDirectory.Edit.RecoveryFailure recovery)
             {
                 recoveryFiles.AddRange(recovery.Locations);
-                recoveryChanged |= recovery.Changed;
+                notCheckedFiles.AddRange(recovery.NotChecked);
+                changedFiles.AddRange(recovery.Changed);
             }
             catch (Exception)
             {
@@ -2474,13 +2513,19 @@ internal sealed class DesktopActions
         }
 
         string text = ThinnedText(versions, thinned);
-        if (recoveryFiles.Count > 0)
+        bool recoveryLeft = recoveryFiles.Count + notCheckedFiles.Count > 0;
+        if (recoveryLeft)
         {
-            text += " " + NotThinnedText(failed) + RecoveryLocationText(recoveryFiles, recoveryChanged);
+            text += " " + NotThinnedText(failed)
+                + RecoveryLocationText(new RecoveryPathList(recoveryFiles, notCheckedFiles, changedFiles));
         }
 
         ActionResult result = new ActionResult(ActionKind.Done, ActionReason.None, text)
-            with { HasRecoveryDetails = recoveryFiles.Count > 0, RecoveryFiles = recoveryFiles };
+            with
+            {
+                HasRecoveryDetails = recoveryLeft, RecoveryFiles = recoveryFiles, NotCheckedFiles = notCheckedFiles,
+                ChangedFiles = changedFiles,
+            };
         return new HistoryThinning(result, failed);
     }
 
@@ -7266,8 +7311,8 @@ internal sealed class DesktopActions
     {
         int updated = 0;
         List<string> left = [];
-        List<string> recoveryFiles = [];
-        bool incomplete = false, headingLeft = false, recoveryChanged = false;
+        List<string> recoveryFiles = [], notCheckedFiles = [], changedFiles = [];
+        bool incomplete = false, headingLeft = false;
         if (titleFrom is not null
             && !plan.Notes.Any(planned => string.Equals(
                 NoteLinkRewriter.Moved(planned, plan.OldName, plan.NewName) ?? planned, renamedName, StringComparison.Ordinal)))
@@ -7301,11 +7346,13 @@ internal sealed class DesktopActions
             }
             if (incomplete)
             {
-                warning += " Recovery is incomplete." + RecoveryLocationText(recoveryFiles, recoveryChanged);
+                warning += " Recovery is incomplete."
+                    + RecoveryLocationText(new RecoveryPathList(recoveryFiles, notCheckedFiles, changedFiles));
             }
             return new ActionResult(ActionKind.Done, ActionReason.LinksLeft, warning, name: renamedName)
             {
                 HasRecoveryDetails = incomplete, RecoveryFiles = recoveryFiles.Distinct(StringComparer.Ordinal).ToArray(),
+                NotCheckedFiles = notCheckedFiles, ChangedFiles = changedFiles,
             };
         }
 
@@ -7322,7 +7369,8 @@ internal sealed class DesktopActions
             {
                 incomplete = true;
                 recoveryFiles.AddRange(failure.Locations);
-                recoveryChanged |= failure.Changed;
+                notCheckedFiles.AddRange(failure.NotChecked);
+                changedFiles.AddRange(failure.Changed);
                 return NoteSaveResult.Missing;
             }
         }
@@ -9442,7 +9490,7 @@ internal sealed class DesktopActions
             }
             JournalDirectory.Edit.ConversionOutcome outcome = edit.FinishConversion(source,
                 versions.Select(v => PlainVersionPath(source, v)).ToList(), BeforePlainHistoryCleanup,
-                out IReadOnlyList<string> recoveryFiles);
+                out IReadOnlyList<string> recoveryFiles, out IReadOnlyList<string> notCheckedFiles);
             if (outcome != JournalDirectory.Edit.ConversionOutcome.Restored)
             {
                 // Job 584: a sealed note opens as prose; its name leaves outline-notes.json.
@@ -9460,7 +9508,8 @@ internal sealed class DesktopActions
             {
                 return new ActionResult(ActionKind.Done, ActionReason.PlainHistoryLeft, source.Name)
                 {
-                    RecoveryFolder = edit.RecoveryFolder, RecoveryFiles = recoveryFiles, BackupLeft = backupLeft,
+                    RecoveryFolder = edit.RecoveryFolder, RecoveryFiles = recoveryFiles, NotCheckedFiles = notCheckedFiles,
+                    BackupLeft = backupLeft,
                 };
             }
             return new ActionResult(ActionKind.Done, ActionReason.None, source.Name) { BackupLeft = backupLeft };

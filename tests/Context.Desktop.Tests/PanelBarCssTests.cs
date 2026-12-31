@@ -99,7 +99,7 @@ public sealed class PanelBarCssTests
     [InlineData(".notes-region")]
     [InlineData(".todos-region")]
     [InlineData(".activity-strip")]
-    [InlineData(".status-bar.recovery")]
+    [InlineData(".recovery-warnings")]
     public void Panels_KeepScrolling(string panel)
     {
         Assert.Equal("auto", Value(panel, "overflow-y"));

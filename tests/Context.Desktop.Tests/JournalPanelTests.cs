@@ -377,6 +377,12 @@ public sealed class JournalPanelTests : IDisposable
         NoteReference sensitive = NoteReference.Stored(name, sensitive: true);
         Assert.Equal("Current parent", (await data.State.ReadSensitive(sensitive).WaitAsync(Wait))?.Text);
         Assert.Equal("Kept version", await data.State.ReadVersion(sensitive, second).WaitAsync(Wait));
+        // 1148 AC-1, AC-6: all three warnings are still listed, newest first.
+        string[] warnings = cut.FindAll("p.recovery-status").Select(p => p.TextContent).ToArray();
+        Assert.Equal(3, warnings.Length);
+        Assert.Contains("readable history may remain", warnings[0]);
+        Assert.Contains("earlier history recovery", warnings[1]);
+        Assert.Contains("Recovery is incomplete", warnings[2]);
     }
 
     [Theory]
@@ -462,9 +468,12 @@ public sealed class JournalPanelTests : IDisposable
         Assert.DoesNotContain(refused, status);
         if (refuseAllFiles)
         {
-            Assert.Contains("No recovery location could be verified.", status);
+            // 1148 AC-12: only unchecked files, so the sentence points to the list and names none.
+            Assert.DoesNotContain("No recovery location could be verified.", status);
+            Assert.Contains("Some files couldn't be checked. Open Recovery paths to see them", status);
             Assert.DoesNotContain(data.Root, status);
-            Assert.Empty(cut.FindAll(".recovery-paths"));
+            Assert.Empty(RecoveryInputs(cut, notChecked: false));
+            Assert.Contains(RecoveryInputs(cut, notChecked: true), file => Path.GetFileName(file) == Path.GetFileName(version));
         }
         else
         {
@@ -472,6 +481,7 @@ public sealed class JournalPanelTests : IDisposable
             Assert.Contains(sealedPath, status);
             Assert.Contains(Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(new NoteVersion(id, default, 0, name))), status);
             AssertRecoveryStatus(cut);
+            Assert.Contains(RecoveryInputs(cut, notChecked: true), file => Path.GetFileName(file) == Path.GetFileName(refused));
         }
         NoteReference sensitive = NoteReference.Stored(name, sensitive: true);
         Assert.Equal("owner:: Example", (await data.State.ReadSensitive(sensitive).WaitAsync(Wait))?.Text);
@@ -509,7 +519,7 @@ public sealed class JournalPanelTests : IDisposable
         await StaleClick.ClickAsync(cut, ".dialog .confirm");
         cut.WaitForAssertion(() => Assert.Contains("Recovery is incomplete", cut.Find(".main-status.red").TextContent), Wait);
         Assert.True(published);
-        string[] paths = cut.FindAll(".recovery-paths input").Select(e => e.GetAttribute("value")!).ToArray();
+        string[] paths = RecoveryInputs(cut, notChecked: false);
         string sealedPath = Path.ChangeExtension(path, ".ctxs");
         if (early)
         {
@@ -702,7 +712,7 @@ public sealed class JournalPanelTests : IDisposable
         }, Wait);
         Assert.True(followup);
         Assert.False(File.Exists(selected.SelectedPath));
-        string fallback = Assert.Single(cut.FindAll(".recovery-paths input").Select(e => e.GetAttribute("value")!),
+        string fallback = Assert.Single(RecoveryInputs(cut, notChecked: false),
             file => File.ReadAllBytes(file).SequenceEqual("owner:: Earlier"u8.ToArray()));
         Assert.Contains(fallback, cut.Find(".main-status.red").TextContent);
         NoteReference actual = cut.FindComponent<NoteEditor>().Instance.OpenedTarget!.Value;
@@ -798,6 +808,16 @@ public sealed class JournalPanelTests : IDisposable
         Assert.Equal(siblingImage, File.ReadAllBytes(Path.Combine(NoteAttachments.Folder(sibling), siblingName)));
     }
 
+    // The paths of the newest warning that are marked "not checked", or those that are not (job 1148).
+    private static string[] RecoveryInputs(IRenderedComponent<Main> cut, bool notChecked)
+    {
+        IElement warning = cut.Find(".recovery-warning");
+        return warning.QuerySelectorAll(".recovery-paths input[readonly]").Where(input => notChecked
+                == (input.GetAttribute("aria-describedby") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                    .Any(id => warning.QuerySelector("#" + id)!.TextContent == RecoveryPaths.NotCheckedText))
+            .Select(input => input.GetAttribute("value")!).ToArray();
+    }
+
     private void AssertRecoveryStatus(IRenderedComponent<Main> cut)
     {
         IElement status = cut.Find(".main-status.red");
@@ -806,8 +826,9 @@ public sealed class JournalPanelTests : IDisposable
         Assert.Contains("recovery-status", status.ClassList);
         IElement paths = cut.Find("details.recovery-paths");
         Assert.Equal("Recovery paths", paths.QuerySelector("summary")!.TextContent);
-        Assert.NotEmpty(paths.QuerySelectorAll("input[readonly]"));
-        Assert.All(paths.QuerySelectorAll("input"), input => Assert.Contains(input.GetAttribute("value")!, status.TextContent));
+        string[] verified = RecoveryInputs(cut, notChecked: false);
+        Assert.NotEmpty(verified);
+        Assert.All(verified, path => Assert.Contains(path, status.TextContent));
         output.WriteLine("Recovery markup " + status.OuterHtml + paths.OuterHtml);
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         ICssStyleSheet sheet = new CssParser().ParseStyleSheet(css);
@@ -1103,7 +1124,9 @@ public sealed class JournalPanelTests : IDisposable
         await StaleClick.ClickAsync(cut, ".dialog .confirm");
         Assert.False(File.Exists(data.Dialog.SharePath));
         await MainTests.ChooseAsync(cut, "delete");
-        await StaleClick.ClickAsync(cut, ".dialog .confirm");
+        // 1148 AC-5: the replaced store can't be captured, so the error shows without a question.
+        cut.WaitForAssertion(() => Assert.Contains("Nothing was deleted.", cut.Find(".main-status.red").TextContent), Wait);
+        Assert.Empty(cut.FindAll(".dialog"));
         Assert.Equal(text, File.ReadAllText(replacement));
     }
 
@@ -1334,7 +1357,9 @@ public sealed class JournalPanelTests : IDisposable
         await MainTests.ChooseAsync(cut, "export");
         Assert.False(File.Exists(data.Dialog.ExportPath));
         await MainTests.ChooseAsync(cut, "delete");
-        await StaleClick.ClickAsync(cut, ".dialog .confirm");
+        // 1148 AC-5: the replaced store can't be captured, so the error shows without a question.
+        cut.WaitForAssertion(() => Assert.Contains("Nothing was deleted.", cut.Find(".main-status.red").TextContent), Wait);
+        Assert.Empty(cut.FindAll(".dialog"));
         Assert.Equal("Replacement store", File.ReadAllText(PlainPath(LegacyName)));
 
         // Even identical text in the replacement directory cannot satisfy the editor's save check.

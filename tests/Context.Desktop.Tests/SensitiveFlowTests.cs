@@ -372,6 +372,42 @@ public sealed class SensitiveFlowTests : IDisposable
         Assert.Equal("old\n", SealedNote.Open("Plan", sealedVersion, data.Keys.MachinePublicKey()!, data.Keys.Agree));
     }
 
+    // 1148 AC-16: a kept version the file system really refuses to delete stays on disk, and the red warning lists it.
+    [Fact]
+    public async Task MarkSensitive_HeldVersion_RedWarningListsIt()
+    {
+        if (!FileHold.Blocks)
+        {
+            return;
+        }
+        data.WriteNote("Plan", "# Plan\n");
+        string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Plan");
+        Directory.CreateDirectory(folder);
+        string version = Path.Combine(folder, "20261029T080000000Z.md");
+        File.WriteAllText(version, "old\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        IDisposable? hold = null;
+        // The sealed copies are written to this folder before, so the hold starts only now.
+        data.Actions!.BeforePlainHistoryCleanup = () => hold = FileHold.HoldOpen(version);
+        try
+        {
+            await Open(cut, js, "Plan");
+            await MainTests.ChooseAsync(cut, "mark-sensitive");
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+            cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("p.recovery-status.red")), Wait);
+        }
+        finally
+        {
+            hold?.Dispose();
+        }
+
+        Assert.NotNull(hold);
+        Assert.Equal("old\n", File.ReadAllText(version));
+        string[] listed = cut.FindAll("details.recovery-paths input[readonly]").Select(i => i.GetAttribute("value")!).ToArray();
+        Assert.Contains(listed, path => Path.GetFileName(path) == Path.GetFileName(version));
+    }
+
     // 618 AC-4, AC-5: with a data folder named "Notes  store" (two spaces) the red recovery warning and the
     // Recovery paths inputs show the kept file's path with both spaces.
     [Fact]

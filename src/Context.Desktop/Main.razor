@@ -4925,10 +4925,19 @@ else
         try
         {
             JournalDirectory.Edit.DeleteSelection? selection = await State.CaptureDelete(target, below);
-            if (!disposed && generation == editorGeneration && openName == name)
+            if (disposed || generation != editorGeneration || openName != name)
             {
-                deleteTarget = (target, below.Length, selection);
+                return;
             }
+
+            if (selection is null)
+            {
+                // Job 1148: without the captured files a confirmed delete would only fail, so nothing is asked.
+                ShowStatus(DesktopActions.DeleteCaptureFailedText(DesktopText.NoteName(name)), "red");
+                return;
+            }
+
+            deleteTarget = (target, below.Length, selection);
         }
         finally
         {

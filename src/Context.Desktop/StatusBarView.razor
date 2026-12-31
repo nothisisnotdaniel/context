@@ -1,9 +1,9 @@
-@* The status bar (job 455): one footer fixed along the bottom of the window, rendered once by Main outside the layout,
-   holding the one feedback message of StatusBar in p.main-status (role="status", the full text in title; a multi-line
-   message as one span.line per line; a recovery warning wraps and lists its RecoveryPaths). Job 1077: while the bar
-   offers to undo a Done, a button at the right end; it names the todo once another message took the Done's place. In
-   focus mode (job 659, Focus) the footer is hidden unless it shows a red message or line, a recovery warning, that
-   offer or the result of an undo. *@
+@* The status bar (job 455): one footer along the bottom of the window, rendered once by Main below the layout, holding
+   the ordinary message of StatusBar in p.main-status (role="status", the full text in title; a multi-line message as one
+   span.line per line). Job 1148: above it the open recovery warnings, newest first, each with its text, its RecoveryPaths
+   and an x; they stay until closed and scroll when there are many. Job 1077: while the bar offers to undo a Done, a
+   button at the right end; it names the todo once another message took the Done's place. In focus mode (job 659, Focus)
+   the footer is hidden unless it shows a red message or line, a recovery warning, that offer or the result of an undo. *@
 @implements IDisposable
 
 @{
@@ -11,15 +11,25 @@
     StatusBar.View view = Bar.Shown;
     StatusBar.Message shown = view.Message;
 }
-<footer class="status-bar@(shown.Recovery ? " recovery" : null)" hidden="@(Focus && !Kept(view))">
-    @if (shown.Recovery)
+<footer class="status-bar@(view.Warnings.Count > 0 ? " recovery" : null)" hidden="@(Focus && !Kept(view))">
+    @if (view.Warnings.Count > 0)
     {
-        @* A recovery warning wraps in full (no title), can be focused, and lists its paths below. *@
-        <p class="main-status recovery-status @shown.Css" role="status" tabindex="0"
-           aria-describedby="@(shown.RecoveryPaths.Count > 0 ? RecoveryPaths.SummaryId : null)">@shown.Text</p>
-        <RecoveryPaths Paths="shown.RecoveryPaths" />
+        <div class="recovery-warnings">
+            @foreach (StatusBar.Warning warning in view.Warnings)
+            {
+                @* A warning wraps in full (no title), can be focused, and lists its paths below. The region at the end
+                   announces it, so it has no role here. *@
+                <div @key="warning.Id" class="recovery-warning">
+                    <p id="@TextIdOf(warning.Id)" class="main-status recovery-status @warning.Css" tabindex="0"
+                       aria-describedby="@(RecoveryPaths.Any(warning.Paths) ? RecoveryPaths.SummaryIdOf(warning.Id) : null)">@warning.Text</p>
+                    <button @ref="closeButtons[warning.Id]" type="button" class="recovery-close" aria-label="@CloseText" title="@CloseText"
+                            aria-describedby="@TextIdOf(warning.Id)" @onclick="() => Close(warning.Id)"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+                    <RecoveryPaths Id="warning.Id" Paths="warning.Paths" />
+                </div>
+            }
+        </div>
     }
-    else if (shown.Lines is { Count: > 0 } lines)
+    @if (shown.Lines is { Count: > 0 } lines)
     {
         <p class="main-status cut" role="status" title="@string.Join(" ", lines.Select(l => l.Text))">
             @foreach ((string text, string css) in lines)
@@ -45,6 +55,14 @@
    of the same text a new announcement. *@
 <p class="visually-hidden undo-announcement" role="status">@if (view.Offer is { } open)
     {<span @key="open.Id">@($"Undo is available for {UndoPause.Pause.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds: {open.Text}")</span>}</p>
+@* Job 1148: the warnings' own live region, there from the start. It adds one line per warning, oldest first, and is not
+   atomic, so a screen reader reads only the line that is new; the key makes an equal text a new line. *@
+<div class="visually-hidden recovery-announcement" role="status" aria-atomic="false">
+    @foreach (StatusBar.Warning warning in view.Warnings.Reverse())
+    {
+        <p @key="warning.Id">@warning.Text</p>
+    }
+</div>
 
 @code {
     [Inject]
@@ -58,9 +76,40 @@
     [Parameter]
     public EventCallback OnUndo { get; set; }
 
-    /// <summary>Called when the Undo button went away while it had the focus.</summary>
+    /// <summary>
+    /// Called when the Undo button went away while it had the focus, and when the last recovery warning was closed.
+    /// </summary>
     [Parameter]
     public EventCallback OnButtonGone { get; set; }
+
+    /// <summary>The accessible name of a warning's x.</summary>
+    internal const string CloseText = "Close this recovery warning";
+
+    // The id of a warning's text, which describes its x, so several x with the same name can be told apart.
+    private static string TextIdOf(long id) => $"recovery-warning-{id}";
+
+    private readonly Dictionary<long, ElementReference> closeButtons = [];
+
+    /// <summary>The x of each open warning by the warning's id, for tests of the focus.</summary>
+    internal IReadOnlyDictionary<long, ElementReference> CloseButtons => closeButtons;
+
+    // After a warning was closed, until the next render: the id of the warning whose x gets the focus, 0 for none left.
+    private long? focusNext;
+
+    // The focus goes to the warning below the closed one (the next older), else to the one above it.
+    private void Close(long id)
+    {
+        long[] ids = [.. Bar.Shown.Warnings.Select(warning => warning.Id)];
+        int index = Array.IndexOf(ids, id);
+        if (index < 0)
+        {
+            return;
+        }
+
+        focusNext = index + 1 < ids.Length ? ids[index + 1] : index > 0 ? ids[index - 1] : 0;
+        closeButtons.Remove(id);
+        Bar.CloseWarning(id);
+    }
 
     // The id of the offer whose button has the focus, else 0.
     private long focusedOffer;
@@ -75,23 +124,49 @@
         }
     }
 
-    protected override Task OnAfterRenderAsync(bool firstRender)
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (focusNext is { } next)
+        {
+            focusNext = null;
+            if (closeButtons.TryGetValue(next, out ElementReference button))
+            {
+                await FocusAsync(button);
+            }
+            else
+            {
+                await OnButtonGone.InvokeAsync();
+            }
+        }
+
         if (focusedOffer == 0 || Bar.Offer?.Id == focusedOffer)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         focusedOffer = 0;
-        return OnButtonGone.InvokeAsync();
+        await OnButtonGone.InvokeAsync();
+    }
+
+    private static async Task FocusAsync(ElementReference button)
+    {
+        try
+        {
+            await button.FocusAsync();
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or ObjectDisposedException)
+        {
+            // The page is gone; there is nothing to focus.
+        }
     }
 
     // What focus mode never hides: an open Undo offer, an undo's result while its pause runs, a recovery warning, or a
     // red message or line (a failed save among them).
-    private static bool Kept(StatusBar.View view) => view.Offer is not null || view.Held || Kept(view.Message);
+    private static bool Kept(StatusBar.View view) => view.Offer is not null || view.Held
+        || view.Warnings.Count > 0 || Kept(view.Message);
 
     private static bool Kept(StatusBar.Message message) =>
-        message.Recovery || IsRed(message.Css) || message.Lines.Any(line => IsRed(line.Css));
+        IsRed(message.Css) || message.Lines.Any(line => IsRed(line.Css));
 
     private static bool IsRed(string css) =>
         css.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("red", StringComparer.Ordinal);

@@ -1,0 +1,1 @@
+A recovery warning now stays until you close it, also when other messages follow, and marks files that may differ or could not be checked. If a note can't be prepared for deletion, Context says so at once.

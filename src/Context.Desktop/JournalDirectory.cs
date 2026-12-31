@@ -21,6 +21,8 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
     // Runs in a delete's last removal step, after the staged file is verified and before its length is read.
     internal Action<string>? BeforeRemovedLength { get; set; }
     internal Func<string, bool>? RecoveryAvailable { get; set; }
+    // Runs with the path of a recovery file found on disk right before its content is read.
+    internal Action<string>? BeforeRecoveryRead { get; set; }
     internal Func<SafeFileHandle, long>? FileChangeTime { get; set; }
     internal Func<SafeFileHandle, long>? FolderChangeTime { get; set; }
 
@@ -90,6 +92,7 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
             retained.RemovalAvailable = RemovalAvailable;
             retained.BeforeRemovedLength = BeforeRemovedLength;
             retained.RecoveryAvailable = RecoveryAvailable;
+            retained.BeforeRecoveryRead = BeforeRecoveryRead;
             retained.FileChangeTime = FileChangeTime;
             retained.FolderChangeTime = FolderChangeTime;
             WithNoteParent(note, (_, _) =>

@@ -381,9 +381,19 @@ public sealed class FocusModeTests : IDisposable
         await cut.InvokeAsync(() => data.StatusBar.Show("Saved.", "accent"));
         cut.WaitForAssertion(() => Assert.True(cut.Find("footer.status-bar").HasAttribute("hidden")), Wait);
 
-        await cut.InvokeAsync(() => data.StatusBar.ShowRecovery("Marked Plan sensitive, but readable history may remain.", "grey", []));
+        await cut.InvokeAsync(() => data.StatusBar.ShowRecovery("Marked Plan sensitive, but readable history may remain.", "grey",
+            RecoveryPathList.Empty));
         cut.WaitForAssertion(() => Assert.False(cut.Find("footer.status-bar").HasAttribute("hidden")), Wait);
         Assert.Contains("recovery", cut.Find("footer.status-bar").ClassList);
+
+        // 1148 AC-7: an ordinary message leaves the open warning and the footer; closing it brings back the rule above.
+        await cut.InvokeAsync(() => data.StatusBar.Show("Saved.", "accent"));
+        cut.WaitForAssertion(() => Assert.Equal("Saved.", cut.Find("p.main-status.cut").TextContent), Wait);
+        Assert.False(cut.Find("footer.status-bar").HasAttribute("hidden"));
+
+        await StaleClick.ClickAsync(cut, "button.recovery-close");
+        cut.WaitForAssertion(() => Assert.True(cut.Find("footer.status-bar").HasAttribute("hidden")), Wait);
+        Assert.Equal("Saved.", cut.Find("p.main-status").TextContent);
     }
 
     // 1077 AC-12: in focus mode the bar shows while an Undo is offered and hides when its pause ends; an undo's result

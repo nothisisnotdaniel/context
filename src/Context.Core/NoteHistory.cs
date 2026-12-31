@@ -679,7 +679,8 @@ internal sealed partial class NoteHistory
         }
 
         // Ownership again right before the deletes (PR #7 review): a same-stem note of the removed kind that appeared
-        // since the caller checked keeps its versions.
+        // since the caller checked keeps its versions. The file system can't tie a check to a delete, so one that appears
+        // during the loop below can still lose versions; docs/note-history.md describes that gap (job 1148).
         if (extension != NoteStore.SensitiveExtension)
         {
             RequirePlainOwner(notePath, null);
