@@ -1,6 +1,8 @@
 // Moving todos (job 599): the move picker's pure rules and the save's line removal, so the tests run them without a
 // page. .NET (TodoMoveMarker) reads the marker when the note saves; this file only helps typing it.
 
+import { isEscaped } from "./markdown.js";
+
 export const Open = "[=>";
 export const MaxMoveRows = 20;
 export const MaxQueryLength = 200;
@@ -13,11 +15,12 @@ function isControl(c) {
   return code < 0x20 || (code >= 0x7f && code < 0xa0);
 }
 
-// Whether index lies inside a matched code span (backtick runs of equal length) of line.
+// Whether index lies inside a matched code span (backtick runs of equal length) of line. An escaped backtick opens none;
+// the rest of its run still can (job 1122).
 function inCode(line, index) {
   let i = 0;
   while (i < line.length && i <= index) {
-    if (line[i] !== "`") {
+    if (line[i] !== "`" || isEscaped(line, i)) {
       i++;
       continue;
     }

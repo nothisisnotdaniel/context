@@ -286,4 +286,13 @@ public sealed class DecisionParserTests
     {
         Assert.Equal(nameof(ParsedDecision), new ParsedDecision(1, "ab12", 2, "secret", 0, 3, 6).ToString());
     }
+
+    // 1122 AC-9: a decision paragraph with an escaped backtick keeps its number and text, and a reference beside one is
+    // found.
+    [Fact]
+    public void Parse_EscapedBacktick_KeepsNumberTextAndReference()
+    {
+        Assert.Equal([(1, "ab12", 7, "press \\` then `x`")], Parse("!d ab12-7 press \\` then `x`"));
+        Assert.Equal("12", Assert.Single(DecisionParser.References("\\` #!d12 `#!d13`")).Text);
+    }
 }

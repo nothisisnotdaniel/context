@@ -342,4 +342,46 @@ public sealed class TagParserTests
 
         throw new InvalidOperationException("Context.slnx not found");
     }
+
+    // 1122 AC-9: a backtick after an odd number of backslashes opens no code span (the rest of its run still can); inside
+    // a span a backslash is literal.
+    [Theory]
+    [InlineData("\\` #tag `x`", "tag")]
+    [InlineData("\\\\\\` #tag `x`", "tag")]
+    [InlineData("`C:\\` #tag `x`", "tag")]
+    [InlineData("\\``#code` #tag", "tag")]
+    [InlineData("\\``` #code `` #tag", "tag")]
+    [InlineData("\\` #tag ` #code `", "tag")]
+    public void Parse_EscapedBacktick_OpensNoSpan(string markdown, string tag)
+    {
+        Assert.Equal([tag], TagParser.Parse(markdown));
+    }
+
+    // 1122 AC-9: after an even number of backslashes the backtick opens a span as before.
+    [Fact]
+    public void Parse_BacktickAfterTwoBackslashes_OpensSpan()
+    {
+        Assert.Equal(["tag"], TagParser.Parse("\\\\` #code ` #tag"));
+    }
+
+    // 1122 AC-3, AC-9: a link beside an escaped backtick is found, one inside the code is not.
+    [Fact]
+    public void LinksAndPeople_BesideEscapedBacktick_Found()
+    {
+        const string Text = "\\` #tag [[Note]] @[Anna] `[[No]] @[No] #no`";
+
+        Assert.Equal(["tag"], TagParser.Parse(Text));
+        Assert.Equal(["Note"], NoteLinkParser.Parse(Text));
+        Assert.Equal(["Anna"], PersonParser.Parse(Text));
+    }
+
+    // 1122 AC-13: code spans of one long line are found in linear time (bounded by the suite's hang timeout).
+    [Fact]
+    public void Parse_ManyLoneBackticks_IsLinear()
+    {
+        string escaped = string.Concat(Enumerable.Repeat("a \\` ", 20_000));
+
+        Assert.Equal(["tag"], TagParser.Parse(escaped + "#tag `#no`"));
+        Assert.Equal(["tag"], TagParser.Parse(string.Concat(Enumerable.Repeat("a ` ", 20_000)) + "#tag ``#no``"));
+    }
 }

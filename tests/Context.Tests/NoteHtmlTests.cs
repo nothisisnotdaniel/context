@@ -542,4 +542,85 @@ public sealed class NoteHtmlTests
 
         return count;
     }
+
+    // 1122 AC-3, AC-11: the page hides the backslash the editor added before a lone backtick exactly where the editor
+    // does, also with the code on a later line of the paragraph; code stays code.
+    [Theory]
+    [InlineData("a \\` b `x`\n", "<p>a ` b <code>x</code></p>\n")]
+    [InlineData("a \\` b `` a`b ``\n", "<p>a ` b <code> a`b </code></p>\n")]
+    [InlineData("\\``x`\n", "<p>`<code>x</code></p>\n")]
+    [InlineData("`a`\\` and `b`\n", "<p><code>a</code>` and <code>b</code></p>\n")]
+    [InlineData("`a`\\` and ```c``d```\n", "<p><code>a</code>` and <code>c``d</code></p>\n")]
+    [InlineData("a \\` b\nsee `x`\n", "<p>a ` b\nsee <code>x</code></p>\n")]
+    [InlineData("# a \\` b `x`\n", "<h1>a ` b <code>x</code></h1>\n")]
+    [InlineData("- a \\` b `x`\n", "<ul>\n<li>a ` b <code>x</code></li>\n</ul>\n")]
+    [InlineData("[a \\` b](https://x.y) `x`\n", "<p><a href=\"https://x.y\">a ` b</a> <code>x</code></p>\n")]
+    [InlineData("- > a \\` b `x`\n", "<ul>\n<li><blockquote><p>a ` b <code>x</code></p></blockquote></li>\n</ul>\n")]
+    [InlineData("\\` a `x` \\` b `y`\n", "<p>` a <code>x</code> ` b <code>y</code></p>\n")]
+    public void Render_AddedBackslash_Hidden(string text, string body)
+    {
+        Assert.Equal(body, Body(text));
+    }
+
+    // 1122 AC-11: any other \` still shows as typed: no code after it, code it can't pair with, code of another block.
+    [Theory]
+    [InlineData("a \\` b\n", "<p>a \\` b</p>\n")]
+    [InlineData("`x` a \\` b\n", "<p><code>x</code> a \\` b</p>\n")]
+    [InlineData("a \\` b ```c``d```\n", "<p>a \\` b <code>c``d</code></p>\n")]
+    [InlineData("a \\` b\n\n`x`\n", "<p>a \\` b</p>\n<p><code>x</code></p>\n")]
+    [InlineData("- a \\` b\n- `x`\n", "<ul>\n<li>a \\` b</li>\n<li><code>x</code></li>\n</ul>\n")]
+    [InlineData("a \\\\` b\n", "<p>a \\\\` b</p>\n")]
+    public void Render_OtherEscapedBacktick_Shown(string text, string body)
+    {
+        Assert.Equal(body, Body(text));
+    }
+
+    // 1122 AC-3, AC-11: a table is one paragraph on the page as in the editor, so backticks pair across its cells and
+    // rows. CodeBlockBundleTests.EscapedBacktick_InTable_PairsAcrossCells has the same tables.
+    [Theory]
+    [InlineData("| h | i |\n|---|---|\n| p ` q | a \\` b `x` |\n", "<p>| h | i |\n|---|---|\n| p <code> q | a \\</code> b <code>x</code> |</p>\n")]
+    [InlineData("| h | i |\n|---|---|\n| a \\` b | `x` |\n", "<p>| h | i |\n|---|---|\n| a ` b | <code>x</code> |</p>\n")]
+    [InlineData("| h | i |\n|---|---|\n| a \\` b | c |\n| d | `x` |\n", "<p>| h | i |\n|---|---|\n| a ` b | c |\n| d | <code>x</code> |</p>\n")]
+    public void Render_TableBackticks_PairAsInEditor(string text, string body)
+    {
+        Assert.Equal(body, Body(text));
+    }
+
+    // 1122 AC-11: a #private line after such a backtick is left out, and leaving a line out moves no hidden backslash.
+    [Fact]
+    public void Render_EscapedBacktickAndPrivate_LineLeftOut()
+    {
+        Assert.Equal("<p>keep</p>\n", Body("keep\n\\` #private `x`\n"));
+        Assert.Equal(
+            "<p>a ` b <code>w</code>\n<code>x</code> and ` c <code>y</code></p>\n",
+            Body("a \\` b `w`\nno \\` #private `z`\n`x` and \\` c `y`\n"));
+    }
+
+    // 1122 AC-13: long lines of markers, brackets and nested images with an escaped backtick stay linear too (bounded by
+    // the suite's hang timeout).
+    [Theory]
+    [InlineData("- ", "x \\` `y`", "")]
+    [InlineData("> ", "x \\` `y`", "")]
+    [InlineData("![", "\\` `y` ", "](u)")]
+    [InlineData("[", "\\` `y` ", "](u)")]
+    [InlineData("](a \"", "\\` `y`", "")]
+    public void AddedBackslashes_RepeatedMarkup_IsLinear(string before, string middle, string after)
+    {
+        const int Times = 20_000;
+        string text = string.Concat(Enumerable.Repeat(before, Times)) + string.Concat(Enumerable.Repeat(middle, Times))
+            + string.Concat(Enumerable.Repeat(after, Times));
+
+        Assert.True(AddedBackslashes.Find(text).Count <= 1);
+    }
+
+    // 1122 AC-13: one long line of lone backticks renders in linear time (bounded by the suite's hang timeout).
+    [Fact]
+    public void Render_ManyLoneBackticks_IsLinear()
+    {
+        string body = Body(string.Concat(Enumerable.Repeat("a \\` ", 20_000)) + "`x`\n");
+
+        // As in the editor only the last one's backslash is an added one: the others would pair with each other.
+        Assert.Equal(19_999, body.Count(c => c == '\\'));
+        Assert.EndsWith("a ` <code>x</code></p>\n", body, StringComparison.Ordinal);
+    }
 }

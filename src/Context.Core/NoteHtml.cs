@@ -71,11 +71,15 @@ internal static class NoteHtml
     /// embedded before it (every occurrence counts, a repeated source too); one that would go over the total shows
     /// <c>[image: alt]</c> and is counted in <see cref="SharedPage.LeftOut"/>, and a later one that fits is still
     /// embedded. Any other image shows <c>[image: alt]</c> without being counted. With
-    /// <paramref name="leaveOutPrivate"/> every line with the tag <c>private</c> (outside code) is left out first.
+    /// <paramref name="leaveOutPrivate"/> every line with the tag <c>private</c> (outside code) is left out first. A
+    /// backslash the editor added before a lone backtick (<see cref="AddedBackslashes"/>) is not shown, as in the editor.
     /// </summary>
     public static SharedPage Render(string title, string text, Func<string, ResolvedAttachment?> resolveImage, bool leaveOutPrivate)
     {
-        string kept = leaveOutPrivate ? LeaveOutPrivate(text) : text;
+        // Found in the whole note, so a backslash is hidden here exactly where the editor hides it, private lines or not.
+        IReadOnlyDictionary<int, HashSet<int>> added = AddedBackslashes.Find(text);
+        HashSet<int> dropped = leaveOutPrivate ? PrivateLines(text) : [];
+        string kept = dropped.Count == 0 ? text : string.Join('\n', text.Split('\n').Where((_, i) => !dropped.Contains(i)));
         Images images = new Images(NoteAttachments.ImageSources(kept), resolveImage);
         StringBuilder html = new StringBuilder(kept.Length * 2 + Style.Length + 512);
         html.Append("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n");
@@ -84,7 +88,7 @@ internal static class NoteHtml
         html.Append("<title>");
         Encode(title, html);
         html.Append("</title>\n<style>\n").Append(Style).Append("</style>\n</head>\n<body>\n<main>\n");
-        new Blocks(Lines(kept), images, html).Render();
+        new Blocks(KeptLines(text, dropped, added), images, html).Render();
         html.Append("</main>\n</body>\n</html>\n");
         return new SharedPage(html.ToString(), images.LeftOut);
     }
@@ -140,11 +144,19 @@ internal static class NoteHtml
 
     private static List<string> Lines(string text) => text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
 
-    // Drops every line outside a fence on which TagParser finds #private; fence lines and fenced lines stay. The fences
-    // are this file's own (IsFence, a toggle on every ``` line), so the lines kept as fenced are exactly the ones
-    // RenderFence draws in <pre>, never the shared rule of TagParser.LinesOutsideFences (~~~ blocks, longer closers):
-    // a ~~~ block is drawn as plain text here, so its #private lines must go.
-    private static string LeaveOutPrivate(string text)
+    // The lines of text that are not dropped, each with the backticks whose backslash is not shown.
+    private static List<Line> KeptLines(string text, HashSet<int> dropped, IReadOnlyDictionary<int, HashSet<int>> added) =>
+        Lines(text).Select((l, i) => (Line: new Line(l, added.GetValueOrDefault(i)), Index: i))
+            .Where(l => !dropped.Contains(l.Index)).Select(l => l.Line).ToList();
+
+    // A line of the note, and which of its backticks (counted from 0) follow a backslash the editor added.
+    private readonly record struct Line(string Text, HashSet<int>? Added);
+
+    // The 0-based lines to leave out: every line outside a fence on which TagParser finds #private; fence lines and
+    // fenced lines stay. The fences are this file's own (IsFence, a toggle on every ``` line), so the lines kept as
+    // fenced are exactly the ones RenderFence draws in <pre>, never the shared rule of TagParser.LinesOutsideFences
+    // (~~~ blocks, longer closers): a ~~~ block is drawn as plain text here, so its #private lines must go.
+    private static HashSet<int> PrivateLines(string text)
     {
         HashSet<int> dropped = [];
         bool inFence = false;
@@ -159,17 +171,11 @@ internal static class NoteHtml
 
             if (!inFence && TagParser.LineHasTag(lines[i], PrivateTag))
             {
-                dropped.Add(i + 1);
+                dropped.Add(i);
             }
         }
 
-        if (dropped.Count == 0)
-        {
-            return text;
-        }
-
-        string[] rawLines = text.Split('\n');
-        return string.Join('\n', rawLines.Where((_, i) => !dropped.Contains(i + 1)));
+        return dropped;
     }
 
     private static bool IsFence(string line) => line.TrimStart().StartsWith(Fence, StringComparison.Ordinal);
@@ -253,12 +259,16 @@ internal static class NoteHtml
     private sealed class Blocks
     {
         private readonly List<string> lines;
+
+        // For each line, the backticks whose backslash is not shown (Line.Added).
+        private readonly List<HashSet<int>?> added;
         private readonly Images images;
         private readonly StringBuilder html;
 
-        public Blocks(List<string> lines, Images images, StringBuilder html)
+        public Blocks(List<Line> lines, Images images, StringBuilder html)
         {
-            this.lines = lines;
+            this.lines = lines.Select(l => l.Text).ToList();
+            added = lines.Select(l => l.Added).ToList();
             this.images = images;
             this.html = html;
         }
@@ -280,7 +290,7 @@ internal static class NoteHtml
                 else if (Heading(line) is { } heading)
                 {
                     html.Append("<h").Append(heading.Level).Append('>');
-                    Inline.Render(heading.Text, images, html);
+                    Inline.Render(heading.Text, added[i], images, html);
                     html.Append("</h").Append(heading.Level).Append(">\n");
                     i++;
                 }
@@ -322,6 +332,7 @@ internal static class NoteHtml
 
         private int RenderQuote(int i)
         {
+            int start = i;
             List<string> quoted = [];
             while (i < lines.Count && Quote(lines[i]) is { } inner)
             {
@@ -348,7 +359,7 @@ internal static class NoteHtml
                         html.Append('\n');
                     }
 
-                    Inline.Render(quoted[at].Trim(), images, html);
+                    Inline.Render(quoted[at].Trim(), added[start + at], images, html);
                     first = false;
                     at++;
                 }
@@ -364,12 +375,12 @@ internal static class NoteHtml
         private int RenderParagraph(int i)
         {
             html.Append("<p>");
-            Inline.Render(lines[i].Trim(), images, html);
+            Inline.Render(lines[i].Trim(), added[i], images, html);
             i++;
             while (i < lines.Count && !StartsBlock(lines[i]))
             {
                 html.Append('\n');
-                Inline.Render(lines[i].Trim(), images, html);
+                Inline.Render(lines[i].Trim(), added[i], images, html);
                 i++;
             }
 
@@ -422,12 +433,12 @@ internal static class NoteHtml
                 {
                     // Job 594: "- > quote" is a quote inside the item, as the editor saves a typed "> " in a bullet.
                     content.Append("<blockquote><p>");
-                    Inline.Render(item.Text[2..].Trim(), images, content);
+                    Inline.Render(item.Text[2..].Trim(), added[i], images, content);
                     content.Append("</p></blockquote>");
                 }
                 else
                 {
-                    Inline.Render(item.Text, images, content);
+                    Inline.Render(item.Text, added[i], images, content);
                 }
 
                 stack[^1].Items.Add(new ListItem(item.Task + content.ToString()));
@@ -647,14 +658,32 @@ internal static class NoteHtml
             }
         }
 
-        public static void Render(string line, Images images, StringBuilder html)
+        public static void Render(string line, HashSet<int>? added, Images images, StringBuilder html)
         {
-            Inline inline = new Inline(Tokenize(line), images);
+            Inline inline = new Inline(Tokenize(line, added), images);
             inline.Render(0, inline.tokens.Length, 0, true, html);
         }
 
-        private static Token[] Tokenize(string line)
+        // The backticks of line that added names (counted from 0), each as the index of the backslash before it. Trimming
+        // a line and taking off its marker drops no backtick, so the count holds for the piece rendered.
+        private static HashSet<int> AddedAt(string line, HashSet<int>? added)
         {
+            HashSet<int> at = [];
+            int count = 0;
+            for (int i = 0; added is not null && i < line.Length; i++)
+            {
+                if (line[i] == '`' && added.Contains(count++))
+                {
+                    at.Add(i - 1);
+                }
+            }
+
+            return at;
+        }
+
+        private static Token[] Tokenize(string line, HashSet<int>? added)
+        {
+            HashSet<int> hidden = AddedAt(line, added);
             List<(int From, int To, string Text)> atoms = [];
             TagParser.ScanLine(line, (from, to, tag) => atoms.Add((from, to, TagParser.Format(tag))));
             foreach ((int from, int to, string target) in NoteLinkParser.LineLinks(line))
@@ -695,6 +724,13 @@ internal static class NoteHtml
                     continue;
                 }
 
+                if (hidden.Contains(i))
+                {
+                    tokens.Add(new Token('`', null, null));
+                    i += 2;
+                    continue;
+                }
+
                 if (line[i] == '`')
                 {
                     int run = i;
@@ -715,12 +751,12 @@ internal static class NoteHtml
                         continue;
                     }
 
-                    for (int b = i; b < run; b++)
+                    // Plain text: the whole run, or only its first backtick when that is escaped.
+                    for (; i < end; i++)
                     {
                         tokens.Add(new Token('`', null, null));
                     }
 
-                    i = run;
                     continue;
                 }
 
