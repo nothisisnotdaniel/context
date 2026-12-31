@@ -28,11 +28,17 @@ the strong-name signing, the hang timeout or a timing test.
   `packageSourceMapping` lets `Verdict.DecisionUi` come only from `github` and every other package only from nuget.org.
   GitHub Packages needs a token for reading too. It comes from the environment variable
   `NuGetPackageSourceCredentials_github` (`Username=<name>;Password=<token>`) and is in no file: on a developer's machine
-  a `read:packages` token (README, Building Context), in both workflows `github.token` with `packages: read`, in the
-  `env:` of the restore steps only. In `release.yml` that token can also write (`contents: write`, for the release), so
-  its three restore steps hold more than reading needs; it goes only to GitHub, and only the released code runs there.
-  A command that runs the repository's code after it uses `--no-restore` or `--no-build`. One setup step by hand: the
-  package's settings, `Manage Actions access`, must give the Context repository read access.
+  a `read:packages` token (README, Building Context), in the workflows a token that can only read, in the `env:` of the
+  restore steps only (decision record 750). In `ci.yml` that is `github.token` with `packages: read`. In `release.yml`
+  `github.token` can write (`contents: write`, for the release), so its three restore steps use the repository secret
+  `VERDICT_PACKAGES_READ_TOKEN` instead; when it is missing or empty, the step stops with a message that names it.
+  A command that runs the repository's code after the restore uses `--no-restore` or `--no-build`.
+  Setup by hand:
+  - **For `ci.yml`:** in the package's settings, `Manage Actions access`, give the Context repository the role Read.
+  - **For `release.yml`:** create a classic personal access token with only the `read:packages` scope, on an account that
+    can read the package, and store it as the repository secret `VERDICT_PACKAGES_READ_TOKEN` (the Context repository's
+    Settings, Secrets and variables, Actions). When the token expires, every release fails in `Restore`: create a new
+    one before that and overwrite the secret.
 - **Security pin (job 591):** NuGetAudit stays on at its default level and no advisory is suppressed
   (`PackageLockTests` fails on any `NuGetAudit*` setting or `NU1903` in a warning list). `Context.Desktop.Tests`
   pins `Microsoft.Extensions.Validation` 10.0.16 directly (GHSA-rqwp-67g9-2w53: bunit 2.13.3 brings 10.0.13);
@@ -148,7 +154,7 @@ the strong-name signing, the hang timeout or a timing test.
 
 ## Release
 
-- **Release:** `.github/workflows/release.yml` (next to `ci.yml` there is no third workflow; `contents: write`; secrets only in the macOS signing step, see Signing)
+- **Release:** `.github/workflows/release.yml` (next to `ci.yml` there is no third workflow; `contents: write`; secrets only in the macOS signing step, see Signing, and the three restore steps, see Package source)
   has two triggers: a push to `develop` and a merged `develop` -> `main` pull request titled exactly
   `release vX.Y.Z`. A pushed tag starts no release; proper releases come only from a merged release PR on main (any
   other event reaching the Version step is refused). Four jobs: `release` (`ubuntu-latest`), then `desktop-macos`
@@ -320,9 +326,9 @@ the strong-name signing, the hang timeout or a timing test.
     scripts and step `if:`s read `env.MACOS_SIGNING`. Each job reads the variable when it starts, so change it only
     between runs (else the notes can name the other kind of build). The macOS `Check version` step fails on any other value, and
     `release-notes.sh` refuses it too. Not `on` (the default): the step `Bundle, ad-hoc sign and zip`
-    (`if: env.MACOS_SIGNING != 'on'`) runs as before and no secret is read. `on`: the step `Bundle, sign, notarize and
-    zip` (`if: env.MACOS_SIGNING == 'on'`) runs instead; it is the only place a secret appears (its `env:`, no
-    `GH_TOKEN`): `MACOS_CERTIFICATE_P12` (base64 of the Developer ID Application `.p12`),
+    (`if: env.MACOS_SIGNING != 'on'`) runs as before and no signing secret is read. `on`: the step
+    `Bundle, sign, notarize and zip` (`if: env.MACOS_SIGNING == 'on'`) runs instead; it is the only place a signing
+    secret appears (its `env:`, no `GH_TOKEN`): `MACOS_CERTIFICATE_P12` (base64 of the Developer ID Application `.p12`),
     `MACOS_CERTIFICATE_PASSWORD`, `NOTARY_KEY_P8` (the text of the App Store Connect API key file), `NOTARY_KEY_ID`,
     `NOTARY_ISSUER_ID`. The step checks that all five are set (one stderr line with the name, never a value), then
     under `umask 077` (put back before the first bundle is built, so the shipped app keeps the ad-hoc build's file
@@ -369,7 +375,7 @@ the strong-name signing, the hang timeout or a timing test.
     and higher prereleases stay. With immutable releases on, GitHub may refuse the delete; the step then only warns.
   - **Rules:** actions pinned to commit SHAs (the same two as `ci.yml`, tag in the trailing comment); no `${{ }}`
     inside a `run:` script: PR fields, refs and the token reach the shell only through `env:` and the runner's own
-    variables. `github.token` is the only credential of every other step than the signing step (the create, publish and prune steps, the Windows `Pack` and the two uploads as `GH_TOKEN`; only the restore steps get it as `NuGetPackageSourceCredentials_github`, job 1125). The new scripts (also `.github/scripts/gh-retry.sh`) are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts came from another app of the suite (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, the original only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
+    variables. `github.token` is the only credential of every other step than the signing step and the restore steps (the create, publish and prune steps, the Windows `Pack` and the two uploads as `GH_TOKEN`); the restore steps get only `VERDICT_PACKAGES_READ_TOKEN`, as `NuGetPackageSourceCredentials_github` (job 1125). The new scripts (also `.github/scripts/gh-retry.sh`) are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts came from another app of the suite (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, the original only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
     only through the small YAML reader `tests/Context.Tests/WorkflowYaml.cs` (block mappings and sequences, plain and
     quoted scalars, `|` and `>` blocks, comments; anything else throws), so reformatting the YAML does not break the
     tests, and it runs the scripts with `bash` (also the Version, `Check version` and create steps, the Windows `Pack`

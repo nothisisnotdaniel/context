@@ -70,7 +70,7 @@
 #     changing it during a run, or before re-running a failed desktop-macos job, can leave release notes that
 #     name the other kind of build, so change it only between runs.
 #   - Not on (the default): the macOS apps get only an ad-hoc signature (codesign identity "-", which Apple
-#     silicon needs to run anything), and no secret is read.
+#     silicon needs to run anything), and no signing secret is read.
 #   - On: the step "Bundle, sign, notarize and zip" builds each Context.app (.github/scripts/macos-app.sh),
 #     signs it with the one Developer ID Application identity of the certificate for the hardened runtime
 #     (.github/scripts/macos-sign.sh with .github/scripts/macos-entitlements.plist: allow-jit only), has Apple
@@ -92,10 +92,13 @@
 #     It shares the runner with the signing step and could change what that step uses, so it is trusted there.
 #   - The asset names are the same either way, and the release notes header
 #     (.github/scripts/release-notes.sh) says which kind of macOS build it is.
-#   - github.token is the only credential every other step has: as GH_TOKEN where gh runs, and in the three
-#     Restore steps as the credential of the package source github (nuget.config; Verdict.DecisionUi comes from
-#     GitHub Packages, which needs packages: read). Test and both desktop Publish steps run with --no-restore,
-#     so they never need it. The updater checks no signature: an update
+#   - The three Restore steps have one secret and no GitHub token: VERDICT_PACKAGES_READ_TOKEN, a repository
+#     secret with a token that has only read:packages, as the credential of the package source github
+#     (nuget.config; Verdict.DecisionUi comes from GitHub Packages). github.token can write here, so it never
+#     goes to a restore. A missing or empty secret stops the step with its name. Test and both desktop Publish
+#     steps run with --no-restore, so they never need it.
+#   - github.token is the only credential every other step has, as GH_TOKEN where gh runs.
+#   - The updater checks no signature: an update
 #     is trusted only because it comes over HTTPS from this repository's releases, which only this workflow
 #     writes. Whoever can write a release here can run code on every installed copy. The repository URL is
 #     fixed in every installed copy: never rename, transfer or delete the repository or the account while
@@ -124,7 +127,6 @@ on:
 
 permissions:
   contents: write
-  packages: read
 
 # One run at a time across both triggers; a running job is never cancelled (see the header).
 concurrency:
@@ -241,11 +243,20 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "target=$TARGET" >> "$GITHUB_OUTPUT"
 
-      # A step of its own, so that the tests never see the package credential.
+      # A step of its own, so that the tests never see the package credential. It stops before the restore when the
+      # secret is missing or empty (an unset secret is an empty text), as in the two desktop jobs.
       - name: Restore
         env:
-          NuGetPackageSourceCredentials_github: Username=github-actions;Password=${{ github.token }}
-        run: dotnet restore --force
+          NuGetPackageSourceCredentials_github: Username=github-actions;Password=${{ secrets.VERDICT_PACKAGES_READ_TOKEN }}
+        run: |
+          case "$NuGetPackageSourceCredentials_github" in
+            *Password=*[![:space:]]*) ;;
+            *)
+              echo "The repository secret VERDICT_PACKAGES_READ_TOKEN is missing or empty (docs/release.md, Package source)" >&2
+              exit 1
+              ;;
+          esac
+          dotnet restore --force
 
       # The tests run on the normal build (no version override): some tests pin the csproj version.
       - name: Test
@@ -428,8 +439,16 @@ jobs:
       # One restore for both architectures (RuntimeIdentifiers in the csproj); SelfContained also gets the runtimes.
       - name: Restore
         env:
-          NuGetPackageSourceCredentials_github: Username=github-actions;Password=${{ github.token }}
-        run: dotnet restore src/Context.Desktop --force -p:SelfContained=true
+          NuGetPackageSourceCredentials_github: Username=github-actions;Password=${{ secrets.VERDICT_PACKAGES_READ_TOKEN }}
+        run: |
+          case "$NuGetPackageSourceCredentials_github" in
+            *Password=*[![:space:]]*) ;;
+            *)
+              echo "The repository secret VERDICT_PACKAGES_READ_TOKEN is missing or empty (docs/release.md, Package source)" >&2
+              exit 1
+              ;;
+          esac
+          dotnet restore src/Context.Desktop --force -p:SelfContained=true
 
       - name: Publish
         run: |
@@ -626,8 +645,16 @@ jobs:
       # SelfContained also gets the runtime.
       - name: Restore
         env:
-          NuGetPackageSourceCredentials_github: Username=github-actions;Password=${{ github.token }}
-        run: dotnet restore src/Context.Desktop --force -p:SelfContained=true
+          NuGetPackageSourceCredentials_github: Username=github-actions;Password=${{ secrets.VERDICT_PACKAGES_READ_TOKEN }}
+        run: |
+          case "$NuGetPackageSourceCredentials_github" in
+            *Password=*[![:space:]]*) ;;
+            *)
+              echo "The repository secret VERDICT_PACKAGES_READ_TOKEN is missing or empty (docs/release.md, Package source)" >&2
+              exit 1
+              ;;
+          esac
+          dotnet restore src/Context.Desktop --force -p:SelfContained=true
 
       - name: Publish
         run: dotnet publish src/Context.Desktop -c Release --self-contained --no-restore -p:Version="$VERSION" -f net10.0-windows10.0.19041.0 -r win-x64 -o publish/win-x64

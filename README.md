@@ -567,5 +567,6 @@ dotnet build
 dotnet test
 ```
 
-Every other package comes from nuget.org. In GitHub Actions the workflows use their own token; for that the Context
-repository needs read access in the package's settings (`Manage Actions access`).
+Every other package comes from nuget.org. In GitHub Actions the checks use the workflow's own token, for which the
+Context repository needs read access in the package's settings (`Manage Actions access`). Releases use the repository
+secret `VERDICT_PACKAGES_READ_TOKEN` (`docs/release.md`, Package source).
