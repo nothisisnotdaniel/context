@@ -29,8 +29,8 @@ On the release page, find the value starting with `sha256:` next to your file. T
 file you downloaded. In the command, replace `<file>` with your file: type the command up to there, leave a space and
 drag the file into the window.
 
-- **Mac**, in the Terminal app: `shasum -a 256 <file>`. Check the `.zip`. Safari may have unzipped it already and
-  moved the `.zip` to the Trash.
+- **Mac**, in the Terminal app: `shasum -a 256 <file>`. Check the `.zip`: if Safari has unzipped it
+  and moved it to the Trash, drag it back to Downloads first.
 - **Windows**, in PowerShell: `Get-FileHash <file>`
 
 The two values must be the same; capital or small letters don't matter (`Get-FileHash` prints capitals). If they
