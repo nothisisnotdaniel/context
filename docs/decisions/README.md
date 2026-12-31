@@ -29,3 +29,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [752](752-verdict-decisions-wait-for-a-click.md) | A decision from Verdict changes a note only after a click | accepted | #685 |
 | [753](753-split-view-pages-in-panes.md) | Split view: a page opens in one pane, Cmd+click means the other pane | accepted | #731 |
 | [754](754-back-and-forward-include-pages.md) | Back and Forward include pages | accepted | #885 |
+| [755](755-pages-come-back-after-a-restart.md) | Pages come back after a restart, without search text or filters | accepted | #886 |
