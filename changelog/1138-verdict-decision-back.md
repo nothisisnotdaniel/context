@@ -1,0 +1,1 @@
+Context now offers decisions made in Verdict on the Decisions page and on the question's page, and writes one into your note only after you confirm the exact text. This needs a Verdict version that publishes its decisions, which is not out yet.

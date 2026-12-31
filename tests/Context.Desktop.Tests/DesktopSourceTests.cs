@@ -37,11 +37,12 @@ public sealed class DesktopSourceTests
     // 1088: GraphRestore.RestoreBackup, SettingsStore.RemoveFolderPaths and PrivateFile.CloseFolder.
     // 1092: NoteHistory.ThinByAge and SettingsStore.SaveThinByAge. 1125: DecisionAnswer.Decide and AddOption, the text
     // edits of DesktopActions.DecideQuestion and AddQuestionOption. 1136: VerdictIntake.SendToVerdict (VerdictSent.Save is
-    // matched by Save).
+    // matched by Save). 1138: VerdictEdit.ReplaceDecision and AppendDecision, the text edits of
+    // DesktopActions.PrepareVerdictDecision (VerdictTaken.Save is matched by Save).
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|ProtectVersion|UnprotectVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|SetTextAndDue|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder|ThinByAge|SaveThinByAge|Decide|AddOption|SendToVerdict)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|SetTextAndDue|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder|ThinByAge|SaveThinByAge|Decide|AddOption|SendToVerdict|ReplaceDecision|AppendDecision)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -912,6 +913,7 @@ public sealed class DesktopSourceTests
         const int TodoSuggestionsRing = 1; // Job 1101: the scrolled todo suggestions of a note.
         const int AiRewriteRing = 1; // Job 1116: the scrolled texts of an AI rewrite.
         const int MoreActionsPillRing = 1; // Job 1130: the note header's More actions pill.
+        const int VerdictParagraphRing = 1; // Job 1138: the scrolled paragraph of a decision from Verdict.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
@@ -920,7 +922,7 @@ public sealed class DesktopSourceTests
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
                 + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing + HandoverRing
                 + AiRequestRing + OnThisDayRing + DoneTodoRing + HistoryThinRing + AiSummaryRing + TodoSuggestionsRing
-                + AiRewriteRing + MoreActionsPillRing,
+                + AiRewriteRing + MoreActionsPillRing + VerdictParagraphRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
@@ -1142,7 +1144,7 @@ public sealed class DesktopSourceTests
             ".subpages h2", ".board-column h3", ".todos .waiting-for h3", ".todos-region .to-review h3",
             ".todos-region .last-closed h3", ".item-panel h2",
             ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3", ".settings-panel .theme-editor h4",
-            ".meeting-todos h3", ".sources-panel h2", "section.on-this-day h3",
+            ".meeting-todos h3", ".sources-panel h2", "section.on-this-day h3", ".verdict-offers h3",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), headings);
     }

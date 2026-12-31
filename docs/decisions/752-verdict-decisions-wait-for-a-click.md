@@ -1,6 +1,6 @@
 # 752 A decision from Verdict changes a note only after a click
 
-Status: accepted
+Status: done (backlog item #688, job 1138)
 From: Context #685, 2026-12-28
 
 ## Context

@@ -1,6 +1,7 @@
 namespace Context.Tests;
 
-// 1136 AC-14: the watch on Verdict's intake and context-status folders. The events come from FakeFolderWatches.
+// 1136 AC-14, 1138 AC-8: the watch on Verdict's intake, context-status and context-decisions folders. The events come
+// from FakeFolderWatches.
 public sealed class VerdictWatcherTests : IDisposable
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
@@ -15,14 +16,14 @@ public sealed class VerdictWatcherTests : IDisposable
         refreshed.Dispose();
     }
 
-    // Both folders are watched, not what is below them; a finished file refreshes, whichever folder it is in.
+    // All three folders are watched, not what is below them; a finished file refreshes, whichever folder it is in.
     [Fact]
     public async Task Json_Refreshes()
     {
         VerdictFiles.Make(data.VerdictFolder!);
         using VerdictWatcher watcher = Create();
         watcher.Start();
-        Assert.Equal(["intake", "context-status"], watches.Made.Select(w => Path.GetFileName(w.Spec.Path)));
+        Assert.Equal(["intake", "context-status", "context-decisions"], watches.Made.Select(w => Path.GetFileName(w.Spec.Path)));
         Assert.All(watches.Made, w => Assert.True(w.Started && !w.Spec.IncludeSubdirectories));
 
         foreach (FakeFolderWatch watch in watches.Made)
@@ -65,9 +66,9 @@ public sealed class VerdictWatcherTests : IDisposable
         VerdictFiles.Make(data.VerdictFolder!);
         watcher.Look();
         Assert.True(await refreshed.WaitAsync(Wait));
-        Assert.Equal(2, watches.Made.Length);
+        Assert.Equal(3, watches.Made.Length);
         watcher.Look();
-        Assert.Equal(2, watches.Made.Length);
+        Assert.Equal(3, watches.Made.Length);
 
         Directory.Delete(data.VerdictFolder!, recursive: true);
         watcher.Look();
@@ -75,7 +76,7 @@ public sealed class VerdictWatcherTests : IDisposable
         VerdictFiles.Make(data.VerdictFolder!);
         watcher.Look();
         Assert.True(await refreshed.WaitAsync(Wait));
-        Assert.Equal(4, watches.Made.Length);
+        Assert.Equal(6, watches.Made.Length);
     }
 
     // A broken watch refreshes and is replaced on the next look; after Dispose nothing happens any more.
@@ -92,7 +93,7 @@ public sealed class VerdictWatcherTests : IDisposable
         Assert.True(await refreshed.WaitAsync(Wait));
         Assert.True(intake.Disposed);
         watcher.Look();
-        Assert.Equal(3, watches.Made.Length);
+        Assert.Equal(4, watches.Made.Length);
         Assert.True(await refreshed.WaitAsync(Wait));
 
         watcher.Dispose();
@@ -100,7 +101,7 @@ public sealed class VerdictWatcherTests : IDisposable
         watcher.Look();
         Assert.False(watcher.Pending);
         Assert.All(watches.Made, w => Assert.True(w.Disposed));
-        Assert.Equal(3, watches.Made.Length);
+        Assert.Equal(4, watches.Made.Length);
     }
 
     private VerdictWatcher Create() => new(data.VerdictFolder!, data.CreateState())

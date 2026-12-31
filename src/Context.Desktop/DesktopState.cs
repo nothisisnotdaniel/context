@@ -3093,6 +3093,145 @@ internal sealed class DesktopState
         }
     });
 
+    /// <summary>The decisions of Verdict taken into a note or dismissed (job 1138); only the actions write it.</summary>
+    internal VerdictTaken VerdictTakenDecisions => new(notes.Root);
+
+    /// <summary>
+    /// Job 1138: what came back from Verdict (<see cref="ReadVerdictInbox"/>), off the calling thread; <c>null</c> without
+    /// <see cref="VerdictFolder"/>, <see cref="VerdictInbox.Unreadable"/> when the index or a note can't be read. Reads
+    /// only, never throws.
+    /// </summary>
+    public Task<VerdictInbox?> VerdictDecisions() => Task.Run(() =>
+    {
+        try
+        {
+            return ReadVerdictInbox();
+        }
+        catch (Exception)
+        {
+            return new VerdictInbox { Unreadable = true };
+        }
+    });
+
+    /// <summary>
+    /// The decisions in Verdict's folder, with where each goes in the notes as they are on disk now; <c>null</c> without
+    /// <see cref="VerdictFolder"/>. Throws when the index or the notes can't be read.
+    /// </summary>
+    internal VerdictInbox? ReadVerdictInbox()
+    {
+        if (VerdictFolder is not string folder)
+        {
+            return null;
+        }
+
+        DateTimeOffset now = new(DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc));
+        VerdictDecisionFiles files = VerdictDecision.ReadAll(folder, now);
+        if (files.Decisions.Count == 0)
+        {
+            return new VerdictInbox { Refused = files.Refused };
+        }
+
+        IReadOnlyList<VerdictTakenDecision> taken;
+        try
+        {
+            taken = VerdictTakenDecisions.Read();
+        }
+        catch (VerdictTakenException)
+        {
+            return new VerdictInbox { Refused = files.Refused, RecordUnreadable = true };
+        }
+
+        lock (indexGate)
+        {
+            index.Sync(notes);
+        }
+
+        Lazy<IReadOnlyList<NoteInfo>> listed = new(() => notes.List());
+        Lazy<IReadOnlyList<NoteInfo>> hidden = new(() => notes.ListSensitive());
+        Lazy<Func<string, string>> links = new(
+            () => PrivateLinks(listed.Value, hidden.Value, PrivateText.TaggedInStore(notes, listed.Value)));
+        Lazy<HashSet<string>> sent = new(SentToVerdict);
+        VerdictNames names = VerdictNames.Read(folder);
+
+        // Each note is read and parsed once per load, however many decisions belong to it.
+        Dictionary<string, List<VerdictPlace>> read = new(StringComparer.Ordinal);
+        List<VerdictPlace> Places(string note) => read.TryGetValue(note, out List<VerdictPlace>? places)
+            ? places
+            : read[note] = PlacesIn(note);
+        Lazy<List<VerdictPlace>> entries = new(
+            () => Places(VerdictArrivals.NoteName).Where(p => p.Marker is { Open: false, Token: not null }).ToList());
+        VerdictArrivals arrivals = new(
+            files.Decisions, taken, key => VerdictPlacesOf(key, Places).Count > 0 || sent.Value.Contains(key));
+        IReadOnlyList<VerdictOffer> offers = arrivals.Offers(
+            token => VerdictPlacesOf(token, Places),
+            () => entries.Value,
+            text => VerdictIntake.Line(text, links.Value),
+            names,
+            Zone);
+        Dictionary<VerdictRefusal, int> refused = new(files.Refused);
+        if (arrivals.Unknown > 0)
+        {
+            refused[VerdictRefusal.UnknownQuestion] = arrivals.Unknown;
+        }
+
+        return new VerdictInbox { Offers = offers, Refused = refused, Names = names, Arrivals = arrivals };
+    }
+
+    // The keys ever sent to Verdict from here; none when the record can't be read.
+    private HashSet<string> SentToVerdict()
+    {
+        try
+        {
+            return VerdictSends.Read().Select(q => q.Key).ToHashSet(StringComparer.Ordinal);
+        }
+        catch (VerdictSentException)
+        {
+            return [];
+        }
+    }
+
+    // The markers with this full token, as written, in the plain notes that own it: this folder's and those of folders
+    // with the same prefix. placesIn gives a note's markers.
+    private List<VerdictPlace> VerdictPlacesOf(string token, Func<string, List<VerdictPlace>> placesIn)
+    {
+        if (!DecisionParser.TryParseReference(token, out DecisionRef reference) || reference.Prefix is not string prefix
+            || DecisionParser.Label(prefix, reference.Number) != token)
+        {
+            return [];
+        }
+
+        List<string> owners;
+        lock (indexGate)
+        {
+            owners = index.DecisionFolderAliases().Where(a => a.Prefix == prefix).Select(a => a.Alias).Prepend(prefix)
+                .Select(p => index.DecisionByKey(p, reference.Number)?.Note)
+                .OfType<string>()
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+        }
+
+        return owners
+            .SelectMany(n => placesIn(n).Where(p => p.Marker.Prefix == prefix && p.Marker.Number == reference.Number).Take(1))
+            .ToList();
+    }
+
+    // The markers in the plain note called name; none when it is gone.
+    private List<VerdictPlace> PlacesIn(string name) =>
+        notes.TryFind(name, out NoteInfo? found) ? VerdictPlace.All(found!.Name, notes.ReadForEdit(found!).Text) : [];
+
+    /// <summary>
+    /// A question's text as it leaves Context (job 1136): links to sealed notes are hidden like those to
+    /// <c>#private</c> ones (<paramref name="tagged"/>), as their names don't leave Context either.
+    /// </summary>
+    internal static Func<string, string> PrivateLinks(
+        IReadOnlyList<NoteInfo> listed, IReadOnlyList<NoteInfo> hidden, Func<string, bool> tagged)
+    {
+        HashSet<string> closed = hidden.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+        NameLookup names = new(listed.Select(n => n.Name).Concat(closed));
+        return text => PrivateText.ReplaceLinks(
+            text, names, name => closed.Contains(name) || PrivateText.IsPrivateName(name, tagged));
+    }
+
     /// <summary>
     /// The glossary (job 380, <see cref="GlossaryView.Build"/> after syncing the index), kept to the terms that match
     /// <paramref name="filter"/>, off the calling thread under the index lock. Reads only and never throws: any failure
