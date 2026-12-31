@@ -126,8 +126,9 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
   split shown (`CurrentSplit()`) differs from the one the last save settled (`splitSettled`): split opened, a pane's
   note changed, a rename or move of a shown note, the divider moved (once at the end of a drag), a pane closed
   (saves null). `SaveSplitAsync` writes through `DesktopActions.SetSplit` (no refresh) and writes again when the
-  split changed meanwhile. A refused or failed save shows red `Can't save the split view.` in the status bar and
-  keeps the split for the session; the next change tries again.
+  split changed meanwhile. `SetSplit` is never `Busy` (job 1158): it waits for the write of an action that runs, and
+  an action started meanwhile, such as ticking a todo, waits for it. A refused or failed save shows red
+  `Can't save the split view.` in the status bar and keeps the split for the session; the next change tries again.
 - At start (`TakeSplit`, once the first snapshot is there and before today's start note is offered,
   `DesktopState.SplitSetting`, which never throws): both notes exist (`Snapshot.Notes` or `Snapshot.Sensitive`)
   → the split comes back with the left pane active and the saved divider, and the start note is not opened; one
@@ -139,4 +140,3 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
 - A drop or paste into the inactive pane without a press first acts on the active note.
 - Pages are not saved: after a restart both panes show their notes. The trails and
   what pages keep for Back and Forward are gone too.
-- A save that runs into another action gets `Busy` and shows the red line; the next change saves again.

@@ -1,6 +1,7 @@
 using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 
 namespace Context.Tests;
 
@@ -48,6 +49,68 @@ public sealed class LastClosedPanelTests : IDisposable
         Assert.Equal("Plan", cut.Find(".note-title").TextContent);
         Assert.Equal(mounts, js.Calls("ContextEditor.mount").Count);
         Assert.Empty(js.LineJumps());
+    }
+
+    // 1158 AC-1: a todo ticked while the save of a just opened split still runs is done once that save goes on; it is not
+    // refused as busy.
+    [Fact]
+    public async Task Tick_WhileSplitIsSaved_IsDone()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        data.WriteNote("Beta", "# Beta\n");
+        data.WriteNote("Meeting", "# Meeting\n\n- GLATER call Anna\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.note-todo")), Wait);
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        int writes = 0;
+        data.Actions!.BeforeWrite = () =>
+        {
+            if (Interlocked.Increment(ref writes) == 1)
+            {
+                entered.Set();
+                release.Wait(Wait);
+            }
+        };
+
+        try
+        {
+            await StaleClick.ClickAsync(cut, ".top-bar button.split-open");
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".switcher-input")), Wait);
+            await StaleClick.InputAsync(cut, ".switcher-input", new ChangeEventArgs { Value = "Beta" });
+            await StaleClick.KeyDownAsync(cut, ".switcher-input", new KeyboardEventArgs { Key = "Enter" });
+            Assert.True(entered.Wait(Wait));
+            cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".note-pane").Count), Wait);
+            await data.State.ReloadsSettled().WaitAsync(Wait);
+            Assert.False(cut.Instance.SplitSaved);
+
+            ChangeEventArgs ticked = new ChangeEventArgs { Value = true };
+            Task tick = StaleClick.ChangeAsync(cut, "li.note-todo input[type=checkbox]", ticked);
+            // The dispatcher runs its work in order, so after this empty call the tick has reached its action.
+            await cut.InvokeAsync(() => { });
+            Assert.NotEqual(DesktopActions.BusyText, data.StatusBar.Shown.Message.Text);
+            Assert.False(tick.IsCompleted);
+            release.Set();
+            await tick.WaitAsync(Wait);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        cut.WaitForAssertion(() => Assert.Equal(["call Anna"], RowTexts(cut)), Wait);
+        cut.WaitForAssertion(
+            () => Assert.StartsWith("Done: ", cut.Find("p.main-status").TextContent, StringComparison.Ordinal),
+            Wait);
+        Assert.Equal("# Meeting\n\n- GDONE call Anna\n", File.ReadAllText(Path.Combine(data.Root, "Meeting.md")));
+        Assert.Single(
+            File.ReadAllLines(Path.Combine(data.Root, "done.md")),
+            l => l.Contains("call Anna", StringComparison.Ordinal));
+        cut.WaitForAssertion(() => Assert.True(cut.Instance.SplitSaved), Wait);
+        Assert.Equal(new SplitLayout("Plan", "Beta", 50), data.State.SplitSetting());
     }
 
     // AC-4, AC-6: with no done log the panel renders nothing and To review still follows the todos.

@@ -399,7 +399,9 @@ internal sealed record MeetingHeadingsChange
 /// <summary>
 /// The only place the desktop app changes data. Every action calls the same Core stores and checks as the console,
 /// never throws, runs one at a time (a call made while another runs is refused as <see cref="ActionReason.Busy"/>) and
-/// refreshes <see cref="DesktopState"/> after a change. Components call it only from event handlers. Not one at a time:
+/// refreshes <see cref="DesktopState"/> after a change. Components call it only from event handlers.
+/// <see cref="SetSplit"/>, which saves the split behind the user's back, waits for a running action's write instead of
+/// being refused, and an action started meanwhile waits for it (job 1158). Not one at a time:
 /// <see cref="RecordOpened"/>, and <see cref="SharePdf"/>, which writes only a new file outside the data folder (#339).
 /// </summary>
 internal sealed class DesktopActions
@@ -799,6 +801,9 @@ internal sealed class DesktopActions
     private readonly INotifier? notifier;
     private readonly IScreenCapture? screenCapture;
     private int running;
+
+    // Job 1158: held around every write, so the split's own save (SetSplit) and an action wait for each other.
+    private readonly SemaphoreSlim writing = new SemaphoreSlim(1, 1);
 
     // Plain fields: only AutoBriefingNow touches them, and Run lets one action run at a time.
     // Set by the first AutoBriefing that runs (the start-up call); later calls are ticks.
@@ -4508,11 +4513,12 @@ internal sealed class DesktopActions
 
     /// <summary>
     /// Stores the split view (job 806, <c>"split"</c> in <c>settings.json</c>, every other property kept), or removes it
-    /// for null, without a refresh: no note or todo changes. Done with an empty text; an empty or equal pair of names
-    /// is Refused, a file that can't be read, would be too large or can't be written is not changed: Refused or Failed,
-    /// all with <see cref="SplitNotSavedText"/>.
+    /// for null, without a refresh: no note or todo changes. Never Busy: it waits for a running action's write, and an
+    /// action started meanwhile waits for it (job 1158). Done with an empty text; an empty or equal pair of names is
+    /// Refused, a file that can't be read, would be too large or can't be written is not changed: Refused or Failed, all
+    /// with <see cref="SplitNotSavedText"/>.
     /// </summary>
-    public Task<ActionResult> SetSplit(SplitLayout? layout) => Run(() => SetSplitNow(layout), refresh: false);
+    public Task<ActionResult> SetSplit(SplitLayout? layout) => Write(() => SetSplitNow(layout));
 
     private ActionResult SetSplitNow(SplitLayout? layout)
     {
@@ -5202,6 +5208,28 @@ internal sealed class DesktopActions
 
     private static ActionResult Failed(ActionReason reason, string text) => new(ActionKind.Failed, reason, text);
 
+    // Runs one write off the calling thread, after the one that runs now.
+    private async Task<ActionResult> Write(Func<ActionResult> action)
+    {
+        await writing.WaitAsync();
+        try
+        {
+            return await Task.Run(() =>
+            {
+                BeforeWrite?.Invoke();
+                return action();
+            });
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, FailedText);
+        }
+        finally
+        {
+            writing.Release();
+        }
+    }
+
     private async Task<ActionResult> Run(Func<ActionResult> action, bool refresh = true)
     {
         if (Interlocked.CompareExchange(ref running, 1, 0) != 0)
@@ -5211,20 +5239,7 @@ internal sealed class DesktopActions
 
         try
         {
-            ActionResult result;
-            try
-            {
-                result = await Task.Run(() =>
-                {
-                    BeforeWrite?.Invoke();
-                    return action();
-                });
-            }
-            catch (Exception)
-            {
-                result = Failed(ActionReason.WriteFailed, FailedText);
-            }
-
+            ActionResult result = await Write(action);
             bool changed = (result.Kind == ActionKind.Done && result.Reason != ActionReason.Unchanged)
                 || result.Reason == ActionReason.LineKept;
             if (refresh && changed)

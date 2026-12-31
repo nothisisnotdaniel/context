@@ -5921,7 +5921,7 @@ else
     // Whether the split shown differs from the one the last save settled, and both of them as SplitWatch's key.
     private bool SplitChanged => !Equals(CurrentSplit(), splitSettled);
 
-    /// <summary>Whether no save of the split runs or is due, so it refuses no other action as busy; for tests.</summary>
+    /// <summary>Whether no save of the split runs or is due, so <c>settings.json</c> has the split shown; for tests.</summary>
     internal bool SplitSaved => !splitSaving && !SplitChanged;
 
     private string SplitKey => $"{CurrentSplit()}\n{splitSettled}";
