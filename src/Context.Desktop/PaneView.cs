@@ -63,18 +63,6 @@ internal sealed class PaneView
     /// </summary>
     public string? DecisionsShown { get; set; }
 
-    /// <summary>
-    /// Job 804: the note the Decisions view was opened over (its trail entry; null: none) and the pane's scroll top then
-    /// (null: not known, the view was opened over another page). Close and Back show it again.
-    /// </summary>
-    public (NoteTrail.Target? Note, double? Scroll) DecisionsOrigin { get; set; }
-
-    /// <summary>
-    /// The note last opened from the Decisions view, with the view's tag and origin: Back from it shows the view again.
-    /// Any other open, a step or another page ends it.
-    /// </summary>
-    public (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? DecisionsBack { get; set; }
-
     /// <summary>Job 1125: the label of the open question (1234, ab12-1234) while <see cref="Page.Decide"/> is shown.</summary>
     public string? QuestionShown { get; set; }
 
@@ -92,6 +80,21 @@ internal sealed class PaneView
     /// <summary>The scroll top the pane gets after the next render (its note's editor stayed mounted).</summary>
     public double? RegionScroll { get; set; }
 
+    /// <summary>The state slot of the trail entry shown (job 1150); a page is made anew when it changes.</summary>
+    public PageSlot? Slot { get; set; }
+
+    /// <summary>Bumped by each step, so the panels above the note are made anew and report their first load.</summary>
+    public int Stepped { get; set; }
+
+    /// <summary>The scroll top a step gives the pane once <see cref="StepWaits"/> first loads have rendered.</summary>
+    public double StepScroll { get; set; }
+
+    /// <summary>How many first loads the step's scroll place still waits for; 0: none is waiting.</summary>
+    public int StepWaits { get; set; }
+
+    /// <summary>Whether one of them is the first load of the note's new editor, under a panel.</summary>
+    public bool StepEditor { get; set; }
+
     public NoteEditor? Editor { get; set; }
 
     public JournalPanel? Journal { get; set; }
@@ -105,6 +108,10 @@ internal sealed class PaneView
 
     /// <summary>The shown tag, find, review or similar panel counts only while the journal doesn't hide it.</summary>
     public bool PanelsShown => Page != Page.Journal;
+
+    /// <summary>How many panels stand above the note or page.</summary>
+    public int Panels =>
+        (ReviewShown ? 1 : 0) + (TagShown is not null ? 1 : 0) + (FindShown is not null ? 1 : 0) + (SimilarShown ? 1 : 0);
 
     /// <summary>The title of the page (or, with none, of the topmost panel), as its heading says; null: only the note.</summary>
     public string? Title => Page switch
@@ -151,7 +158,7 @@ internal sealed class PaneView
             case Page.Decisions when view.DecisionsShown is { } tag:
                 DecisionsShown = tag;
                 break;
-            case Page.Search when view.SearchShown is { } text && !string.Equals(text, SearchShown, StringComparison.Ordinal):
+            case Page.Search when view.SearchShown is { } text && !string.Equals(text, SearchTitle ?? SearchShown, StringComparison.Ordinal):
                 SearchShown = text;
                 SearchTitle = null;
                 SearchFocus = null;

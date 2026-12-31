@@ -344,9 +344,13 @@ public sealed class BackForwardTests : IDisposable
         WaitForNote(cut, js, mounts, "Plan");
         Assert.Single(cut.FindAll(".note-area button.search-back"));
 
+        // Job 1150: the search is an entry of its own, between the two notes.
+        await SearchStep(cut, "button.note-back");
+        Assert.Empty(cut.FindAll("button.search-back"));
         await Step(cut, js, "button.note-back", "A");
         Assert.Empty(cut.FindAll("button.search-back"));
 
+        await SearchStep(cut, "button.note-forward");
         await Step(cut, js, "button.note-forward", "Plan");
         Assert.Empty(cut.FindAll("button.search-back"));
     }
@@ -416,6 +420,14 @@ public sealed class BackForwardTests : IDisposable
         await data.State!.ReloadsSettled().WaitAsync(Wait);
         await StaleClick.ClickAsync(cut, selector);
         WaitForNote(cut, js, mounts, name);
+    }
+
+    // Clicks Back or Forward and waits until the Search page shows its result again.
+    private async Task SearchStep(IRenderedComponent<Main> cut, string selector)
+    {
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        await StaleClick.ClickAsync(cut, selector);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".search-panel .search-hits li")), Wait);
     }
 
     // Deletes the open note through the page menu's confirmed delete and waits until the state no longer lists it.

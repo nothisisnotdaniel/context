@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* The done log (DesktopState.DoneWeeks): the lines of done.md grouped by Monday-to-Sunday week, newest week first. It
    reads only, and reloads whenever the state changes (also when done.md changes on disk), keeping the shown rows
    meanwhile. *@
@@ -49,6 +49,8 @@
 
     [Parameter]
     public EventCallback OnClose { get; set; }
+
+    protected override bool PageLoaded => view is not null;
 
     protected override Task OnInitializedAsync() => Load();
 

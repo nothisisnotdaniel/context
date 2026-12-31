@@ -68,7 +68,7 @@ public sealed class MailDigestPanelTests : IDisposable
     private static string[] AcceptIds(IRenderedComponent<Main> cut)
     {
         int count = cut.FindAll(".digest-row button.digest-accept").Count;
-        return [.. Enumerable.Range(0, count).Select(i => ElementRefs.Id<MailDigestPanel, Main>(cut, $"rows[{i}].AcceptButton"))];
+        return [.. Enumerable.Range(0, count).Select(i => ElementRefs.Id<MailDigestPanel, Main>(cut, $"mail.Rows[{i}].AcceptButton"))];
     }
 
     private int FocusCalls() =>
@@ -317,6 +317,8 @@ public sealed class MailDigestPanelTests : IDisposable
         data.Outlook.Mails.Add(Mail("Please send it.\nOk?", "Budget"));
         data.Outlook.Mails.Add(Mail(string.Empty, "Planning", messageClass: "IPM.Schedule.Meeting.Request"));
         IRenderedComponent<Main> cut = await Open();
+        // While a reload runs, context.db can be in use, and reading it then fails.
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
         SortedDictionary<string, byte[]> before = Files();
 
         await ReadMail(cut);
@@ -327,8 +329,10 @@ public sealed class MailDigestPanelTests : IDisposable
         }
 
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".digest-row")), Wait);
-        Assert.Equal(before.Keys, Files().Keys);
-        Assert.All(before, f => Assert.Equal(f.Value, Files()[f.Key]));
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        SortedDictionary<string, byte[]> after = Files();
+        Assert.Equal(before.Keys, after.Keys);
+        Assert.All(before, f => Assert.Equal(f.Value, after[f.Key]));
         Assert.Empty(data.Todos!.List());
     }
 

@@ -36,7 +36,7 @@
             }
             <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnJournal="ShowJournal" HasOnThisDay="@(snapshot.OnThisDay.Notes.Count > 0)" OnOnThisDay="ShowOnThisDayBanner" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch"
                     OnPopover="ClosePageMenu"
-                    CanGoBack="@CanGoBack" CanGoForward="@(trail.ForwardTarget(NoteExists) is not null)"
+                    CanGoBack="@CanGoBack" CanGoForward="@CanGoForward"
                     OnBack="GoBack" OnForward="GoForward" SearchKeyHint="@keyBindings.Of(KeyAction.Search).Text(State.IsMac)"
                     CanSplit="@CanSplit" OnSplit="OpenSplitPicker" />
             @* Job 806: saves the split view whenever its two notes or its divider changed since the last save. *@
@@ -93,79 +93,80 @@
                             }
                             @if (pane.Page == Page.Triage)
                             {
-                                <TriagePanel Guard="TriageHeld" OnTriaged="Triaged" OnClose="() => In(pane, CloseTriage)" />
+                                <TriagePanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" Guard="TriageHeld" OnTriaged="Triaged" OnClose="() => In(pane, CloseTriage)" />
                             }
                             @if (pane.Page == Page.Journal)
                             {
-                                <JournalPanel @ref="pane.Journal" Split="split" OnOpen="(JournalNoteLink link) => In(pane, () => OpenFromJournal(link))" OnAppointment="((string Title, DateOnly Day) appointment) => In(pane, () => OpenAppointment(appointment))" OnClose="() => In(pane, LeaveJournal)" />
+                                <JournalPanel @ref="pane.Journal" @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" Split="split" OnOpen="(JournalNoteLink link) => In(pane, () => OpenFromJournal(link))" OnAppointment="((string Title, DateOnly Day) appointment) => In(pane, () => OpenAppointment(appointment))" OnClose="() => In(pane, LeaveJournal)" />
                             }
                             @if (pane.Page == Page.Done)
                             {
-                                <DonePanel OnClose="() => In(pane, CloseDone)" />
+                                <DonePanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" OnClose="() => In(pane, CloseDone)" />
                             }
                             @if (pane.Page == Page.OnThisDay)
                             {
-                                <OnThisDayPanel OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseOnThisDay)" />
+                                <OnThisDayPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseOnThisDay)" />
                             }
                             @if (pane.Page == Page.Glossary)
                             {
-                                <GlossaryPanel Filter="@pane.GlossaryShown" Request="pane.GlossaryRequest" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseGlossary)" />
+                                <GlossaryPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" Filter="@pane.GlossaryShown" Request="pane.GlossaryRequest" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseGlossary)" />
                             }
                             @if (pane.Page == Page.MailDigest)
                             {
-                                <MailDigestPanel OnClose="() => In(pane, CloseMailDigest)" />
+                                <MailDigestPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" OnClose="() => In(pane, CloseMailDigest)" />
                             }
                             @if (pane.Page == Page.Settings)
                             {
-                                <SettingsPanel OnClose="() => In(pane, CloseSettings)" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" HeadingsGuard="HeadingsHeld" OnHeadingsChanged="HeadingsChanged" BackupGuard="HeadingsHeld" />
+                                @* Job 1150: no Slot, as nothing typed into Settings is ever kept. *@
+                                <SettingsPanel @key="pane.Slot" OnShown="() => PageShown(pane)" OnClose="() => In(pane, CloseSettings)" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" HeadingsGuard="HeadingsHeld" OnHeadingsChanged="HeadingsChanged" BackupGuard="HeadingsHeld" />
                             }
                             @if (pane.Page == Page.Appointment && pane.AppointmentShown is { } shownAppointment)
                             {
-                                <AppointmentPanel Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnPerson="(string mention) => In(pane, () => OpenMention(mention))" OnCreate="() => In(pane, CreateAppointmentNote)" OnCreated="(string note) => In(pane, () => AppointmentNoteCreated(note))" OnTicked="FocusLayout" OnClose="() => In(pane, CloseAppointment)" />
+                                <AppointmentPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnPerson="(string mention) => In(pane, () => OpenMention(mention))" OnCreate="() => In(pane, CreateAppointmentNote)" OnCreated="(string note) => In(pane, () => AppointmentNoteCreated(note))" OnTicked="FocusLayout" OnClose="() => In(pane, CloseAppointment)" />
                             }
                             @if (pane.PanelsShown && pane.ReviewShown)
                             {
-                                <ReviewPanel OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseReview)" />
+                                <ReviewPanel @key="(nameof(ReviewPanel), pane.Stepped)" OnShown="() => PageShown(pane)" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseReview)" />
                             }
                             @if (pane.Page == Page.Board && pane.BoardShown is { } boardTag)
                             {
-                                <BoardPanel Tag="@boardTag" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseBoard)" />
+                                <BoardPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" Tag="@boardTag" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseBoard)" />
                             }
                             @if (pane.Page == Page.People)
                             {
-                                <PeoplePanel OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, ClosePeople)" />
+                                <PeoplePanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, ClosePeople)" />
                             }
                             @if (pane.Page == Page.Todos)
                             {
-                                <AllTodosPanel OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnMeeting="((string Title, DateOnly Day) appointment) => In(pane, () => OpenAppointment(appointment))" OnPerson="(string mention) => In(pane, () => OpenMention(mention))" OnTicked="FocusLayout" OnShowLine="((string Note, int Line) task) => In(pane, () => OpenClosedTask(task))" OnClose="() => In(pane, CloseTodos)" />
+                                <AllTodosPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnMeeting="((string Title, DateOnly Day) appointment) => In(pane, () => OpenAppointment(appointment))" OnPerson="(string mention) => In(pane, () => OpenMention(mention))" OnTicked="FocusLayout" OnShowLine="((string Note, int Line) task) => In(pane, () => OpenClosedTask(task))" OnClose="() => In(pane, CloseTodos)" />
                             }
                             @if (pane.Page == Page.Tags)
                             {
-                                <TagsPanel Selected="@pane.TagShown" OnTag="(string opened) => In(pane, () => ShowTag(opened))" OnClose="() => In(pane, CloseTags)" />
+                                <TagsPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" Selected="@pane.TagShown" OnTag="(string opened) => In(pane, () => ShowTag(opened))" OnClose="() => In(pane, CloseTags)" />
                             }
                             @if (pane.PanelsShown && pane.TagShown is { } tag)
                             {
-                                <TagPanel Tag="@tag" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnBoard="(string opened) => In(pane, () => ShowBoard(opened))" OnClose="() => In(pane, CloseTag)" />
+                                <TagPanel @key="(nameof(TagPanel), pane.Stepped)" OnShown="() => PageShown(pane)" Tag="@tag" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnBoard="(string opened) => In(pane, () => ShowBoard(opened))" OnClose="() => In(pane, CloseTag)" />
                             }
                             @if (pane.PanelsShown && pane.FindShown is { } find)
                             {
-                                <FindPanel Key="@find.Key" Value="@find.Value" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseFind)" />
+                                <FindPanel @key="(nameof(FindPanel), pane.Stepped)" OnShown="() => PageShown(pane)" Key="@find.Key" Value="@find.Value" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseFind)" />
                             }
                             @if (pane.Page == Page.Search && pane.SearchShown is { } search)
                             {
-                                <SearchPanel Text="@search" Request="@pane.SearchRequest" Focus="@pane.SearchFocus" OnOpen="((string Note, string Text) hit) => In(pane, () => OpenFromSearch(hit))" OnSearched="text => pane.SearchTitle = text" OnClose="() => In(pane, CloseSearch)" />
+                                <SearchPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" Text="@search" Request="@pane.SearchRequest" Focus="@pane.SearchFocus" OnOpen="((string Note, string Text) hit) => In(pane, () => OpenFromSearch(hit))" OnSearched="text => pane.SearchTitle = text" OnClose="() => In(pane, CloseSearch)" />
                             }
                             @if (pane.Page == Page.Decisions && pane.DecisionsShown is { } decisionsTag)
                             {
-                                <DecisionsPanel Tag="@decisionsTag" OnOpen="(string note) => In(pane, () => OpenFromDecisions(note))" OnOpenDecision="((string Name, string Decision) target) => In(pane, () => OpenDecisionFromDecisions(target))" OnOpenQuestion="(string label) => In(pane, () => ShowQuestion(label))" Guard="QuestionHeld" OnWritten="QuestionWritten" OnClose="() => In(pane, CloseDecisions)" />
+                                <DecisionsPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" Tag="@decisionsTag" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnOpenDecision="((string Name, string Decision) target) => In(pane, () => RequestOpen(target.Name, null, target.Decision))" OnOpenQuestion="(string label) => In(pane, () => ShowQuestion(label))" Guard="QuestionHeld" OnWritten="QuestionWritten" OnClose="() => In(pane, CloseDecisions)" />
                             }
                             @if (pane.Page == Page.Decide && pane.QuestionShown is { } question)
                             {
-                                <DecisionPanel @key="question" Question="@question" OnDecided="@(name => Decided(pane, question, name))" Guard="QuestionHeld" OnWritten="QuestionWritten" OnShowInNote="((string Name, string Decision) target) => In(pane, () => OpenDecisionFromDecisions(target))" OnClose="() => In(pane, BackToDecisions)" />
+                                <DecisionPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" Question="@question" OnDecided="@(name => Decided(pane, question, name))" Guard="QuestionHeld" OnWritten="QuestionWritten" OnShowInNote="((string Name, string Decision) target) => In(pane, () => RequestOpen(target.Name, null, target.Decision))" OnClose="() => In(pane, BackToDecisions)" />
                             }
                             @if (pane.PanelsShown && pane.SimilarShown)
                             {
-                                <SimilarPanel OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseSimilar)" Guard="MergeHeld" OnMerged="Merged" />
+                                <SimilarPanel @key="(nameof(SimilarPanel), pane.Stepped)" OnShown="() => PageShown(pane)" OnOpen="(string note) => In(pane, () => RequestOpen(note))" OnClose="() => In(pane, CloseSimilar)" Guard="MergeHeld" OnMerged="Merged" />
                             }
                             <div class="@(split ? "pane-note" : "note-area")" hidden="@(pane.Page != Page.None)">
                                 @if (paneName is { } name)
@@ -236,7 +237,7 @@
                                                 Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
                                                 OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                                 OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
-                                                OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded"
+                                                OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="() => EditorLoaded(pane)"
                                                 PageActions="@(active ? PageActionsFor(snapshot) : [])" PageActionsDisabled="PageActionsDisabled" OnPageAction="RunPageAction" OnMenuOpen="CloseTopBarPopovers" />
                                     @if (active)
                                     {
@@ -562,8 +563,8 @@ else
     private NoteTrail trail = new NoteTrail();
     // A Back/Forward step waiting for the unsaved-changes dialog.
     private NoteTrail.Target? pendingStep;
-    // The step ShowNote is showing right now: it moves the trail's position instead of adding an entry.
-    private NoteTrail.Target? showingStep;
+    // ShowNote is showing a step's note right now: the step moves the trail's position itself.
+    private bool stepping;
     // The note names of the snapshot NoteExists last looked at.
     private DesktopSnapshot? existingFor;
     private HashSet<string> existing = new HashSet<string>(StringComparer.Ordinal);
@@ -580,21 +581,7 @@ else
         set => view.QuestionShown = value;
     }
 
-    private (NoteTrail.Target? Note, double? Scroll) decisionsOrigin
-    {
-        get => view.DecisionsOrigin;
-        set => view.DecisionsOrigin = value;
-    }
-
-    private (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? decisionsBack
-    {
-        get => view.DecisionsBack;
-        set => view.DecisionsBack = value;
-    }
-
-    // A note opened from the Decisions view that waits for the unsaved-changes dialog.
-    private (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? pendingDecisionsBack;
-    // Close or Back from the Decisions view waiting for the unsaved-changes dialog.
+    // Closing the Decisions view with nothing to go back to waits for the unsaved-changes dialog.
     private bool pendingDecisionsReturn;
 
     private double? regionScroll
@@ -810,6 +797,10 @@ else
     internal static string BriefingReadyText(string name) =>
         $"Today's briefing is ready: {DesktopText.OneLine(name)}. Type /briefing to open it.";
 
+    /// <summary>The open dialogs, also those a page or panel owns: Back and Forward wait for them (job 1150).</summary>
+    [Inject]
+    internal OpenDialogs Dialogs { get; set; } = null!;
+
     /// <summary>Applies the theme to the page (job 341); this component mounts no editor through it.</summary>
     [Inject]
     internal EditorInterop ThemeInterop { get; set; } = null!;
@@ -977,7 +968,7 @@ else
         }
 
         callOffer = null;
-        if (!MeetingHeld(call) && await KeptUnsaved(other))
+        if (await KeptUnsaved(other, MeetingHeld(call)))
         {
             if (SplitRefused(other))
             {
@@ -1365,6 +1356,7 @@ else
         {
             CloseJournal();
             tagShown = wanted;
+            Record();
         }
     }
 
@@ -1407,12 +1399,24 @@ else
         view.SearchTitle = null;
         searchFocus = focus;
         searchRequest++;
+        Record();
         ShowStatus(string.Empty, string.Empty);
     }
 
     // A result on the Search page: opens the note like a click on its name (saving first, or asking to discard);
     // once it shows, Back to search above it returns to that query's results.
     private async Task OpenFromSearch((string Note, string Text) hit)
+    {
+        // Job 1150: a step back to the search focuses the row that was opened.
+        NoteTrail.Entry? from = page == Page.Search ? trail.Current : null;
+        await OpenHit(hit);
+        if (from is { Shown.Page: Page.Search } entry)
+        {
+            entry.Shown = entry.Shown with { SearchFocus = hit.Note, Search = hit.Text };
+        }
+    }
+
+    private async Task OpenHit((string Note, string Text) hit)
     {
         if (HeldByPane(hit.Note))
         {
@@ -1435,10 +1439,24 @@ else
 
     // Back to search: the Search page again for the query the open note was opened from, read again, with that
     // note's row focused. The note stays open behind it, unsaved text included. Job 1144: a Search page in the other pane
-    // shows the query instead, and the note stays where it is.
-    private void BackToSearch()
+    // shows the query instead, and the note stays where it is. Job 1150: the same as Back when that search is the entry
+    // before the note.
+    private async Task BackToSearch()
     {
         if (searchBack is not { } back)
+        {
+            return;
+        }
+
+        if (trail.BackTarget(NoteExists) is { Entry.Shown: { Page: Page.Search } before } search && string.Equals(before.Search, back.Text, StringComparison.Ordinal))
+        {
+            await Step(search);
+            return;
+        }
+
+        PaneView from = view;
+        await KeepPlace(from);
+        if (disposed || !ReferenceEquals(from, view))
         {
             return;
         }
@@ -1453,8 +1471,7 @@ else
 
     // The decisions overview: every note's decisions, or those of a tag's notes. The icon strip's Decisions button
     // (job 488) and /decisions both come here so the two cannot drift. Job 804: it is a page of its own in place of the
-    // note area (Page.Decisions); it keeps the note it was opened over and the column's scroll top, and starts at the
-    // top. Asked again while shown, it only changes the tag; asked on a question's page (job 1125), it goes back to it.
+    // note area (Page.Decisions) and starts at the top. Asked again while shown, it only changes the tag.
     private Task ShowDecisions() => ShowDecisions(string.Empty);
 
     private async Task ShowDecisions(string tag)
@@ -1465,51 +1482,13 @@ else
         }
 
         CloseJournal();
-        if (page == Page.Decide)
+        if (page != Page.Decisions)
         {
             OpenPage(Page.Decisions);
-        }
-        else if (page != Page.Decisions)
-        {
-            PaneView from = view;
-            (NoteTrail.Target? Note, double? Scroll) origin = await PagePlace();
-            if (disposed || !ReferenceEquals(from, view))
-            {
-                return;
-            }
-
-            OpenPage(Page.Decisions);
-            decisionsOrigin = origin;
         }
 
         decisionsShown = tag;
-        ShowStatus(string.Empty, string.Empty);
-        await SetRegionScroll(0);
-    }
-
-    // The active pane's note and its scroll place, for a view that opens over it (job 804).
-    private async Task<(NoteTrail.Target? Note, double? Scroll)> PagePlace()
-    {
-        NoteTrail.Target? note = openName is { } name ? TrailEntry(name) : null;
-        return (note, note is not null && page == Page.None ? await RegionScrollTop() : null);
-    }
-
-    // Job 804: Back from a note opened from the Decisions view shows the view again, with its tag and the note it was
-    // first opened over. Job 1144: a Decisions view in the other pane shows the tag instead, and the note stays.
-    private async Task ReopenDecisions((string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin) back)
-    {
-        if (split && otherView.Page == Page.Decisions)
-        {
-            SwapPanes();
-            ShowStatus(string.Empty, string.Empty);
-            await TakeDecisionsTag(back.Tag);
-            return;
-        }
-
-        CloseJournal();
-        OpenPage(Page.Decisions);
-        decisionsShown = back.Tag ?? string.Empty;
-        decisionsOrigin = back.Origin;
+        Record();
         ShowStatus(string.Empty, string.Empty);
         await SetRegionScroll(0);
     }
@@ -1527,7 +1506,7 @@ else
     // Job 1125: an open question's own page, in place of the Decisions view it was clicked in; Close and Back show the
     // view again. Unsaved text of the open notes is saved first, as deciding writes into a note; when that fails the view
     // stays, with the editor's red line (or, when that save left none, a red Save <name> first.). Job 1144: opened in the
-    // other pane, the page keeps that pane's note and scroll place and no tag, as the view stays where it is.
+    // other pane, the page keeps no tag, as the view stays where it is.
     private async Task ShowQuestion(string label)
     {
         if (StepBlocked)
@@ -1559,26 +1538,17 @@ else
 
         if (page is not (Page.Decisions or Page.Decide))
         {
-            CloseJournal();
-            from = view;
-            (NoteTrail.Target? Note, double? Scroll) origin = await PagePlace();
-            if (disposed || !ReferenceEquals(from, view))
-            {
-                return;
-            }
-
-            OpenPage(Page.Decide);
             decisionsShown = null;
-            decisionsOrigin = origin;
         }
 
         OpenPage(Page.Decide);
         questionShown = label;
+        Record();
         ShowStatus(string.Empty, string.Empty);
         await SetRegionScroll(0);
     }
 
-    // Close (and Back) on a question's page: the Decisions view again, with its tag and the note it was opened over.
+    // Close on a question's page: the Decisions view again, with its tag.
     private async Task BackToDecisions()
     {
         if (page == Page.Decide && !StepBlocked)
@@ -1591,24 +1561,41 @@ else
     // page only closes: its pane shows its note, or closes without one, and the view becomes active with the page's tag.
     private async Task LeaveQuestion()
     {
-        string? tag = decisionsShown;
+        PaneView from = view;
+        await KeepPlace(from);
+        if (disposed || !ReferenceEquals(from, view) || page != Page.Decide)
+        {
+            return;
+        }
+
         if (split && otherView.Page == Page.Decisions)
         {
-            (NoteTrail.Target? note, double? scroll) = decisionsOrigin;
+            string? tag = decisionsShown;
             OpenPage(Page.None);
-            if (note is not null && string.Equals(note.Name, openName, StringComparison.Ordinal))
-            {
-                regionScroll = scroll;
-            }
-
+            Settle();
             LeavePane();
             await TakeDecisionsTag(tag);
             return;
         }
 
+        DecisionsAgain();
+    }
+
+    // Job 1150: the Decisions view in place of the active pane's question page: a step back when it is the entry before,
+    // else opened anew.
+    private void DecisionsAgain()
+    {
+        if (trail.BackTarget(NoteExists) is { Entry.Shown.Page: Page.Decisions } before)
+        {
+            ShowStep(before);
+            return;
+        }
+
+        string tag = decisionsShown ?? string.Empty;
         OpenPage(Page.Decisions);
-        decisionsShown = tag ?? string.Empty;
-        await SetRegionScroll(0);
+        decisionsShown = tag;
+        Record();
+        regionScroll = 0;
     }
 
     // After the question label was decided in note: the Decisions view, where it now stands under Decisions, and the
@@ -1632,12 +1619,7 @@ else
                 }
                 else
                 {
-                    InOther(() =>
-                    {
-                        OpenPage(Page.Decisions);
-                        decisionsShown ??= string.Empty;
-                        regionScroll = 0;
-                    });
+                    InOther(DecisionsAgain);
                 }
             }
         }
@@ -1648,10 +1630,8 @@ else
     // After a question's page wrote into note: a pane that shows it and has no unsaved text reads it again.
     private Task QuestionWritten(string note) => Reviewed(note);
 
-    // Job 804: Close (and Back) on the Decisions view shows the note it was opened over at the scroll place it had.
-    // When that note is still the open one, its editor stays as it is; another open note is saved first, or the discard
-    // dialog asks, as for Back. With no such note (none was open, or it was deleted) no note is open afterwards. Job 1144:
-    // while split, a pane whose origin is gone or in the other pane shows its own note, or closes without one.
+    // Job 1150: Close on the Decisions view is Back. With no entry before it, a split pane shows its own note or closes, and
+    // a single page is left with no note open; an open one is saved first, or the discard dialog asks.
     private async Task CloseDecisions()
     {
         if (page != Page.Decisions || StepBlocked)
@@ -1659,82 +1639,29 @@ else
             return;
         }
 
-        string? origin = decisionsOrigin.Note is { } note && NoteExists(note.Name) ? note.Name : null;
-        bool here = string.Equals(origin, openName, StringComparison.Ordinal);
-        if (here || (split && (origin is null || string.Equals(origin, otherName, StringComparison.Ordinal))))
+        if (trail.BackTarget(NoteExists) is { } back)
         {
-            double? scroll = here && origin is not null ? decisionsOrigin.Scroll : null;
+            await Step(back);
+            return;
+        }
+
+        if (split || openName is null)
+        {
             page = Page.None;
             decisionsShown = null;
-            decisionsOrigin = default;
-            regionScroll = scroll;
             PageClosed();
             return;
         }
 
         if (await KeptUnsaved())
         {
-            pendingNote = default;
-            pendingHeading = null;
-            pendingDecision = null;
-            pendingLine = null;
-            pendingPerson = null;
-            pendingLink = null;
-            pendingToday = false;
-            pendingStandup = null;
-            pendingPickedDay = null;
-            pendingBriefing = false;
-            pendingMeeting = null;
-            pendingAppointment = null;
-            pendingSearchBack = null;
-            pendingDecisionsBack = null;
-            pendingStep = null;
+            AskToDiscard();
             pendingDecisionsReturn = true;
-            discarding = true;
             return;
         }
 
-        ReturnFromDecisions();
+        ShowNote(null);
     }
-
-    // Shows the Decisions view's origin note as a Back step (the trail moves to its entry) at its scroll place, or no
-    // note when there is none.
-    private void ReturnFromDecisions()
-    {
-        (NoteTrail.Target? note, double? scroll) = decisionsOrigin;
-        if (note is null || !NoteExists(note.Name))
-        {
-            ShowNote(null);
-            return;
-        }
-
-        ShowStep(note);
-        openScrollTop = scroll;
-    }
-
-    // A note (label, headline or note button) opened from the Decisions view: Back from it shows the view again.
-    private Task OpenFromDecisions(string name) => OpenFromDecisions(name, null);
-
-    private Task OpenDecisionFromDecisions((string Name, string Decision) target) => OpenFromDecisions(target.Name, target.Decision);
-
-    private async Task OpenFromDecisions(string name, string? decision)
-    {
-        // Job 1144: a note that opens in the other pane has nothing of this pane's to go back to but the view and its tag.
-        bool elsewhere = !string.Equals(name, openName, StringComparison.Ordinal) && (OtherAsked() || HeldByPane(name));
-        pendingDecisionsBack = (name, decisionsShown, elsewhere ? (new NoteTrail.Target(-1, name), null) : decisionsOrigin);
-        await RequestOpen(name, null, decision);
-        if (!discarding)
-        {
-            pendingDecisionsBack = null;
-        }
-    }
-
-    // The trail entry of the open note: the current one when it is that note, else one no step can move to (ShowStep
-    // then adds the note as a new entry).
-    private NoteTrail.Target TrailEntry(string name) =>
-        trail.Current is { } current && string.Equals(current.Name, name, StringComparison.Ordinal)
-            ? current
-            : new NoteTrail.Target(-1, name);
 
     // The active pane's scroll top, or null when the page could not tell.
     private Task<double?> RegionScrollTop() => RegionScrollTop(view);
@@ -1798,8 +1725,8 @@ else
     }
 
     // Triage, People, Tags, Settings, Search and Decisions (job 804) are pages: one at a time, in place of the note
-    // area. Any page, or going back to the note, ends Back to search and the Decisions view's Back (job 804). A
-    // question's page (job 1125) belongs to the Decisions view, whose tag and origin stay between the two.
+    // area. Any page, or going back to the note, ends Back to search. A question's page (job 1125) belongs to the
+    // Decisions view, whose tag stays between the two.
     private void OpenPage(Page next)
     {
         CloseJournal();
@@ -1818,7 +1745,6 @@ else
         if (page is Page.Decisions or Page.Decide && next is not (Page.Decisions or Page.Decide))
         {
             decisionsShown = null;
-            decisionsOrigin = default;
         }
 
         if (next != Page.Decide)
@@ -1827,7 +1753,6 @@ else
         }
 
         searchBack = null;
-        decisionsBack = null;
         page = next;
     }
 
@@ -1837,6 +1762,7 @@ else
         if (await PaneFor(pane => pane.Page == next))
         {
             OpenPage(next);
+            Record();
         }
     }
 
@@ -1847,6 +1773,7 @@ else
         {
             CloseJournal();
             reviewShown = true;
+            Record();
         }
     }
 
@@ -1871,6 +1798,7 @@ else
         {
             journalReturn = page;
             page = Page.Journal;
+            Record();
         }
     }
 
@@ -1896,7 +1824,14 @@ else
             dropped = true;
         }
 
-        if (otherView.PanelsShown)
+        return DropPanelsBeside() || dropped;
+    }
+
+    // Job 1144: takes away the active pane's panels the other pane shows; true when there was one.
+    private bool DropPanelsBeside()
+    {
+        bool dropped = false;
+        if (split && otherView.PanelsShown)
         {
             if (reviewShown && otherView.ReviewShown)
             {
@@ -2002,6 +1937,7 @@ else
         view.GlossaryShown = filter;
         view.GlossaryRequest++;
         OpenPage(Page.Glossary);
+        Record();
     }
 
     private void CloseGlossary() => ClosePage();
@@ -2028,6 +1964,7 @@ else
         {
             proFocusRequest = 0;
             OpenPage(Page.Settings);
+            Record();
         }
     }
 
@@ -2044,6 +1981,7 @@ else
         {
             OpenPage(Page.Settings);
             proFocusRequest = ++proFocusCount;
+            Record();
             StateHasChanged();
         }
     }
@@ -2600,6 +2538,7 @@ else
         boardShown = normalized;
         OpenPage(Page.Board);
         tagShown = null;
+        Record();
         ShowStatus(string.Empty, string.Empty);
     }
 
@@ -2666,6 +2605,7 @@ else
         similarShown = false;
         OpenPage(Page.Appointment);
         appointmentShown = appointment;
+        Record();
         ShowStatus(string.Empty, string.Empty);
     }
 
@@ -2687,7 +2627,7 @@ else
         }
 
         // The same steps as /meeting: a dirty editor is saved first or asks, unless it shows this meeting's note.
-        if (!MeetingHeld(first) && await KeptUnsaved(other))
+        if (await KeptUnsaved(other, MeetingHeld(first)))
         {
             if (SplitRefused(other))
             {
@@ -2746,7 +2686,7 @@ else
     private async Task ShowToday()
     {
         bool other = OtherAsked();
-        if (!HeldByPane(Actions.DailyNoteName()) && await KeptUnsaved(other))
+        if (await KeptUnsaved(other, HeldByPane(Actions.DailyNoteName())))
         {
             if (SplitRefused(other))
             {
@@ -2798,7 +2738,7 @@ else
     private async Task PickDay(DateOnly day)
     {
         bool other = OtherAsked();
-        if (!HeldByPane(Actions.DailyNoteName(day)) && await KeptUnsaved(other))
+        if (await KeptUnsaved(other, HeldByPane(Actions.DailyNoteName(day))))
         {
             if (SplitRefused(other))
             {
@@ -2883,7 +2823,14 @@ else
             // Job 1144: Cmd (Ctrl) and a click on what the pane shows already changes nothing.
             if (!other || page != Page.None)
             {
-                ShowOpenNote(name);
+                PaneView pane = view;
+                await KeepPlace(pane);
+                if (disposed || !ReferenceEquals(pane, view))
+                {
+                    return;
+                }
+
+                ShowOpenNote();
             }
 
             if (heading is not null && editor is not null)
@@ -2927,7 +2874,7 @@ else
     }
 
     // Closes the page over the active pane's note; its editor stays as it is.
-    private void ShowOpenNote(string? name)
+    private void ShowOpenNote()
     {
         if (page == Page.Search)
         {
@@ -2936,16 +2883,11 @@ else
             searchFocus = null;
         }
 
-        // Job 804: the Decisions view closes too; a click in it marks the note for its Back, any other open ends that.
         decisionsShown = null;
-        decisionsOrigin = default;
         questionShown = null;
-        decisionsBack = pendingDecisionsBack is { } fromDecisions && string.Equals(fromDecisions.Note, name, StringComparison.Ordinal)
-            ? fromDecisions
-            : null;
-        pendingDecisionsBack = null;
         page = Page.None;
         reviewShown = false;
+        Record();
     }
 
     private bool OtherHolds(string? name) => split && name is not null && string.Equals(name, otherName, StringComparison.Ordinal);
@@ -3011,11 +2953,24 @@ else
 
     // As above for the note of the pane an open goes to (job 1144): with other the other pane's, or, before a split opens,
     // the open one, which moves into its pane.
-    private async Task<bool> KeptUnsaved(bool other)
+    // With held a pane has the wanted note already, so nothing is saved. Job 1150: what gives way keeps its scroll place.
+    private async Task<bool> KeptUnsaved(bool other, bool held = false)
     {
         if (other && !split)
         {
             splitScroll = await RegionScrollTop();
+        }
+        else
+        {
+            foreach (PaneView pane in held ? Panes : [other ? otherView : view])
+            {
+                await KeepPlace(pane);
+            }
+        }
+
+        if (held)
+        {
+            return false;
         }
 
         return other && split
@@ -3035,104 +2990,276 @@ else
         return true;
     }
 
-    // Job 582: Back and Forward (the top bar's buttons, the mouse's side buttons) step through the notes opened in this
-    // session, skipping notes that no longer exist; unsaved changes are saved first, or the discard dialog asks.
-    // Job 804: while the Decisions view is shown, Back closes it (back to the note it was opened over); from a note
-    // opened from the view, and from a question's page (job 1125), Back shows the view again.
-    private Task GoBack()
-    {
-        if (StepBlocked)
-        {
-            return Task.CompletedTask;
-        }
+    // Jobs 582 and 1150: Back and Forward (the top bar's buttons, the mouse's side buttons) step through the notes and pages
+    // the active pane showed in this session, skipping notes that no longer exist.
+    private Task GoBack() => Step(trail.BackTarget(NoteExists));
 
-        if (page == Page.Decide)
-        {
-            return BackToDecisions();
-        }
+    private bool CanGoBack => trail.BackTarget(NoteExists) is not null;
 
-        if (page == Page.Decisions)
-        {
-            return CloseDecisions();
-        }
+    private Task GoForward() => Step(trail.ForwardTarget(NoteExists));
 
-        if (DecisionsBackShown is { } back)
-        {
-            return ReopenDecisions(back);
-        }
-
-        return Step(trail.BackTarget(NoteExists));
-    }
-
-    // Back is enabled while it does something: the Decisions view or a question's page is shown, the open note came from
-    // the view, or the trail has an earlier note.
-    private bool CanGoBack => page is Page.Decisions or Page.Decide || DecisionsBackShown is not null || trail.BackTarget(NoteExists) is not null;
-
-    // The open note's Decisions view Back, while that note shows with no page over it.
-    private (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? DecisionsBackShown =>
-        page == Page.None && decisionsBack is { } back && string.Equals(back.Note, openName, StringComparison.Ordinal) ? back : null;
+    private bool CanGoForward => trail.ForwardTarget(NoteExists) is not null;
 
     // While a dialog asks, an action runs or the palette or switcher is open, Back and Forward do nothing.
     private bool StepBlocked =>
         running || discarding || deleting || marking || unsealing || sharing || AiDialogOpen || paletteOpen || switcherOpen;
 
-    private Task GoForward() => Step(trail.ForwardTarget(NoteExists));
-
+    // Job 1150: a page over the note, or a note with nothing or a panel over it. What the other pane shows makes that pane
+    // active. A page leaves the pane's note under it; a note that replaces another saves that first, or the discard dialog
+    // asks.
     private async Task Step(NoteTrail.Target? target)
     {
-        if (target is null || StepBlocked)
+        if (target?.Entry is not { } entry || StepBlocked || Dialogs.Any)
         {
             return;
         }
 
-        if (!OtherHolds(target.Name) && await KeptUnsaved())
+        PaneView from = view;
+        if (ShownBeside(entry.Shown))
         {
-            pendingNote = default;
-            pendingHeading = null;
-            pendingDecision = null;
-            pendingLine = null;
-            pendingPerson = null;
-            pendingLink = null;
-            pendingToday = false;
-            pendingStandup = null;
-            pendingPickedDay = null;
-            pendingBriefing = false;
-            pendingMeeting = null;
-            pendingAppointment = null;
-            pendingSearchBack = null;
-            pendingDecisionsBack = null;
-            pendingDecisionsReturn = false;
-            pendingStep = target;
-            discarding = true;
+            await KeepPlace(otherView);
+            if (!disposed && ReferenceEquals(from, view) && !Dialogs.Any && ShownBeside(entry.Shown))
+            {
+                await StepBeside(entry);
+            }
+
             return;
         }
 
-        ShowStep(target);
+        if (StepNote(entry.Shown) is { } note && !string.Equals(note, openName, StringComparison.Ordinal))
+        {
+            if (await KeptUnsaved())
+            {
+                // A dialog opened during the save stays on its own; the step is dropped.
+                if (!Dialogs.Any)
+                {
+                    AskToDiscard();
+                    pendingStep = target;
+                }
+
+                return;
+            }
+        }
+        else
+        {
+            await KeepPlace(from);
+        }
+
+        // A dialog can have opened while the place was read or the note saved.
+        if (!disposed && ReferenceEquals(from, view) && !StepBlocked && !Dialogs.Any)
+        {
+            ShowStatus(string.Empty, string.Empty);
+            ShowStep(target);
+        }
     }
 
-    // Shows a step's note; ShowNote moves the trail's position to it instead of adding an entry.
+    // The discard dialog, for a request the caller names; it replaces any earlier one.
+    private void AskToDiscard()
+    {
+        KeepEditing();
+        discarding = true;
+    }
+
+    // The note a step has to open: a plain note's own, or the one a panel stood above unless it is gone or in the other
+    // pane; null: the pane's note stays.
+    private string? StepNote(PaneShown shown) => shown.Page != Page.None ? null
+        : !shown.Covered || (shown.Note is { } note && NoteExists(note) && !OtherHolds(note)) ? shown.Note
+        : null;
+
+    // Whether the other pane has the note, or shows the page or every panel, of a step.
+    private bool ShownBeside(PaneShown shown)
+    {
+        if (!split)
+        {
+            return false;
+        }
+
+        if (!shown.Covered)
+        {
+            return OtherHolds(shown.Note);
+        }
+
+        PaneView asked = new PaneView();
+        shown.ApplyTo(asked);
+        return shown.Page != Page.None
+            ? otherView.Shows(shown.Page, asked)
+            : otherView.PanelsShown && (!shown.Review || otherView.ReviewShown) && (!shown.Similar || otherView.SimilarShown)
+                && (shown.Tag is null || string.Equals(shown.Tag, otherView.TagShown, StringComparison.Ordinal))
+                && (shown.Find is null || shown.Find == otherView.FindShown);
+    }
+
+    // A step to what the other pane shows: that pane becomes active and takes the entry's text or tag (job 1144); a note a
+    // page covers there comes up. The first pane and its trail stay as they are.
+    private async Task StepBeside(NoteTrail.Entry entry)
+    {
+        SwapPanes();
+        focusPane = true;
+        ShowStatus(string.Empty, string.Empty);
+        PaneShown shown = entry.Shown;
+        if (!shown.Covered)
+        {
+            if (view.Covered)
+            {
+                PaneShown.Plain(shown.Note!).ApplyTo(view);
+                Settle();
+            }
+
+            return;
+        }
+
+        PaneView asked = new PaneView();
+        shown.ApplyTo(asked);
+        switch (shown.Page)
+        {
+            case Page.Decisions:
+                await TakeDecisionsTag(shown.Decisions);
+                break;
+            case Page.Tags when shown.Tag is { } tag:
+                tagShown = tag;
+                break;
+            case Page.Glossary:
+                // The filter typed on the shown page is known to that page only, so it always starts over.
+                view.GlossaryShown = (entry.Slot.State as GlossaryState)?.Typed ?? shown.Glossary;
+                view.GlossaryRequest++;
+                break;
+            case Page.Search:
+                asked.SearchShown = (entry.Slot.State as SearchState)?.Searched ?? shown.Search;
+                view.TakeSubject(asked);
+                break;
+        }
+
+        Record();
+    }
+
+    // Shows a step's entry in the active pane and moves the trail to it. The scroll place is set once: with the note that
+    // stayed mounted or by its new editor, else after the page and the panels rendered their first load.
     private void ShowStep(NoteTrail.Target target)
     {
-        showingStep = target;
-        try
+        if (target.Entry is not { } entry || !trail.MoveTo(target))
         {
-            ShowNote(target.Name);
+            return;
         }
-        finally
+
+        PaneShown shown = entry.Shown;
+        bool mounts = false;
+        if (StepNote(shown) is { } note && !string.Equals(note, openName, StringComparison.Ordinal))
         {
-            showingStep = null;
+            mounts = true;
+            stepping = true;
+            try
+            {
+                ShowNote(note);
+            }
+            finally
+            {
+                stepping = false;
+            }
+        }
+
+        bool stays = ReferenceEquals(view.Slot, entry.Slot);
+        shown.ApplyTo(view);
+        DropPanelsBeside();
+        searchBack = null;
+        proFocusRequest = 0;
+        view.Slot = entry.Slot;
+        view.Stepped++;
+        entry.Shown = PaneShown.Of(view, openName) ?? shown;
+        view.StepWaits = 0;
+        if (!view.Covered)
+        {
+            openScrollTop = mounts ? entry.Scroll : null;
+            regionScroll = mounts ? null : entry.Scroll;
+            return;
+        }
+
+        view.StepEditor = mounts;
+        ScrollOnceShown(entry.Scroll ?? 0, (page != Page.None && !stays ? 1 : 0) + (view.PanelsShown ? view.Panels : 0) + (mounts ? 1 : 0));
+    }
+
+    // Scrolls the active pane to top once the given number of its pages, panels and editors rendered their first load.
+    private void ScrollOnceShown(double top, int waits)
+    {
+        view.StepScroll = top;
+        view.StepWaits = waits;
+        regionScroll = waits == 0 ? top : null;
+    }
+
+    // A page, a panel or a note under a panel rendered its first load.
+    private async Task PageShown(PaneView pane)
+    {
+        if (pane.StepWaits > 0 && --pane.StepWaits == 0)
+        {
+            await SetRegionScroll(pane.StepScroll, pane);
         }
     }
 
-    // Job 804: the Decisions view's Back after the open note oldName was renamed or moved to newName: its note and
-    // origin follow, as the trail's entries do.
-    private static (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin) RenamedBack(
-        (string Note, string? Tag, (NoteTrail.Target? Note, double? Scroll) Origin) back, string oldName, string newName)
+    // Job 1150: the active pane shows something new (not by a step), which goes into its trail. A page that stays mounted
+    // keeps its state; one asked for anew starts without it.
+    private void Record()
     {
-        NoteTrail.Target? origin = back.Origin.Note is { } note
-            ? new NoteTrail.Target(note.Index, NoteTrail.RenamedName(note.Name, oldName, newName))
-            : null;
-        return (NoteTrail.RenamedName(back.Note, oldName, newName), back.Tag, (origin, back.Origin.Scroll));
+        view.StepWaits = 0;
+        PaneShown? before = trail.Current?.Shown;
+        PageSlot? mounted = view.Slot;
+        if (PaneShown.Of(view, openName) is not { } shown)
+        {
+            view.Slot = null;
+            return;
+        }
+
+        NoteTrail.Entry entry = trail.Visit(shown);
+        if (mounted is not null && before?.SamePage(shown) == true)
+        {
+            entry.Slot = mounted;
+        }
+        else if (!ReferenceEquals(entry.Slot, mounted))
+        {
+            entry.StartOver();
+        }
+
+        view.Slot = entry.Slot;
+    }
+
+    // Job 1150: a page or panel of the active pane closed, and what was under it shows at the place it had.
+    private void Settle()
+    {
+        view.StepWaits = 0;
+        PaneShown? before = trail.Current?.Shown;
+        PageSlot? mounted = view.Slot;
+        if (PaneShown.Of(view, openName) is not { } shown)
+        {
+            view.Slot = null;
+            return;
+        }
+
+        NoteTrail.Entry entry = trail.Settle(shown);
+        bool stays = mounted is not null && before?.SamePage(shown) == true;
+        if (stays)
+        {
+            entry.Slot = mounted!;
+        }
+
+        view.Slot = entry.Slot;
+        if (entry.Scroll is double top)
+        {
+            ScrollOnceShown(top, (page != Page.None && !stays ? 1 : 0) + (before?.Page == Page.Journal ? view.Panels : 0));
+        }
+    }
+
+    // Job 1150: before what a pane shows gives way, its entry takes over the scroll place and what changed inside the page.
+    // A place that a step still has to set stays as it was.
+    private async Task KeepPlace(PaneView pane)
+    {
+        bool active = ReferenceEquals(pane, view);
+        if ((active ? trail : otherTrail).Current is not { } entry || PaneShown.Of(pane, active ? openName : otherName) is not { } shown || !entry.Shown.Same(shown))
+        {
+            return;
+        }
+
+        entry.Shown = shown;
+        if (pane.StepWaits == 0)
+        {
+            entry.Scroll = await RegionScrollTop(pane);
+        }
     }
 
     // A mouse button released anywhere in the layout: button 3 (the side "back" button) is Back, 4 is Forward. Their
@@ -3175,7 +3302,7 @@ else
     {
         bool other = OtherAsked();
         bool held = PersonParser.NormalizeTyped(person) is { } typed && HeldByPane(People.PersonNote(typed));
-        if (!held && await KeptUnsaved(other))
+        if (await KeptUnsaved(other, held))
         {
             if (SplitRefused(other))
             {
@@ -3234,7 +3361,7 @@ else
     {
         bool other = OtherAsked();
         bool held = HeldByPane(target);
-        if (!held && await KeptUnsaved(other))
+        if (await KeptUnsaved(other, held))
         {
             if (SplitRefused(other))
             {
@@ -3483,7 +3610,7 @@ else
         if (pendingDecisionsReturn)
         {
             pendingDecisionsReturn = false;
-            ReturnFromDecisions();
+            ShowNote(null);
             return;
         }
 
@@ -3547,7 +3674,6 @@ else
         pendingMeeting = null;
         pendingAppointment = null;
         pendingSearchBack = null;
-        pendingDecisionsBack = null;
         pendingDecisionsReturn = false;
         pendingStep = null;
     }
@@ -3568,6 +3694,7 @@ else
         else if (page != Page.None && (split || other))
         {
             OpenPage(Page.None);
+            Record();
         }
     }
 
@@ -3589,6 +3716,7 @@ else
             {
                 OpenPage(Page.None);
                 appointmentShown = null;
+                Record();
             }
         }
         else
@@ -3603,13 +3731,13 @@ else
     }
 
     // record false: the open note was just renamed or moved, and the action already changed its recent entry in place.
-    // A Back/Forward step (ShowStep) moves the trail's position; a rename or move renames the open note's entries;
+    // A Back/Forward step (ShowStep) moves the trail's position; a rename or move renamed the open note's entries;
     // every other shown note is a new entry (job 582).
     // Job 806: while split, the note the other pane shows makes that pane active instead (a note is never in both), and
     // no note closes the active pane, leaving the other as the single page. Job 1144: other shows the note in the other
-    // pane, opening one when there is none; keepPages leaves the pane's page over it.
+    // pane, opening one when there is none; keepPages leaves the pane's page over it, keepSimilar only the similar notes.
     private void ShowNote(string? name, string? heading = null, bool record = true, string? decision = null, JournalNoteLink? link = null, int? line = null,
-        bool other = false, bool keepPages = false)
+        bool other = false, bool keepPages = false, bool keepSimilar = false)
     {
         if (OtherHolds(name))
         {
@@ -3641,19 +3769,6 @@ else
             _ = Actions.RecordOpened(name);
         }
 
-        if (name is not null)
-        {
-            if (!record && before.Name is { } oldName)
-            {
-                trail.Renamed(oldName, name);
-                decisionsBack = decisionsBack is { } kept ? RenamedBack(kept, oldName, name) : null;
-            }
-            else if (showingStep is not { } step || !string.Equals(step.Name, name, StringComparison.Ordinal) || !trail.MoveTo(step))
-            {
-                trail.Visit(name);
-            }
-        }
-
         if (!questionStays)
         {
             pendingStep = null;
@@ -3683,7 +3798,16 @@ else
 
         if (!keepPages)
         {
-            ResetPages(name, record);
+            ResetPages(name, keepSimilar);
+        }
+
+        if (!record)
+        {
+            Settle();
+        }
+        else if (!stepping)
+        {
+            Record();
         }
 
         ResetAsked(name);
@@ -3724,7 +3848,6 @@ else
         pendingMeeting = null;
         pendingAppointment = null;
         pendingSearchBack = null;
-        pendingDecisionsBack = null;
         pendingDecisionsReturn = false;
     }
 
@@ -3748,8 +3871,8 @@ else
         cleaning = null;
     }
 
-    // What a shown note resets of its pane: the page and the panels, and the steps back that don't come with this open.
-    private void ResetPages(string? name, bool record)
+    // What a shown note resets of its pane: the page and the panels, and a Back to search that doesn't come with this open.
+    private void ResetPages(string? name, bool keepSimilar)
     {
         appointmentShown = null;
         tagShown = null;
@@ -3762,17 +3885,9 @@ else
         searchBack = pendingSearchBack is { } fromSearch && string.Equals(fromSearch.Note, name, StringComparison.Ordinal)
             ? fromSearch
             : null;
-        // Job 804: a note opened from the Decisions view keeps its Back to the view (also across a rename or move);
-        // any other open, a step or no note ends it, and the view itself closes.
-        decisionsBack = pendingDecisionsBack is { } fromDecisions && string.Equals(fromDecisions.Note, name, StringComparison.Ordinal)
-            ? fromDecisions
-            : !record && name is not null && decisionsBack is { } renamed && string.Equals(renamed.Note, name, StringComparison.Ordinal)
-                ? renamed
-                : null;
         decisionsShown = null;
-        decisionsOrigin = default;
         questionShown = null;
-        similarShown = false;
+        similarShown = keepSimilar;
     }
 
     // Runs a palette command; the palette closes first.
@@ -3827,6 +3942,7 @@ else
                     {
                         CloseJournal();
                         findShown = (findKey, findValue);
+                        Record();
                         ShowStatus(string.Empty, string.Empty);
                     }
                 }
@@ -3852,6 +3968,7 @@ else
                 {
                     CloseJournal();
                     similarShown = true;
+                    Record();
                     ShowStatus(string.Empty, string.Empty);
                 }
 
@@ -3982,7 +4099,7 @@ else
                 break;
             case "/briefing":
                 // The argument is ignored. A dirty editor asks first, unless it already shows today's briefing.
-                if (!HeldByPane(Actions.BriefingName()) && await KeptUnsaved())
+                if (await KeptUnsaved(false, HeldByPane(Actions.BriefingName())))
                 {
                     pendingNote = default;
                     pendingPerson = null;
@@ -4078,7 +4195,7 @@ else
                 }
 
                 // A dirty editor asks first, unless it already shows this meeting's note.
-                if (!MeetingHeld(appointment) && await KeptUnsaved())
+                if (await KeptUnsaved(false, MeetingHeld(appointment)))
                 {
                     pendingNote = default;
                     pendingPerson = null;
@@ -4516,9 +4633,7 @@ else
 
         if (string.Equals(openName, merge.Source, StringComparison.Ordinal) && editor is not null && !openSensitive)
         {
-            bool single = !split;
             ShowMerged(merge.Target);
-            similarShown |= single;
         }
     }
 
@@ -4532,7 +4647,13 @@ else
         }
         else
         {
-            ShowNote(target, keepPages: split);
+            // Job 1150: the page or panel over the note is still the same entry.
+            if (trail.Current is { Shown.Covered: true } entry)
+            {
+                entry.Shown = entry.Shown with { Note = target };
+            }
+
+            ShowNote(target, keepPages: split, keepSimilar: !split);
         }
     }
 
@@ -4738,11 +4859,14 @@ else
     // (neither pane holds the note any more, or the journal note could not be bound again).
     private async Task<bool> ShowRelocated(ActionResult result, string from, JournalNoteLink? origin)
     {
+        string name = result.Name ?? result.Text;
+        trail.Renamed(from, name);
+        otherTrail.Renamed(from, name);
         if (disposed || !StillHeld(from, origin))
         {
             return false;
         }
-        string name = result.Name ?? result.Text;
+
         JournalNoteLink? link = null;
         if (origin is not null)
         {
@@ -5589,9 +5713,10 @@ else
     private async Task<bool> PaneFor(Func<PaneView, bool> shown, Func<PaneView, bool>? same = null)
     {
         bool other = OtherAsked();
-        if (shown(view))
+        PaneView from = view;
+        if (shown(from))
         {
-            return !other || (same is not null && !same(view));
+            return !other || (same is not null && !same(from));
         }
 
         if (split && shown(otherView))
@@ -5601,12 +5726,22 @@ else
             return true;
         }
 
-        if (!other)
+        if (split || !other)
         {
-            return true;
-        }
+            // Job 1150: what the page goes over keeps its scroll place.
+            bool one = split;
+            await KeepPlace(other ? otherView : from);
+            if (disposed || one != split || !ReferenceEquals(from, view))
+            {
+                return false;
+            }
 
-        if (!split)
+            if (!other)
+            {
+                return true;
+            }
+        }
+        else
         {
             if (await KeptUnsaved(other))
             {
@@ -5639,15 +5774,23 @@ else
         }
     }
 
-    // Runs a page's own click in its pane, which becomes the active one first.
-    private void In(PaneView pane, Action action)
+    // Closes a page or panel of a pane, which becomes the active one first. Job 1150: its entry keeps the scroll place.
+    private async Task In(PaneView pane, Action close)
     {
-        if (Enter(pane))
+        if (!Enter(pane))
         {
-            action();
+            return;
+        }
+
+        NoteTrail.Entry? entry = trail.Current;
+        await KeepPlace(pane);
+        if (!disposed && ReferenceEquals(pane, view) && ReferenceEquals(entry, trail.Current))
+        {
+            close();
         }
     }
 
+    // Runs a page's own click in its pane, which becomes the active one first.
     private Task In(PaneView pane, Func<Task> action) => Enter(pane) ? action() : Task.CompletedTask;
 
     private bool Enter(PaneView pane)
@@ -5685,6 +5828,10 @@ else
         if (split && openName is null && !view.Covered)
         {
             CloseActivePane();
+        }
+        else
+        {
+            Settle();
         }
     }
 
@@ -5746,9 +5893,9 @@ else
             return;
         }
 
-        if (string.Equals(decisionsOrigin.Note?.Name, openName, StringComparison.Ordinal))
+        if (trail.Current is { Shown.Covered: true } entry)
         {
-            decisionsOrigin = default;
+            entry.Shown = entry.Shown with { Note = null };
         }
 
         journalNote?.Dispose();
@@ -5763,7 +5910,6 @@ else
         openDecision = null;
         openLine = null;
         searchBack = null;
-        decisionsBack = null;
         KeepEditing();
         ResetEdits();
         ShowStatus(string.Empty, string.Empty);
@@ -5774,6 +5920,9 @@ else
 
     // Whether the split shown differs from the one the last save settled, and both of them as SplitWatch's key.
     private bool SplitChanged => !Equals(CurrentSplit(), splitSettled);
+
+    /// <summary>Whether no save of the split runs or is due, so it refuses no other action as busy; for tests.</summary>
+    internal bool SplitSaved => !splitSaving && !SplitChanged;
 
     private string SplitKey => $"{CurrentSplit()}\n{splitSettled}";
 
@@ -6698,8 +6847,14 @@ else
     }
 
     // Job 958: a note editor ended its first load; a /standup waiting for today's note runs its Standup item now.
-    private async Task EditorLoaded()
+    private async Task EditorLoaded(PaneView pane)
     {
+        if (pane.StepEditor)
+        {
+            pane.StepEditor = false;
+            await PageShown(pane);
+        }
+
         if (TakePendingStandup())
         {
             await RunPageAction("standup");

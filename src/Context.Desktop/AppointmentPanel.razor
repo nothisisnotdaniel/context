@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* The appointment page in the main region: every note related to the shown day's appointments with this title
    (DesktopState.AppointmentPage: meeting prep with no cap, over the title and the union of their attendees). A note
    opens through OnOpen. Below them (or alone, with none) a link asks Main for the meeting note of the first such
@@ -116,7 +116,7 @@
         @if (newTitle is not null)
         {
             <div class="create-note-entry">
-                <input type="text" class="create-note-title" aria-label="Note title" placeholder="Note title" maxlength="200"
+                <input type="text" class="create-note-title" aria-label="Note title" placeholder="Note title" maxlength="@AppointmentState.MaxTitleLength"
                        value="@newTitle" disabled="@creating" @ref="titleField" @oninput="TitleTyped" @onkeydown="TitleKey" />
                 <button type="button" class="create-note-confirm" disabled="@creating" @onclick="CreateTitled">Create note</button>
                 <button type="button" class="create-note-cancel" disabled="@creating" @onclick="CloseEntry">Cancel</button>
@@ -149,6 +149,8 @@
     private Appointment? newFor;
     // Job 455: the id of the red create-note refusal in the status bar.
     private long createId;
+    // Job 1150: the kept title, until the first parameters.
+    private string? keptTitle;
     private bool creating;
     private bool checkingLink;
     private bool focusField;
@@ -206,6 +208,13 @@
     /// <summary>The page's heading; Main's pane is labelled with it (job 1144), as with the other pages' here.</summary>
     internal static string HeadingFor(string title) => DesktopText.OneLine(title.Length == 0 ? "(no title)" : title);
 
+    protected override bool PageLoaded => view is not null;
+
+    private protected override PageState? KeepState() => newTitle is null ? null : new AppointmentState(newTitle);
+
+    // The appointment the title is for comes with the first load.
+    private protected override void RestoreState(PageState state) => keptTitle = (state as AppointmentState)?.Title;
+
     protected override Task OnParametersSetAsync()
     {
         if (loaded == (Title, Day))
@@ -217,7 +226,8 @@
         loaded = (Title, Day);
         view = null;
         Bar.Clear(topicId);
-        newTitle = null;
+        newTitle = keptTitle;
+        keptTitle = null;
         Bar.Clear(createId);
         return Load();
     }
@@ -240,6 +250,8 @@
             focusLink = false;
             await createLink.FocusAsync();
         }
+
+        await base.OnAfterRenderAsync(firstRender);
     }
 
     // The create link: while the first appointment's meeting note is missing, Main runs the /meeting steps (job 214);
@@ -345,6 +357,11 @@
         }
 
         newTitle = null;
+        if (Disposed)
+        {
+            HandBack();
+        }
+
         Bar.Clear(createId);
         await OnCreated.InvokeAsync(made.Text);
     }
@@ -406,6 +423,11 @@
         if (mine == request && string.Equals(title, Title, StringComparison.Ordinal) && day == Day)
         {
             view = result;
+            if (newTitle is not null)
+            {
+                // A kept title: the field was open for the day's first appointment.
+                newFor ??= result.First;
+            }
         }
     }
 }

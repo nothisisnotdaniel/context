@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* A tag's board (job 242, DesktopState.Board): one column per board column from settings.json, each note and note todo
    with the tag as a card in the column of its #status/<column> token. Dropping a card on another column, or its move
    buttons (the keyboard path), rewrite that token through DesktopActions.MoveBoardCard. It reloads whenever the state
@@ -140,6 +140,8 @@
 
         return -1;
     }
+
+    protected override bool PageLoaded => !Valid || page is not null;
 
     protected override Task OnParametersSetAsync()
     {

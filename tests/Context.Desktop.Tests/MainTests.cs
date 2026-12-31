@@ -5117,12 +5117,14 @@ public sealed class MainTests : IDisposable
         WaitForDecisionsView(cut, "Decisions: #work");
         await ClickSettled(cut, ".decisions-panel .decision-number button");
         WaitForShownNote(cut, js, AnnaNote, mounts + 1);
+        // Job 1150: the view was left at 420 as well, and comes back there once its rows show.
+        Task viewScrolled = data.RegionScrolledTo(420);
 
         await ClickSettled(cut, "button.note-back");
 
         WaitForDecisionsView(cut, "Decisions: #work");
         Assert.Equal(AnnaNote, cut.Find(".note-title").GetAttribute("title"));
-        Assert.Equal(0, data.RegionScrolls()[^1]);
+        await viewScrolled.WaitAsync(Wait);
         Task restored = data.RegionScrolledTo(420);
 
         await ClickSettled(cut, "button.note-back");
@@ -5133,12 +5135,14 @@ public sealed class MainTests : IDisposable
         cut.WaitForAssertion(() => Assert.False(cut.Find("button.note-forward").HasAttribute("disabled")), Wait);
 
         await ClickSettled(cut, "button.note-forward");
+        WaitForDecisionsView(cut, "Decisions: #work");
+        await ClickSettled(cut, "button.note-forward");
 
         WaitForShownNote(cut, js, AnnaNote, mounts + 3);
     }
 
-    // 804 AC-7: the note button opens a note marked as opened from the view; opening a third note another way ends the
-    // mark, so Back then steps the trail (to that note) and never shows the view.
+    // 804 AC-7, job 1150: after a third note opened another way, Back steps through the note and then the view it was
+    // opened from.
     [Fact]
     public async Task DecisionsView_OtherOpen_EndsBackToList()
     {
@@ -5156,6 +5160,8 @@ public sealed class MainTests : IDisposable
         await ClickSettled(cut, "button.note-back");
 
         WaitForShownNote(cut, js, AnnaNote, mounts + 3);
+        await ClickSettled(cut, "button.note-back");
+        WaitForDecisionsView(cut, "Decisions");
         await ClickSettled(cut, "button.note-back");
         WaitForShownNote(cut, js, "Plan", mounts + 4);
         Assert.Empty(cut.FindAll(".decisions-panel"));

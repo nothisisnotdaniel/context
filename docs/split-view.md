@@ -59,7 +59,7 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
 ## Pages in a pane
 
 - A page is every value of `Page` plus the Review, Tag, Find and Similar panels, which stand above their pane's note.
-  What a pane shows, with its page's tag, search text and steps back, is a `PaneView`; `Main` holds `view` for the
+  What a pane shows, with its page's tag and search text, is a `PaneView`; `Main` holds `view` for the
   active pane and `otherView`.
 - A page opens in the active pane and covers only that pane's note, which stays mounted. Closing the page shows the
   note again. A pane without a note (its note was deleted or locked, or the split was opened for the page) closes with
@@ -67,11 +67,19 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
 - No page shows twice. Asked for again, it is shown in the pane that has it, and that pane becomes active. Search,
   Glossary, Decisions and Tags exist once and take the new text or tag. An appointment, a board, a tag, a find result
   and a question are the same page only for the same subject, so two boards can stand side by side.
-- A step back to a view follows the same rule. With Decisions in the other pane, Close, Back and a decided question
-  close the question's page, and Decisions keeps its own tag unless the question's page came with one. `Back to
-  search`, and Back from a note opened from Decisions, leave the note where it is and go to the view's pane. A Journal
-  closed over a page that the other pane now shows gives its pane back to the note. Without the view in the other pane,
-  each step opens it in its own pane.
+- Back and Forward step through notes and pages in the order the pane showed them (job 1150, record 754), one trail
+  per pane and the same without a split; a step stays in its pane. When the other pane shows the note or page of the
+  step, that pane becomes active instead: nothing is saved or asked, the first pane keeps what it shows, and neither
+  trail moves. Search, Glossary, Decisions and Tags take the entry's text or tag there. A pane opened by a split starts
+  an empty trail, and closing a pane drops its trail. How a page comes back is in [desktop-pages.md](desktop-pages.md).
+- `×` on Decisions is a Back step, and so is `Back to search` when the entry before the note is that search. A search
+  result opened from the top bar, or a note opened in the other pane, has no such entry: `Back to search` then shows the
+  search, in the other pane when it is open there, and leaves the note where it is. `×` on a question's page, and
+  deciding it, lead to Decisions, as a Back step when that is the entry before. With Decisions in the other pane they
+  close the question's page, and Decisions keeps its own tag unless the question's page came with one.
+- `×` on any other page or panel shows what is under it. When the entry before, else the one after, is just that, the
+  trail moves there; else it becomes a new entry. A Journal closed over a page that the other pane now shows gives its
+  pane back to the note.
 - The outline, More actions and Focus mode need the active pane to show its note: with a page there they are gone, with
   only one of the four panels they stay. The theme preview lasts while Settings is open in either pane.
 - What a page writes into a note of either pane follows the rules for the open note: its unsaved text is saved first,
@@ -129,5 +137,6 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
 ## Known limits
 
 - A drop or paste into the inactive pane without a press first acts on the active note.
-- Pages are not saved: after a restart both panes show their notes. Back and Forward step through notes only.
+- Pages are not saved: after a restart both panes show their notes. The trails and
+  what pages keep for Back and Forward are gone too.
 - A save that runs into another action gets `Busy` and shows the red line; the next change saves again.

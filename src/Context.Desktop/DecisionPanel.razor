@@ -1,6 +1,6 @@
 @using System.Globalization
 @using Verdict.DecisionUi
-@inherits StateComponent
+@inherits PageComponent
 @* Job 1125: the page of one open question (Page.Decide), opened from its row on the Decisions page. Verdict's own
    screen (the DecisionScreen of the package Verdict.DecisionUi, record 750) shows it; this panel only gives it the
    question and hands what was chosen and typed to DesktopActions. The package cleans texts more weakly than Context, so
@@ -121,6 +121,9 @@
 
     // The question last shown open, which a reload is compared with, also after it was not open for a while.
     private DecisionQuestion? asked;
+
+    // Job 1150: the fingerprint of the question a kept choice was made in, until the question is read again.
+    private byte[]? keptAsked;
     private string? chosen;
     private string reason = string.Empty;
     private bool adding;
@@ -196,6 +199,23 @@
             Cons = option.Cons.Select(DesktopText.OneLine).ToList(),
         }).ToList();
 
+    protected override bool PageLoaded => view is not null;
+
+    private protected override PageState KeepState() => new QuestionState(
+        chosen, reason, adding, draft.Title, draft.Pros, draft.Cons, draft.Reason, asked is null ? keptAsked : QuestionState.Fingerprint(asked));
+
+    private protected override void RestoreState(PageState state)
+    {
+        if (state is QuestionState kept)
+        {
+            chosen = kept.Chosen;
+            reason = kept.Reason;
+            adding = kept.Adding;
+            draft = new NewOption { Title = kept.Title, Pros = kept.Pros, Cons = kept.Cons, Reason = kept.OptionReason };
+            keptAsked = kept.Asked;
+        }
+    }
+
     protected override Task OnInitializedAsync() => Load();
 
     protected override async Task OnStateChangedAsync()
@@ -229,13 +249,14 @@
     {
         if (result.Question is { } now)
         {
-            if (asked is { } before && !before.SameAs(now))
+            if (asked is { } before ? !before.SameAs(now) : keptAsked is { } kept && !kept.AsSpan().SequenceEqual(QuestionState.Fingerprint(now)))
             {
                 chosen = null;
                 changed = true;
             }
 
             asked = now;
+            keptAsked = null;
         }
 
         if (result.Kind == QuestionViewKind.Open && view is { Kind: not QuestionViewKind.Open })
@@ -340,6 +361,11 @@
             };
             adding = false;
             draft = new NewOption();
+            if (Disposed)
+            {
+                HandBack();
+            }
+
             await OnWritten.InvokeAsync(note.Name);
         }
         else
@@ -417,6 +443,14 @@
         writing = false;
         if (result.Kind == ActionKind.Done)
         {
+            // Written, so a step back here has only the option draft left to show.
+            chosen = null;
+            reason = string.Empty;
+            if (Disposed)
+            {
+                HandBack();
+            }
+
             await OnDecided.InvokeAsync(name);
             return;
         }

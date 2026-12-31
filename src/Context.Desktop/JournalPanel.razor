@@ -76,6 +76,10 @@
     [Parameter] public EventCallback OnClose { get; set; }
     /// <summary>Whether the view is split: the journal then scrolls in its own pane, so a change watches the bottom anew (job 1144).</summary>
     [Parameter] public bool Split { get; set; }
+    /// <summary>Called once, after the render that shows the first load, a kept place included (job 1150).</summary>
+    [Parameter] public Func<Task>? OnShown { get; set; }
+    /// <summary>The trail entry's slot, as for the other pages (<see cref="PageComponent.Slot"/>).</summary>
+    [Parameter] public PageSlot? Slot { get; set; }
 
     internal Func<Journal, Task<IReadOnlyList<JournalDay>>> ReadBatchAsync { get; set; } = journal => Task.Run(journal.ReadBatch);
 
@@ -105,6 +109,11 @@
     private int emptyBatches;
     private bool paused;
     private bool disposed;
+    // Job 1150: true while the days back to a kept place load, which no pause and no bottom signal interrupts; then the
+    // first load has ended, and then it was reported.
+    private bool returning;
+    private bool ready;
+    private bool reported;
     // Set when opening the journal or reading a batch threw: the red line replaces Loading… and no more batches load.
     private bool failed;
     private string? refused;
@@ -151,6 +160,7 @@
         {
             // The panel boundary: whatever opening the journal threw, the panel says so instead of failing the page.
             failed = true;
+            ready = true;
             return;
         }
         if (disposed)
@@ -159,10 +169,38 @@
             return;
         }
         status = outlook.Status;
-        await Load();
+        await LoadFirst();
+        ready = true;
     }
 
-    private Task SignalBottom() => InvokeAsync(Load);
+    // The newest days, and with a kept place every day back to the oldest one shown then, also past the pauses the user
+    // had continued; it stops at the journal's end or a failure.
+    private async Task LoadFirst()
+    {
+        if (Slot?.State is not JournalState kept)
+        {
+            await Load();
+            return;
+        }
+
+        returning = true;
+        try
+        {
+            do
+            {
+                await Load();
+            }
+            while (!disposed && !failed && journal!.Next is { } next && next >= kept.Oldest);
+        }
+        finally
+        {
+            returning = false;
+        }
+
+        watch = !exhausted && !paused && !failed;
+    }
+
+    private Task SignalBottom() => InvokeAsync(() => returning ? Task.CompletedTask : Load());
 
     private Task LoadOlder()
     {
@@ -203,8 +241,8 @@
             emptyBatches = batch.Count == 0 ? emptyBatches + 1 : 0;
             // An empty batch leaves the bottom in view, so the observer would load the next one at once: after a few
             // in a row, wait for the user instead of stepping on through a long empty history.
-            paused = !exhausted && emptyBatches >= EmptyBatchesBeforePause;
-            watch = !exhausted && !paused;
+            paused = !exhausted && !returning && emptyBatches >= EmptyBatchesBeforePause;
+            watch = !exhausted && !paused && !returning;
             if (focusOlder && (batch.Count > 0 || paused || exhausted))
             {
                 focusOlder = false;
@@ -262,11 +300,24 @@
             watch = false;
             await Bridge.WatchJournal(marker);
         }
+        if (ready && !reported && !disposed)
+        {
+            reported = true;
+            if (OnShown is { } shown)
+            {
+                await shown();
+            }
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
         disposed = true;
+        // A place still being loaded back to stays as it was kept.
+        if (Slot is { } slot && ready && entries.Count > 0)
+        {
+            slot.State = new JournalState(entries[^1].Date);
+        }
         Bridge.JournalBottom -= SignalBottom;
         journal?.Dispose();
         await Bridge.StopJournal(marker);

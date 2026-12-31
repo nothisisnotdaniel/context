@@ -186,4 +186,119 @@ public sealed class NoteTrailTests
     {
         Assert.Equal("Target", new NoteTrail.Target(0, "secret").ToString());
     }
+
+    private static PaneShown Shown(Page page, string? note = null) => new PaneShown { Page = page, Note = note };
+
+    // Job 1150: notes and pages are stops in the order they were shown; one shown again adds none, and a new one drops
+    // every later one.
+    [Fact]
+    public void PagesAndNotes_InOrder_NewOneDropsLater()
+    {
+        NoteTrail trail = Trail("A");
+        trail.Visit(Shown(Page.Todos, "A"));
+        trail.Visit(Shown(Page.Todos, "A"));
+        trail.Visit("B");
+        Assert.Equal(["A", "Todos", "B"], trail.Entries);
+
+        Assert.Equal("Todos", Back(trail, _ => true));
+        Assert.Equal("A", Back(trail, _ => true));
+        Assert.Equal("Todos", Forward(trail, _ => true));
+        trail.Visit(Shown(Page.People, "A"));
+
+        Assert.Equal(["A", "Todos", "People"], trail.Entries);
+        Assert.Null(trail.ForwardTarget(_ => true));
+    }
+
+    // Job 1150: another text or tag in a page that exists once updates its entry; another board, question, tag panel or
+    // appointment is a new one.
+    [Fact]
+    public void Subject_UpdatesOrAdds()
+    {
+        NoteTrail trail = new NoteTrail();
+        trail.Visit(new PaneShown { Page = Page.Search, Search = "one" });
+        trail.Visit(new PaneShown { Page = Page.Search, Search = "two" });
+        Assert.Equal("two", Assert.Single(trail.Stops).Shown.Search);
+        trail.Visit(new PaneShown { Page = Page.Decisions, Decisions = "work" });
+        trail.Visit(new PaneShown { Page = Page.Decisions, Decisions = "home" });
+        Assert.Equal(2, trail.Stops.Count);
+
+        trail.Visit(new PaneShown { Page = Page.Board, Board = "work" });
+        trail.Visit(new PaneShown { Page = Page.Board, Board = "home" });
+        trail.Visit(new PaneShown { Page = Page.Decide, Question = "8" });
+        trail.Visit(new PaneShown { Page = Page.Decide, Question = "9" });
+        trail.Visit(new PaneShown { Note = "A", Tag = "work" });
+        trail.Visit(new PaneShown { Note = "A", Tag = "home" });
+        trail.Visit(new PaneShown { Page = Page.Appointment, Appointment = ("Sync", new DateOnly(2026, 10, 29)) });
+        trail.Visit(new PaneShown { Page = Page.Appointment, Appointment = ("Sync", new DateOnly(2026, 10, 30)) });
+        Assert.Equal(10, trail.Stops.Count);
+    }
+
+    // Job 1150: what comes up from under a closed page is the entry before, else the one after, else a new one.
+    [Fact]
+    public void Settle_BeforeThenAfterThenNew()
+    {
+        NoteTrail trail = Trail("A");
+        trail.Visit(Shown(Page.Todos, "A"));
+        trail.Settle(PaneShown.Plain("A"));
+        Assert.Equal(0, trail.Position);
+        Assert.Equal(2, trail.Stops.Count);
+
+        Assert.Equal("Todos", Forward(trail, _ => true));
+        trail.Visit("B");
+        Assert.Equal("Todos", Back(trail, _ => true));
+        trail.Settle(PaneShown.Plain("B"));
+        Assert.Equal(2, trail.Position);
+
+        trail.Visit(Shown(Page.Todos, "B"));
+        trail.Settle(PaneShown.Plain("C"));
+        Assert.Equal(["A", "Todos", "B", "Todos", "C"], trail.Entries);
+    }
+
+    // Job 1150: a rename reaches a page's note as well, so a panel or page comes back over the renamed one, and a
+    // note that is gone is skipped where a page is not.
+    [Fact]
+    public void Renamed_NoteUnderAPage_DeletedNoteSkipped()
+    {
+        NoteTrail trail = Trail("A");
+        trail.Visit(new PaneShown { Note = "A", Tag = "work" });
+        trail.Visit("B");
+        trail.Renamed("A", "Z");
+
+        Assert.Equal(["Z", "Z", "B"], trail.Stops.Select(e => e.Shown.Note));
+        Assert.Equal("Tag", Back(trail, _ => false));
+        Assert.Null(trail.BackTarget(_ => false));
+    }
+
+    // Job 1150: the oldest page goes with what it kept, and nothing a trail holds prints more than its type.
+    [Fact]
+    public void Cap_DropsThePageWithItsState_ToStringIsTypeName()
+    {
+        NoteTrail trail = new NoteTrail();
+        NoteTrail.Entry first = trail.Visit(new PaneShown { Page = Page.Search, Search = "secret" });
+        first.Slot.State = new GlossaryState("secret");
+        for (int i = 0; i < NoteTrail.MaxEntries; i++)
+        {
+            trail.Visit("N" + i);
+        }
+
+        Assert.Equal(NoteTrail.MaxEntries, trail.Stops.Count);
+        Assert.DoesNotContain(first, trail.Stops);
+        Assert.Equal(
+            ["Entry", "PaneShown", "PageSlot", "GlossaryState"],
+            new object[] { first, first.Shown, first.Slot, first.Slot.State }.Select(o => o.ToString()));
+    }
+
+    // Job 1150: a kept text is no longer than its field allows, and no cut goes through a surrogate pair.
+    [Fact]
+    public void KeptText_IsClippedToItsField()
+    {
+        string wide = new string('x', PageState.MaxDraftLength - 1) + "\U0001F600";
+        QuestionState question = new QuestionState("0", wide, true, wide, wide, wide, wide, null);
+        Assert.Equal(new string('x', PageState.MaxDraftLength - 1), question.Reason);
+        Assert.Equal(question.Reason, question.Cons);
+        Assert.Equal(GlossaryView.MaxFilterLength, new GlossaryState(wide).Typed.Length);
+        Assert.Equal(AppointmentState.MaxTitleLength, new AppointmentState(wide).Title.Length);
+        SearchState search = new SearchState(wide, wide, null, null, wide, 20, 10);
+        Assert.Equal((20, 20, 10), (search.Searched.Length, search.Typed.Length, search.SaveName!.Length));
+    }
 }

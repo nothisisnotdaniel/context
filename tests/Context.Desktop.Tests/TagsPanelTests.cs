@@ -177,16 +177,16 @@ public sealed class TagsPanelTests : IDisposable
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
     }
 
-    // AC-9: neither new panel can write: no call into the actions.
+    // AC-9: neither new panel can write: no call into the actions. Job 1150: a page's base is a StateComponent too.
     [Theory]
-    [InlineData("TagsPanel.razor")]
-    [InlineData("LinksPanel.razor")]
-    public void Source_NeverCallsTheActions(string file)
+    [InlineData("TagsPanel.razor", "PageComponent")]
+    [InlineData("LinksPanel.razor", "StateComponent")]
+    public void Source_NeverCallsTheActions(string file, string parent)
     {
         string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, file));
 
         Assert.DoesNotContain("Actions.", source, StringComparison.Ordinal);
-        Assert.Contains("@inherits StateComponent", source, StringComparison.Ordinal);
+        Assert.Contains("@inherits " + parent, source, StringComparison.Ordinal);
     }
 
     // AC-10: a long tag is cut by CSS with the full text in the title; the new selectors are styled.

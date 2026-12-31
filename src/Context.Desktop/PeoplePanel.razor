@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* Every person page (People.PersonOf: a direct child of the top-level people note) by name, from the snapshot's note
    list; clicking one opens it. Once DesktopState.PeopleAttributes() has loaded (job 291), each row shows its roles and
    affiliations and two selects filter the list by them. Job 694: a row titled Surname, Firstname (People.SurnameFirst)
@@ -107,6 +107,20 @@
 
     /// <summary>True once the first attribute load has finished (for tests: a load that changes nothing on the page).</summary>
     internal bool Loaded => attributes is not null;
+
+    protected override bool PageLoaded => attributes is not null;
+
+    private protected override PageState KeepState() => new PeopleState(affiliation, role);
+
+    // A value that is gone goes back to All with the first load.
+    private protected override void RestoreState(PageState state)
+    {
+        if (state is PeopleState kept)
+        {
+            affiliation = kept.Affiliation;
+            role = kept.Role;
+        }
+    }
 
     protected override Task OnInitializedAsync() => Load();
 

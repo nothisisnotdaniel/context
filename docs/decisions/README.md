@@ -28,6 +28,9 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [751](751-private-questions-never-go-to-verdict.md) | Questions from sealed and #private notes are never sent to Verdict | done | #685 |
 | [752](752-verdict-decisions-wait-for-a-click.md) | A decision from Verdict changes a note only after a click | done | #685 |
 | [753](753-split-view-pages-in-panes.md) | Split view: a page opens in one pane, Cmd+click means the other pane | done | #731 |
-| [754](754-back-and-forward-include-pages.md) | Back and Forward include pages | accepted | #885 |
+| [754](754-back-and-forward-include-pages.md) | Back and Forward include pages | done | #885 |
 | [755](755-pages-come-back-after-a-restart.md) | Pages come back after a restart, without search text or filters | accepted | #886 |
 | [756](756-recovery-warnings-stay-until-closed.md) | Recovery warnings stay until closed and stack | done | #533 |
+| [757](757-requests-answered-in-either-app.md) | Decision requests can be answered in Verdict or Context, with one shared identity | accepted | #687 |
+| [758](758-verdict-page-always-visible-inactive-until-setup.md) | The Verdict page is always visible, but nothing starts before setup | accepted | #687 |
+| [759](759-verdict-keys-stay-in-verdict-folder.md) | Verdict keys, contacts and relay settings stay in Verdict's folder | accepted | #687 |

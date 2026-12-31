@@ -1,5 +1,5 @@
 @using System.Globalization
-@inherits StateComponent
+@inherits PageComponent
 @* The Search page (job 285, in place of the note area): the notes whose text contains the typed text
    (DesktopState.Search), each with its type, date and first matching line with the match marked, or the notes that
    match a tag filter (DesktopState.TagFilter); clicking a note, or Return on it, opens it. Arrow keys move between the
@@ -13,7 +13,7 @@
         <h2 class="cut" title="@Heading">@Heading</h2>
         <button type="button" class="close" aria-label="Close" title="Close" @onclick="() => OnClose.InvokeAsync()"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
     </div>
-    <input type="text" class="search-input" value="@typed" maxlength="200" aria-label="Search"
+    <input type="text" class="search-input" value="@typed" maxlength="@MaxTextLength" aria-label="Search"
            placeholder="Search notes" @ref="input" @oninput="SearchTyped" @onkeydown="SearchKey" />
     <div class="search-dates">
         <input type="date" class="search-from" aria-label="From" value="@DateValue(from)" @onchange="FromChanged" />
@@ -139,7 +139,7 @@
         <div class="search-save-bar">
             @if (saveOpen)
             {
-                <input type="text" class="search-save-name" value="@saveName" maxlength="50" aria-label="Search name"
+                <input type="text" class="search-save-name" value="@saveName" maxlength="@MaxNameLength" aria-label="Search name"
                        placeholder="Search name" disabled="@saving" @ref="saveInput" @oninput="SaveNameTyped"
                        @onkeydown="e => SaveKey(e)" />
             }
@@ -167,6 +167,10 @@
     private string? focusNote;
     private int? enterOpened;
 
+    // The most chars the search field and the save field take.
+    private const int MaxTextLength = 200;
+    private const int MaxNameLength = 50;
+
     private SearchView? view;
 
     // The date range of the shown search (job 379): either bound may be missing. It is not saved with a search.
@@ -185,6 +189,9 @@
     // Job 948: the status lines, result lists and … N more lines; ArrowUp and ArrowDown on it never scroll the page.
     private ElementReference results;
     private ElementReference saveInput;
+    // Job 1150: the kept state until the first parameters, and whether the first focus leaves the scroll place alone.
+    private SearchState? restored;
+    private bool keepScroll;
     private bool focusInput;
     private bool focusSave;
     private bool saveOpen;
@@ -287,6 +294,14 @@
         && ((filter is { } f && f.Kind is TagFilterViewKind.Found or TagFilterViewKind.NoMatches)
             || (filter is null && view is { } v && v.Kind is SearchViewKind.Found or SearchViewKind.NoMatches));
 
+    protected override bool PageLoaded => current.Trim().Length == 0 || view is not null || filter is not null;
+
+    private protected override PageState KeepState() =>
+        new SearchState(current, typed, from, to, saveOpen ? saveName : null, MaxTextLength, MaxNameLength);
+
+    // Taken over with the first parameters, which start the search.
+    private protected override void RestoreState(PageState state) => restored = state as SearchState;
+
     protected override Task OnParametersSetAsync()
     {
         if (string.Equals(loaded, Text, StringComparison.Ordinal) && loadedRequest == Request)
@@ -306,6 +321,18 @@
         Bar.Clear(savedId);
         focusNote = Focus;
         focusInput = Focus is null;
+        if (restored is { } kept)
+        {
+            restored = null;
+            keepScroll = true;
+            current = kept.Searched;
+            typed = kept.Typed;
+            from = kept.From;
+            to = kept.To;
+            saveOpen = kept.SaveName is not null;
+            saveName = kept.SaveName ?? string.Empty;
+        }
+
         return Start();
     }
 
@@ -322,7 +349,7 @@
         if (focusInput)
         {
             focusInput = false;
-            await input.FocusAsync();
+            await input.FocusAsync(keepScroll);
         }
 
         if (focusRow >= 0)
@@ -331,7 +358,7 @@
             focusRow = -1;
             if (index < RowCount)
             {
-                await rowButtons[index].FocusAsync();
+                await rowButtons[index].FocusAsync(keepScroll);
             }
         }
 
@@ -340,10 +367,21 @@
             focusSave = false;
             await saveInput.FocusAsync();
         }
+
+        if (PageLoaded)
+        {
+            keepScroll = false;
+        }
+
+        await base.OnAfterRenderAsync(firstRender);
     }
 
     // Job 948: the results' key listener goes with the page; the window may be gone, so nothing it throws matters.
-    protected override void OnDisposing() => _ = ReleaseResultKeys();
+    protected override void OnDisposing()
+    {
+        base.OnDisposing();
+        _ = ReleaseResultKeys();
+    }
 
     private async Task ReleaseResultKeys()
     {
