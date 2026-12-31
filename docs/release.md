@@ -335,7 +335,8 @@ the strong-name signing, the hang timeout or a timing test.
     case). `vars.` appears only as `vars.MACOS_SIGNING` in the job-level `env:` of `release` and `desktop-macos`;
     scripts and step `if:`s read `env.MACOS_SIGNING`. Each job reads the variable when it starts, so change it only
     between runs (else the notes can name the other kind of build). The macOS `Check version` step fails on any other value, and
-    `release-notes.sh` refuses it too. Not `on` (the default): the step `Bundle, ad-hoc sign and zip`
+    `release-notes.sh` refuses it too. The README section `Installing the desktop app` repeats the unsigned steps of
+    `.github/scripts/release-notes.sh`, so both change together (also when the switch is set to `on`). Not `on` (the default): the step `Bundle, ad-hoc sign and zip`
     (`if: env.MACOS_SIGNING != 'on'`) runs as before and no signing secret is read. `on`: the step
     `Bundle, sign, notarize and zip` (`if: env.MACOS_SIGNING == 'on'`) runs instead; it is the only place a signing
     secret appears (its `env:`, no `GH_TOKEN`): `MACOS_CERTIFICATE_P12` (base64 of the Developer ID Application `.p12`),

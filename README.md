@@ -7,6 +7,59 @@ rounded tile) in the window, the Dock, the taskbar and the Windows installer; th
 `src/Context.Desktop/Assets/`.
 Every package and tool Context uses or ships, with its licence, is listed in [DEPENDENCIES.md](DEPENDENCIES.md).
 
+## Installing the desktop app
+
+Get the app from the [latest release](https://github.com/nothisisnotdaniel/context/releases/latest). Releases marked
+as pre-release are test builds. The app isn't signed yet, because signing costs money, so your computer warns you
+the first time you open it.
+
+### 1. Download one file
+
+`<version>` stands for the version number, such as `1.2.3`.
+
+- **Mac with an Apple chip:** `Context-<version>-osx-arm64.zip`
+- **Mac with an Intel chip:** `Context-<version>-osx-x64.zip`
+- **Windows:** `ContextDesktop-win-Setup.exe`, or `ContextDesktop-win-Portable.zip` to run it without installing
+
+Not sure which Mac you have? Open the Apple menu and choose About This Mac. It names the chip.
+
+### 2. Check the file before you open it
+
+On the release page, find the value starting with `sha256:` next to your file. Then work out the same value for the
+file you downloaded. In the command, replace `<file>` with your file: type the command up to there, leave a space and
+drag the file into the window.
+
+- **Mac**, in the Terminal app: `shasum -a 256 <file>`. Check the `.zip`. Safari may have unzipped it already and
+  moved the `.zip` to the Trash.
+- **Windows**, in PowerShell: `Get-FileHash <file>`
+
+The two values must be the same; capital or small letters don't matter (`Get-FileHash` prints capitals). If they
+differ, don't open the file. A match shows that you have the file GitHub holds, not who built it.
+
+### 3. Open it the first time
+
+Do this only for a file you downloaded from the release link above. You only need these steps once.
+
+**Mac**
+
+1. Unzip the file, if Safari hasn't done it already.
+2. Open `Context.app`. macOS blocks it.
+3. Open System Settings > Privacy & Security and click `Open Anyway`.
+
+The other way: open Terminal, go to the folder that holds `Context.app` (for your Downloads folder, type
+`cd ~/Downloads`) and run this once:
+
+```sh
+xattr -dr com.apple.quarantine Context.app
+```
+
+**Windows**
+
+1. Run `ContextDesktop-win-Setup.exe`.
+2. On the SmartScreen warning, click `More info`, then `Run anyway`.
+
+If you took the Portable file, unzip it and start the app inside. If the same warning appears, use the same two clicks.
+
 ## Command line
 
 `context help` lists every command. Results go to stdout, errors to stderr as one line. Exit codes: 0 success,
