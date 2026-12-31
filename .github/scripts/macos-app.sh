@@ -1,9 +1,13 @@
 #!/bin/sh
 # Builds Context.app from a published Context.Desktop folder. It does not sign and does not zip.
 # Usage: sh macos-app.sh <publish-dir> <version> <out-dir>
-# Writes <out-dir>/Context.app/Contents/Info.plist and copies every published file to
+# Writes <out-dir>/Context.app/Contents/Info.plist and copies every published file but wwwroot to
 # <out-dir>/Context.app/Contents/MacOS/ (the .NET app expects its files next to the executable), and the
 # published Assets/Context.icns to Contents/Resources/Context.icns (the Dock and Finder icon, CFBundleIconFile).
+# wwwroot goes to Contents/Resources/wwwroot, and Contents/MacOS/wwwroot is a link to it, so the app finds it next to
+# the executable too: codesign takes a folder below Contents/MacOS with a dot in its name for a nested bundle and
+# refuses the app, and wwwroot/_content has such folders (named after packages). Below Contents/Resources they are fine.
+# A publish folder with a dotted folder name outside wwwroot, or without wwwroot/index.html, is refused.
 # The version must be SemVer (X.Y.Z or X.Y.Z-label); the bundle versions are its X.Y.Z core.
 # A wrong or missing argument exits non-zero before anything is created. The version is only ever
 # compared and printed as data, never evaluated.
@@ -50,6 +54,17 @@ if [ ! -f "$publish/Assets/Context.icns" ]; then
   refuse "no Assets/Context.icns in the publish folder"
 fi
 
+if [ ! -f "$publish/wwwroot/index.html" ]; then
+  refuse "no wwwroot/index.html in the publish folder"
+fi
+
+# Relative paths, so a dot in the publish folder's own path doesn't count.
+dotted="$(CDPATH='' cd -- "$publish" && find . -path ./wwwroot -prune -o -type d -name '*.*' ! -name . -print)"
+if [ -n "$dotted" ]; then
+  refuse "a folder outside wwwroot has a dot in its name, so the app could not be signed:
+$dotted"
+fi
+
 app="$out/Context.app"
 if [ -e "$app" ]; then
   refuse "Context.app is already in the output folder"
@@ -60,6 +75,8 @@ core="${version%%-*}"
 
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -R "$publish/." "$app/Contents/MacOS/"
+mv "$app/Contents/MacOS/wwwroot" "$app/Contents/Resources/wwwroot"
+ln -s ../Resources/wwwroot "$app/Contents/MacOS/wwwroot"
 cp "$publish/Assets/Context.icns" "$app/Contents/Resources/Context.icns"
 chmod +x "$app/Contents/MacOS/Context.Desktop"
 

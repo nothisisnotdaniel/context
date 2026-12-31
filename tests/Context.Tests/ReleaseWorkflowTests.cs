@@ -1878,6 +1878,7 @@ public sealed partial class ReleaseWorkflowTests
     }
 
     // 133 AC-3: Info.plist with the bundle keys, and every published file under Contents/MacOS.
+    // 1133 AC-1: but wwwroot, which is in Contents/Resources, with a link to it in Contents/MacOS.
     // 284 AC-8: the published Assets/Context.icns also in Contents/Resources, named by CFBundleIconFile.
     [Theory]
     [InlineData("1.2.3", "1.2.3")]
@@ -1902,7 +1903,7 @@ public sealed partial class ReleaseWorkflowTests
             Assert.Equal(["out", "publish"], result.FilesCreated.Order(StringComparer.Ordinal));
             string contents = Path.Combine(folder, "out", "Context.app", "Contents");
             Assert.Equal(["Info.plist", "MacOS", "Resources"], Entries(contents));
-            Assert.Equal(["Context.icns"], Entries(Path.Combine(contents, "Resources")));
+            Assert.Equal(["Context.icns", "wwwroot"], Entries(Path.Combine(contents, "Resources")));
             Assert.Equal(
                 File.ReadAllBytes(Path.Combine(folder, "publish", "Assets", "Context.icns")),
                 File.ReadAllBytes(Path.Combine(contents, "Resources", "Context.icns")));
@@ -1916,10 +1917,22 @@ public sealed partial class ReleaseWorkflowTests
             Assert.Equal("APPL", plist["CFBundlePackageType"]);
             Assert.Equal("Context", plist["CFBundleIconFile"]);
 
-            Assert.Equal(RelativeFiles(Path.Combine(folder, "publish")), RelativeFiles(Path.Combine(contents, "MacOS")));
+            string publish = Path.Combine(folder, "publish");
+            Assert.Equal(WwwrootLink, new FileInfo(Path.Combine(contents, "MacOS", "wwwroot")).LinkTarget);
             Assert.Equal(
-                File.ReadAllBytes(Path.Combine(folder, "publish", "wwwroot", "index.html")),
-                File.ReadAllBytes(Path.Combine(contents, "MacOS", "wwwroot", "index.html")));
+                RelativeFiles(publish).Where(file => !file.StartsWith("wwwroot/", StringComparison.Ordinal)),
+                RelativeFilesWithoutLinks(Path.Combine(contents, "MacOS")));
+            List<string> pages = RelativeFiles(Path.Combine(publish, "wwwroot"));
+            Assert.Contains("index.html", pages);
+            Assert.Contains("_content/Verdict.DecisionUi/decision.css", pages);
+            Assert.Equal(pages, RelativeFilesWithoutLinks(Path.Combine(contents, "Resources", "wwwroot")));
+            foreach (string page in pages)
+            {
+                byte[] published = File.ReadAllBytes(Path.Combine(publish, "wwwroot", page));
+                Assert.Equal(published, File.ReadAllBytes(Path.Combine(contents, "Resources", "wwwroot", page)));
+                Assert.Equal(published, File.ReadAllBytes(Path.Combine(contents, "MacOS", "wwwroot", page)));
+            }
+
             Assert.True(
                 (File.GetUnixFileMode(Path.Combine(contents, "MacOS", "Context.Desktop")) & UnixFileMode.UserExecute) != 0,
                 "the executable must stay executable");
@@ -2068,6 +2081,120 @@ public sealed partial class ReleaseWorkflowTests
             Assert.Equal("no Assets/Context.icns in the publish folder\n", result.Err);
             Assert.Equal(string.Empty, result.Out);
             Assert.Empty(Entries(Path.Combine(folder, "out")));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 1133 AC-3: codesign takes a folder below Contents/MacOS with a dot in its name for a nested bundle, so such a
+    // folder outside wwwroot is refused by its path and nothing is created.
+    [Theory]
+    [InlineData("a.b")]
+    [InlineData(".hid")]
+    [InlineData("x.")]
+    [InlineData("v1.2")]
+    [InlineData("Assets/a.b")]
+    [InlineData("Assets/deep/.hid")]
+    [InlineData("runtimes/x./native")]
+    [InlineData("other/wwwroot/a.b")]
+    public async Task MacAppScript_RefusesADottedFolderOutsideWwwroot(string dotted)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            WritePublishFolder(folder);
+            Directory.CreateDirectory(Path.Combine(folder, "publish", dotted));
+            string refused = dotted.EndsWith("/native", StringComparison.Ordinal) ? dotted[..^"/native".Length] : dotted;
+
+            SortedDictionary<string, DateTime> before = Listing(folder);
+            ScriptResult result = await RunBash(folder, [MacAppScript, "publish", "1.2.3", "out"]);
+
+            Assert.Equal(1, result.Code);
+            Assert.Contains("./" + refused + "\n", result.Err, StringComparison.Ordinal);
+            Assert.Equal(string.Empty, result.Out);
+            Assert.Equal(before, Listing(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 1133 AC-3: the same names are fine below wwwroot, in file names, and in the path of the publish folder itself.
+    [Theory]
+    [InlineData("wwwroot/a.b/file")]
+    [InlineData("wwwroot/.hid/file")]
+    [InlineData("wwwroot/x./file")]
+    [InlineData("wwwroot/deep/v1.2/file")]
+    [InlineData("a.b")]
+    [InlineData(".hid")]
+    [InlineData("x.")]
+    [InlineData("Assets/v1.2")]
+    public async Task MacAppScript_AcceptsDotsBelowWwwrootAndInFileNames(string file)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            WritePublishFolder(folder);
+            Directory.Move(Path.Combine(folder, "publish"), Path.Combine(folder, "publish.v1"));
+            string path = Path.Combine(folder, "publish.v1", file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "dotted");
+
+            ScriptResult result = await RunBash(folder, [MacAppScript, "publish.v1", "1.2.3", "out"]);
+
+            Assert.True(result.Code == 0, "macos-app.sh exit " + result.Code + ": " + result.Err);
+            Assert.Equal("dotted", File.ReadAllText(Path.Combine(folder, "out", "Context.app", "Contents", "MacOS", file)));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 1133 AC-4: a publish folder without wwwroot/index.html is refused with its own line and nothing is created.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MacAppScript_RefusesAPublishFolderWithoutTheStartPage(bool noWwwroot)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            WritePublishFolder(folder);
+            if (noWwwroot)
+            {
+                Directory.Delete(Path.Combine(folder, "publish", "wwwroot"), recursive: true);
+            }
+            else
+            {
+                File.Delete(Path.Combine(folder, "publish", "wwwroot", "index.html"));
+            }
+
+            SortedDictionary<string, DateTime> before = Listing(folder);
+            ScriptResult result = await RunBash(folder, [MacAppScript, "publish", "1.2.3", "out"]);
+
+            Assert.Equal(1, result.Code);
+            Assert.Equal("no wwwroot/index.html in the publish folder\n", result.Err);
+            Assert.Equal(string.Empty, result.Out);
+            Assert.Equal(before, Listing(folder));
         }
         finally
         {
@@ -3037,7 +3164,7 @@ public sealed partial class ReleaseWorkflowTests
             string macos = "out/Context.app/Contents/MacOS/";
             Assert.Equal(
                 [
-                    sign + macos + "Assets/Context.icns " + macos + "Context.Desktop.dll " + macos + "wwwroot/editor/editor.js " + macos + "wwwroot/index.html",
+                    sign + macos + "Assets/Context.icns " + macos + "Context.Desktop.dll",
                     sign + macos + "Context.Desktop",
                     sign + "out/Context.app",
                     "codesign --verify --deep --strict out/Context.app",
@@ -3116,7 +3243,7 @@ public sealed partial class ReleaseWorkflowTests
     // 146 AC-3, AC-4: a failed codesign call stops the script: exit 2 while signing (nothing later is signed), exit 3
     // when the verification fails.
     [Theory]
-    [InlineData("codesign --force*editor.js*", 2, 1)]
+    [InlineData("codesign --force*Context.Desktop.dll*", 2, 1)]
     [InlineData("codesign --force*/Context.Desktop", 2, 2)]
     [InlineData("codesign --force*/Context.app", 2, 3)]
     [InlineData("codesign --verify*", 3, 4)]
@@ -3470,12 +3597,12 @@ public sealed partial class ReleaseWorkflowTests
                 string app = "app/" + rid + "/Context.app";
                 string macos = app + "/Contents/MacOS/";
                 // 800 AC-7, 1099 AC-4: the bundle holds the updater before it is signed; its link is no regular file.
-                string updater = macos + "UpdateMac ";
+                string updater = " " + macos + "UpdateMac";
                 string sign = "codesign --force --timestamp --options runtime --entitlements"
                     + " .github/scripts/macos-entitlements.plist -s " + SigningIdentity + " ";
                 expected.AddRange(
                 [
-                    sign + macos + "Assets/Context.icns " + macos + "Context.Desktop.dll " + updater + macos + "wwwroot/editor/editor.js " + macos + "wwwroot/index.html",
+                    sign + macos + "Assets/Context.icns " + macos + "Context.Desktop.dll" + updater,
                     sign + macos + "Context.Desktop",
                     sign + app,
                     "codesign --verify --deep --strict " + app,
@@ -3760,7 +3887,8 @@ public sealed partial class ReleaseWorkflowTests
 
         const string PlainFiles =
             "./Info.plist ./MacOS/Assets/Context.icns ./MacOS/Context.Desktop ./MacOS/Context.Desktop.dll"
-            + " ./MacOS/wwwroot/editor/editor.js ./MacOS/wwwroot/index.html ./Resources/Context.icns ";
+            + " ./MacOS/wwwroot ./Resources/Context.icns ./Resources/wwwroot/_content/Verdict.DecisionUi/decision.css"
+            + " ./Resources/wwwroot/editor/editor.js ./Resources/wwwroot/index.html ";
         const string Work = "runner-temp/macos-update-pack.X/";
         string folder = NewTempFolder();
         try
@@ -3794,6 +3922,7 @@ public sealed partial class ReleaseWorkflowTests
                 Assert.Equal("updater of " + id + rid, File.ReadAllText(Path.Combine(contents, "MacOS", "UpdateMac")));
                 Assert.Equal("version of " + id + rid, File.ReadAllText(Path.Combine(contents, "Resources", "sq.version")));
                 Assert.Equal("../Resources/sq.version", new FileInfo(Path.Combine(contents, "MacOS", "sq.version")).LinkTarget);
+                Assert.Equal(WwwrootLink, new FileInfo(Path.Combine(contents, "MacOS", "wwwroot")).LinkTarget);
                 // What codesign would leave: shows below that the package is made from this bundle.
                 Directory.CreateDirectory(Path.Combine(contents, "_CodeSignature"));
                 File.WriteAllText(Path.Combine(contents, "_CodeSignature", "CodeResources"), "signed " + rid);
@@ -4162,6 +4291,9 @@ public sealed partial class ReleaseWorkflowTests
         string contents = Path.Combine(folder, "out", "Context.app", "Contents");
         Directory.CreateDirectory(contents);
         Directory.Move(Path.Combine(folder, "publish"), Path.Combine(contents, "MacOS"));
+        Directory.CreateDirectory(Path.Combine(contents, "Resources"));
+        Directory.Move(Path.Combine(contents, "MacOS", "wwwroot"), Path.Combine(contents, "Resources", "wwwroot"));
+        File.CreateSymbolicLink(Path.Combine(contents, "MacOS", "wwwroot"), WwwrootLink);
         File.WriteAllText(Path.Combine(contents, "Info.plist"), "<plist/>\n");
         File.WriteAllText(Path.Combine(folder, "ent.plist"), "<plist/>\n");
         Directory.CreateDirectory(Path.Combine(folder, "zips"));
@@ -4944,7 +5076,10 @@ public sealed partial class ReleaseWorkflowTests
         return folder;
     }
 
-    /// <summary>A stand-in for a <c>dotnet publish</c> output: the executable, a library and a nested file.</summary>
+    /// <summary>What <c>Contents/MacOS/wwwroot</c> points at (1133).</summary>
+    private const string WwwrootLink = "../Resources/wwwroot";
+
+    /// <summary>A stand-in for a <c>dotnet publish</c> output: the executable, a library and nested files.</summary>
     private static void WritePublishFolder(string folder)
     {
         string publish = Path.Combine(folder, "publish");
@@ -4959,6 +5094,9 @@ public sealed partial class ReleaseWorkflowTests
         File.WriteAllText(Path.Combine(publish, "Context.Desktop.dll"), "dll");
         File.WriteAllText(Path.Combine(publish, "wwwroot", "index.html"), "<!doctype html>\n");
         File.WriteAllText(Path.Combine(publish, "wwwroot", "editor", "editor.js"), "// editor\n");
+        // 1133: a package's files, in a folder with a dot in its name.
+        Directory.CreateDirectory(Path.Combine(publish, "wwwroot", "_content", "Verdict.DecisionUi"));
+        File.WriteAllText(Path.Combine(publish, "wwwroot", "_content", "Verdict.DecisionUi", "decision.css"), "/* decision */\n");
         // 284: the bundle icon as dotnet publish copies it from src/Context.Desktop/Assets (fake bytes).
         Directory.CreateDirectory(Path.Combine(publish, "Assets"));
         File.WriteAllBytes(Path.Combine(publish, "Assets", "Context.icns"), FakeIcns);
@@ -4983,6 +5121,20 @@ public sealed partial class ReleaseWorkflowTests
         [.. Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
             .Select(path => Path.GetRelativePath(folder, path))
             .Order(StringComparer.Ordinal)];
+
+    /// <summary>The files under <paramref name="folder"/> without links and what is behind them.</summary>
+    private static List<string> RelativeFilesWithoutLinks(string folder)
+    {
+        EnumerationOptions options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = false,
+        };
+        return [.. Directory.EnumerateFiles(folder, "*", options)
+            .Select(path => Path.GetRelativePath(folder, path))
+            .Order(StringComparer.Ordinal)];
+    }
 
     /// <summary>Every file and folder under <paramref name="folder"/> with its last-write time.</summary>
     private static SortedDictionary<string, DateTime> Listing(string folder)
