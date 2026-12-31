@@ -976,9 +976,10 @@ under `%LOCALAPPDATA%\ContextDesktop` or in `~/Library/Logs/velopack_<package id
 `Context-stable-<rid>`); Context never relies on it.
 `StartupUpdate.IncludePrereleases(version)` is true only for a SemVer version with a prerelease label
 (`StartupUpdate.CurrentVersion` is the assembly's informational version). `VelopackUpdateSource` is the one real
-source: Velopack's `UpdateManager` over `GithubSource` with the fixed repository URL, or for a proper release on macOS
-over `SimpleWebSource` with that URL's `/releases/latest/download/` (job 1099, why is in [release.md](release.md), macOS
-updates); no access token (so it can never list a draft release), no explicit channel and no downgrade. Installed means
+source: Velopack's `UpdateManager` over `GithubSource` with the fixed repository URL for a develop build, or for a proper
+release, on Windows and on macOS, over `SimpleWebSource` with that URL's `/releases/latest/download/` (jobs 1099 and
+1121, why is in [release.md](release.md), *Where a copy looks*); no access token (so it can never list a draft
+release), no explicit channel and no downgrade. Installed means
 on Windows installed by `Setup.exe` and not the portable copy, on macOS a `Context.app` that holds the updater's files
 (develop builds and releases; a `dotnet run` or a test has none). `MacAppBundle.CanReplace(path)` is true only when the running
 program is `Contents/MacOS/<file>` of a `.app` bundle that this user can replace without administrator rights (the

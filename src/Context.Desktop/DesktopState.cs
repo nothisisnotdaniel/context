@@ -3233,6 +3233,22 @@ internal sealed class DesktopState
         }
     }
 
+    /// <summary>
+    /// Whether AI is on in this graph (job 1116), so the editor shows its rewrite popup only then; unreadable counts as
+    /// off. Reads <c>settings.json</c> only, never the key store or the cost log. Never throws.
+    /// </summary>
+    public async Task<bool> AiOn()
+    {
+        try
+        {
+            return Ai is not null && await Task.Run(() => new SettingsStore(notes.Root).ReadAi().Enabled).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     // The stored setting; unreadable counts as off.
     private (bool Enabled, string? Url) DevOpsSettingNow()
     {

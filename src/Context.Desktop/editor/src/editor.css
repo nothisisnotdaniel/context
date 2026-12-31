@@ -586,6 +586,51 @@
   outline-offset: 2px;
 }
 
+/* Job 1116: the AI rewrite popup at a selection. It stands beside the text, not in it, and has the class of the note's
+   body only for these rules: the body's minimum height is taken back. Theme colours only. */
+.note-editor-body.rewrite-popup {
+  align-items: center;
+  background: var(--background);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--text) 18%, transparent);
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.85em;
+  gap: 4px;
+  min-height: 0;
+  padding: 4px 6px;
+  position: absolute;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 20;
+}
+
+.note-editor-body .rewrite-label {
+  color: var(--grey);
+  padding: 0 2px;
+}
+
+.note-editor-body button.rewrite-pick {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  padding: 2px 8px;
+}
+
+.note-editor-body button.rewrite-pick:hover {
+  color: var(--accent-strong);
+}
+
+.note-editor-body button.rewrite-pick:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
 /* Job 692: a Markdown table paragraph is drawn as a table (a widget: it changes no text) while the cursor is
    elsewhere; its source is hidden until the cursor enters it. Theme colours only, the same shape in every theme. */
 .note-editor-body .table-source-hidden {

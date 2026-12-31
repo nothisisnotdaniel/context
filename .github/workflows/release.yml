@@ -60,8 +60,8 @@
 #   On macOS develop prereleases and proper releases update themselves, by the same rules: each kind and architecture
 #   has its own package id and channel (Context-<rid> and develop-<rid>, Context-stable-<rid> and stable-<rid>), so a
 #   copy only ever sees its own builds. The Context.app in every zip holds the updater's files, added before signing.
-#   A proper macOS release reads its feed and package from releases/latest/download, so the many develop prereleases
-#   can't hide a newer release from it (docs/release.md).
+#   A proper release, on Windows and on macOS, reads its feed and package from releases/latest/download, so the many
+#   develop prereleases can't hide a newer release from it (docs/release.md).
 # - Signing: the macOS app can be signed and notarized, the Windows build is unsigned, and the updater checks no
 #   signature.
 #   - The switch is the repository variable MACOS_SIGNING (empty, off or on; anything else fails the macOS

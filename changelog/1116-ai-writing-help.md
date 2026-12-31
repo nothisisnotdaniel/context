@@ -1,0 +1,1 @@
+Select text in a note and let Claude rewrite it: clearer, shorter or more formal. You see the original and the rewrite side by side, and the note changes only when you accept. Needs AI to be on in Settings.
