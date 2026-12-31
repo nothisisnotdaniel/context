@@ -230,8 +230,8 @@ the strong-name signing, the hang timeout or a timing test.
     `sha256sum -c --ignore-missing context-<version>-SHA256SUMS` in the folder it sits in; it proves the download is
     intact, not who made it. Running them in a container: [cli.md](cli.md). (3) The desktop app for macOS:
     `Context-<version>-osx-arm64.zip` and `Context-<version>-osx-x64.zip`, each a `Context.app` built by
-    `.github/scripts/macos-app.sh <publish-dir> <version> <out-dir>` (Info.plist + all published files in
-    `Contents/MacOS/` + `Contents/Resources/Context.icns`, refusing a publish folder without `Assets/Context.icns`; it neither signs nor zips), then either ad-hoc signed (`codesign -s -`) and zipped with
+    `.github/scripts/macos-app.sh <publish-dir> <version> <out-dir>` (see Bundle layout; it neither signs nor
+    zips), then either ad-hoc signed (`codesign -s -`) and zipped with
     `ditto`, or signed with a Developer ID and notarized (see Signing); the asset names are the same either way. For
     each `<rid>` of `osx-arm64` and `osx-x64` there is also the updater's package and feed (see macOS updates): in a
     develop prerelease `Context-<rid>-<version>-develop-<rid>-full.nupkg` and `releases.develop-<rid>.json`, in a proper
@@ -281,6 +281,16 @@ the strong-name signing, the hang timeout or a timing test.
     the next start (`StartupUpdate.Closing`, `MacAppQuit`, `RunningCopies`). Copies from before this change still start
     the updater right after the download, so their last update to a newer build can still end or replace an open
     Context.
+  - **Bundle layout (macOS, job 1133):** `macos-app.sh` writes `Contents/Info.plist` and `Contents/Resources/Context.icns`,
+    and puts every published file in `Contents/MacOS/`, but `wwwroot`: that goes to `Contents/Resources/wwwroot`, and
+    `Contents/MacOS/wwwroot` is the relative link `../Resources/wwwroot`, so the app still finds its pages next to the
+    executable. The reason: `codesign` takes a folder below `Contents/MacOS` with a dot anywhere in its name for a nested
+    bundle and refuses the whole app (`bundle format unrecognized, invalid, or unsuitable`), and `wwwroot/_content`
+    has a folder per package, such as `Verdict.DecisionUi`. Below `Contents/Resources` such names are allowed. The script
+    exits 1 and creates nothing when the publish folder has no `Context.Desktop`, `Assets/Context.icns` or
+    `wwwroot/index.html`, or has a folder with a dot in its name outside `wwwroot` (it prints the path; dots in file
+    names are fine). `MacBundleLayoutTests` bundles the app's real published names in `dotnet test`, and on a Mac also
+    signs the result with the real `codesign`.
   - **macOS updates (job 1066, story #800; releases: job 1099, story #802):** a `Context.app` from a zip updates
     itself by the Windows rules: it looks for a newer build at start-up, downloads it in the background and puts it in
     place after the app closes, with no dialog and no forced restart. A develop copy follows only develop builds, a
@@ -338,7 +348,8 @@ the strong-name signing, the hang timeout or a timing test.
     passes its SHA-1 hash on; a `trap` deletes the keychain and the folder on every exit. Per architecture:
     `macos-app.sh`, `macos-update-pack.sh add`, then
     `.github/scripts/macos-sign.sh <Context.app> <identity> <entitlements>` (every regular file under `Contents/MacOS`
-    except the main executable, then the main executable, then the bundle, each `codesign
+    except the main executable, then the main executable, then the bundle, whose signature also covers
+    `Contents/Resources` with the `wwwroot` files (the link to them is not followed); each `codesign
     --force --timestamp --options runtime --entitlements <file> -s <identity>`; never `--deep` for signing, identity
     `-` refused; then `codesign --verify --deep --strict`; exit 2 sign, 3 verify) with
     `.github/scripts/macos-entitlements.plist` (one key, `com.apple.security.cs.allow-jit`), then
