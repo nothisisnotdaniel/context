@@ -28,6 +28,9 @@ days may come, the bottom shows a grey `Loading…`. `wwwroot/journal.js` (`Cont
 a grey `8 empty weeks skipped.` (`SkippedText`) and `button.journal-more` `Show older days` instead, which loads
 on; the click's batches move the focus to the first day they bring (its `h3`, `tabindex=-1`), to the new button
 when they pause again, or to Close when the journal ends or fails first.
+Back or Forward to the Journal (job 1150) first loads every batch back to the oldest day it had shown (`JournalState`,
+kept in memory only), without pausing at empty stretches, and stops when the journal ends or fails; only then does it
+scroll to its place and watch the bottom again.
 `DesktopState.OpenJournal` binds `JournalFiles` (the notes, `calendar/` and feed cache directories, each a
 `JournalDirectory` held for the journal's life) so every read comes from the directories the journal opened; a
 click opens the note in the Journal's pane, a click with Cmd (Ctrl outside macOS) in the other pane while the Journal

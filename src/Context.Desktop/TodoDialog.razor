@@ -8,6 +8,7 @@
 <div class="dialog-backdrop">
     <div class="dialog todo-dialog" role="dialog" aria-modal="true" aria-label="Todo details" tabindex="-1"
          @onkeydown="Key" @onkeydown:stopPropagation="true">
+        <DialogMark />
         <p class="todo-dialog-text">@WholeText</p>
         @if (Editable)
         {

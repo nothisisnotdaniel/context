@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* The weekly review (DesktopState.Review): the notes changed and the todos done (from the done log) in the last 7 days, the overdue todos
    and the next 7 days' appointments grouped by day. It reads only, and reloads whenever the state changes, keeping
    the shown rows meanwhile. *@
@@ -136,6 +136,8 @@
 
     [Parameter]
     public EventCallback OnClose { get; set; }
+
+    protected override bool PageLoaded => view is not null;
 
     protected override Task OnInitializedAsync() => Load();
 

@@ -1,5 +1,5 @@
 @using System.Globalization
-@inherits StateComponent
+@inherits PageComponent
 @* The ?d open questions (job 1110), each with its options and their pros and cons, and below them the !d decisions of
    every note, or of the notes with a tag (DesktopState.Decisions, jobs 343 and 349), both newest first, each with its
    date, label (Decision 1234, Question ab12-1234), note, people, headline, Copy reference and the other notes that hold
@@ -344,6 +344,18 @@
 
     private static string More(int count) =>
         $"{CurrentView.Outside} {(count - MaxRows).ToString(CultureInfo.InvariantCulture)} more";
+
+    protected override bool PageLoaded => !Valid || view is not null;
+
+    private protected override PageState KeepState() => new DecisionsState(expanded);
+
+    private protected override void RestoreState(PageState state)
+    {
+        if (state is DecisionsState kept)
+        {
+            expanded = [.. kept.Expanded];
+        }
+    }
 
     protected override Task OnParametersSetAsync()
     {

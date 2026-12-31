@@ -778,8 +778,9 @@ public sealed class SplitPageTests : IDisposable
         Assert.Empty(second.FindAll(".settings-panel"));
     }
 
-    // AC-17 and the spec review's nit: a step back from a question's page with Decisions in the other pane closes the
-    // page there; its pane shows its note, or closes when it has none, and the Decisions pane keeps its own tag.
+    // AC-17 and the spec review's nit: leaving a question's page with Decisions in the other pane closes the page there;
+    // its pane shows its note, or closes when it has none, and the Decisions pane keeps its own tag. Job 1150: Back stays
+    // in the question's pane, and has nowhere to go when the pane began with the question.
     [Theory]
     [InlineData("close", true)]
     [InlineData("back", true)]
@@ -807,11 +808,17 @@ public sealed class SplitPageTests : IDisposable
         await WaitForPanes(cut, 1, "Decisions: #work", Question);
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".decision-panel .option-card").Count), Wait);
 
+        if (step == "back" && !note)
+        {
+            Assert.True(cut.Find("button.note-back").HasAttribute("disabled"));
+            return;
+        }
+
         await QuestionStepAsync(cut, step);
 
         if (note)
         {
-            await WaitForPanes(cut, 0, "Decisions: #work", "Beta");
+            await WaitForPanes(cut, step == "back" ? 1 : 0, "Decisions: #work", "Beta");
         }
         else
         {
@@ -842,8 +849,8 @@ public sealed class SplitPageTests : IDisposable
         Assert.Single(cut.FindAll(".decisions-panel"));
     }
 
-    // AC-17: Back to search, or Back from a note opened from Decisions, with that view in the other pane: the note stays
-    // in its pane and the view's pane becomes active; without it, the view opens in the note's own pane.
+    // AC-17: Back to search with that view in the other pane: the note stays in its pane and the view's pane becomes
+    // active; without it, the view opens in the note's own pane. Job 1150: Back steps in the note's own pane only.
     [Theory]
     [InlineData("/search question", ".search-panel", "button.search-back", true)]
     [InlineData("/search question", ".search-panel", "button.search-back", false)]
@@ -868,6 +875,12 @@ public sealed class SplitPageTests : IDisposable
         }
 
         await ClickAsync(cut, back);
+
+        if (panel == ".decisions-panel")
+        {
+            await WaitForPanes(cut, 1, kept ? view : "Alpha", "Beta");
+            return;
+        }
 
         await (kept ? WaitForPanes(cut, 0, view, "Ask") : WaitForPanes(cut, 1, "Alpha", view));
         Assert.Single(cut.FindAll(panel));

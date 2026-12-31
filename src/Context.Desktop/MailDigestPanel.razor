@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* Mail digest (job 286): with its setting on, "Read mail" reads the last week of Inbox mail once
    (DesktopState.MailDigest, bounded by the Outlook timeout) and lists suggested todos, follow-ups and meeting notes.
    Nothing is read when the page opens or on a state change, and nothing is written before Accept
@@ -102,6 +102,20 @@
         _ => "Meeting note",
     };
 
+    protected override bool PageLoaded => on is not null;
+
+    private protected override PageState? KeepState() =>
+        rows.Count == 0 && status is null ? null : new MailState(status, rows.Select(r => r.Suggestion));
+
+    private protected override void RestoreState(PageState state)
+    {
+        if (state is MailState kept)
+        {
+            status = kept.Status;
+            rows = kept.Suggestions.Select(s => new Row(s)).ToList();
+        }
+    }
+
     protected override Task OnInitializedAsync()
     {
         base.OnInitialized();
@@ -134,6 +148,8 @@
                 await readButton.FocusAsync();
             }
         }
+
+        await base.OnAfterRenderAsync(firstRender);
     }
 
     private async Task LoadOn()
@@ -178,6 +194,7 @@
         }
 
         rows = [.. view.Suggestions.Select(s => new Row(s))];
+        KeepAfterLeave();
     }
 
     private async Task Accept(Row row, int index)
@@ -201,6 +218,7 @@
         if (result.Kind == ActionKind.Done)
         {
             rows.Remove(row);
+            KeepAfterLeave();
             resultId = Bar.Show(AcceptedText + " " + DesktopText.OneLine(result.Text), "accent");
             focusIndex = index;
             return;
@@ -208,6 +226,15 @@
 
         resultId = Bar.Show(DesktopText.OneLine(result.Text), "red");
         focusIndex = index;
+    }
+
+    // A read or an Accept that ended after the page was left: its entry gets the rows as they are now.
+    private void KeepAfterLeave()
+    {
+        if (Disposed)
+        {
+            HandBack();
+        }
     }
 
     private void Dismiss(Row row, int index)

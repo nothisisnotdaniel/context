@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* Inbox triage: shows the first line of the inbox queue (DesktopState.Triage) and turns it into a note, a todo or an
    addition to a note, drops it or snoozes it, through the DesktopActions triage methods. Outside a text field the
    keys n, t, w, a, d and l pick the action (1 and 2 in the Later form), Esc closes the form or the panel. The parent may
@@ -158,6 +158,28 @@
     private InboxItem? Current =>
         view is { Kind: TriageKind.Shown } shown && shown.Queue.Items.Count > 0 ? shown.Queue.Items[0] : null;
 
+    protected override bool PageLoaded => view is not null;
+
+    private protected override PageState? KeepState() => form == TriageForm.None || formItem is null
+        ? null
+        : new TriageState((int)form, formItem, titleText, todoText, dateText, nameText, personText, laterText, DesktopActions.MaxTodoLength);
+
+    // The first load closes the form when its line is no longer on top.
+    private protected override void RestoreState(PageState state)
+    {
+        if (state is TriageState kept)
+        {
+            form = (TriageForm)kept.Form;
+            formItem = kept.Item;
+            titleText = kept.Title;
+            todoText = kept.Todo;
+            dateText = kept.Date;
+            nameText = kept.Name;
+            personText = kept.Person;
+            laterText = kept.Later;
+        }
+    }
+
     protected override Task OnInitializedAsync()
     {
         base.OnInitialized();
@@ -183,6 +205,8 @@
             focusField = false;
             await field.FocusAsync();
         }
+
+        await base.OnAfterRenderAsync(firstRender);
     }
 
     // Keeps the shown line while it reloads; only the newest request's result is used. A form for a line that is no

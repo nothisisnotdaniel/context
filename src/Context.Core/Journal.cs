@@ -81,6 +81,9 @@ internal sealed class Journal : IDisposable
 
     public bool Exhausted => next is null;
 
+    /// <summary>The day the next batch starts with; null once exhausted (job 1150).</summary>
+    public DateOnly? Next => next;
+
     // The rendered link identifies the file selected from this journal's original listing.
     public NoteInfo NoteFor(DateOnly date, string name) => candidates[date].First(note => note.Name == name);
 

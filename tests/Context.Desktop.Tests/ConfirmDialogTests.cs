@@ -2,6 +2,7 @@ using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Context.Tests;
 
@@ -10,6 +11,8 @@ public sealed class ConfirmDialogTests : IDisposable
     private readonly BunitContext context = new();
     private readonly List<Confirmation> confirmed = [];
     private int cancelled;
+
+    public ConfirmDialogTests() => context.Services.AddSingleton<OpenDialogs>();
 
     public void Dispose() => context.Dispose();
 

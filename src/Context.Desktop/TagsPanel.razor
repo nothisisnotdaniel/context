@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* Every tag with its note count (DesktopState.Tags), in the index's order; clicking one shows its notes. It reads
    only, and reloads whenever the state changes. The last line is hidden and tells a screen reader how many tags are
    shown. *@
@@ -60,6 +60,8 @@
 
     [Parameter]
     public EventCallback OnClose { get; set; }
+
+    protected override bool PageLoaded => view is not null;
 
     protected override Task OnInitializedAsync() => Load();
 

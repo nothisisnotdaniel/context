@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* The On this day page (job 1005), opened from the banner's "and N more": every match of DesktopSnapshot.OnThisDay,
    newest first, each row built like a banner row (the name and a grey "… ago"). A row hands its note to Main
    (OnOpen), which opens it through RequestOpen; Close returns to no page. It reads only the snapshot and writes
@@ -43,4 +43,6 @@
     /// <summary>Called when Close is clicked.</summary>
     [Parameter]
     public EventCallback OnClose { get; set; }
+
+    protected override bool PageLoaded => Snapshot is not null;
 }

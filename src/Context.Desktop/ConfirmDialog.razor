@@ -4,6 +4,7 @@
 <div class="dialog-backdrop">
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-question" tabindex="-1"
          @onkeydown="Key">
+        <DialogMark />
         <p id="confirm-question" class="question">@DesktopText.OneLine(Question)</p>
         @ChildContent
         <div class="dialog-buttons">
