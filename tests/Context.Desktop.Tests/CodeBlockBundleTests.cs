@@ -831,6 +831,159 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
 
     private sealed record KeyResult(List<bool> Handled, string Markdown, string Undone);
 
+    // 1122 AC-1, AC-2, AC-5: a lone backtick typed before a code span is saved with a backslash; the note reopens with the
+    // same text and code, the backslash hidden, and a second save adds nothing.
+    [Theory]
+    [InlineData("a \u27e6 b `x`\n", "a \\` b `x`\n")]
+    [InlineData("a \u27e6 b `` a`b ``\n", "a \\` b `` a`b ``\n")]
+    [InlineData("# a \u27e6 b `x`\n", "# a \\` b `x`\n")]
+    [InlineData("- a \u27e6 b `x`\n", "- a \\` b `x`\n")]
+    [InlineData("- LATER a \u27e6 b `x`\n", "- LATER a \\` b `x`\n")]
+    [InlineData("> a \u27e6 b `x`\n", "> a \\` b `x`\n")]
+    [InlineData("| a |\n|---|\n| c \u27e6 d `x` |\n", "| a |\n|---|\n| c \\` d `x` |\n")]
+    [InlineData("a \u27e6 b\nsee `x`\n", "a \\` b\nsee `x`\n")]
+    [InlineData("**a \u27e6 b** `x`\n", "**a \\` b** `x`\n")]
+    [InlineData("a \u27e6 b **`x`**\n", "a \\` b **`x`**\n")]
+    [InlineData("[a \u27e6 b](u) `x`\n", "[a \\` b](u) `x`\n")]
+    [InlineData("a \u27e6 b [`x`](u)\n", "a \\` b [`x`](u)\n")]
+    [InlineData("a \\` b `x` c \u27e6 d `y`\n", "a \\` b `x` c \\` d `y`\n")]
+    public void LoneBacktick_BeforeCode_SavedWithBackslash(string before, string saved)
+    {
+        Assert.Equal(saved, Typed(before, "`"));
+        AssertReopens(before, saved);
+    }
+
+    // A doc JSON without the source a link mark was read from: a typed link still holds the one before the typing.
+    private static string WithoutLinkSource(string json) =>
+        Regex.Replace(json, "\"(?:raw|sig|inner)\":\"(?:[^\"\\\\]|\\\\.)*\",?", "");
+
+    // 1122 AC-1, AC-2, AC-5: a lone backtick that touches a code span's fence (typing at the edge of code continues the
+    // code, so the code is made beside the backtick here).
+    [Theory]
+    [InlineData("`\u27e6x\u27e7\n", "\\``x`\n", "text|`", "text|x|code")]
+    [InlineData("\u27e6a\u27e7\\` and `b`\n", "`a`\\` and `b`\n", "text|a|code", "text|` and ", "text|b|code")]
+    [InlineData("\u27e6a\u27e7\\` and ``` c``d ``` `b`\n", "`a`\\` and ``` c``d ``` `b`\n", "text|a|code", "text|` and ", "text|c``d|code", "text| ", "text|b|code")]
+    public void LoneBacktick_TouchingCode_SavedWithBackslash(string before, string saved, params string[] nodes)
+    {
+        Assert.Equal(saved, Command(before, "Mod-e"));
+        Assert.Equal(nodes, Inline(Doc(saved)));
+        Assert.Equal(saved, bundle.Call("roundTrip", saved));
+        Assert.Equal("true", bundle.Call("isLossless", saved));
+    }
+
+    // 1122 AC-2: a backslash that is only needed because its backtick touches the code before it is hidden too.
+    [Fact]
+    public void LoneBacktick_AfterCodeItCannotPairWith_BackslashHidden()
+    {
+        const string Saved = "`a`\\` and ``` c``d ```\n";
+
+        Assert.Equal(["text|a|code", "text|` and ", "text|c``d|code"], Inline(Doc(Saved)));
+        Assert.Equal(Saved, bundle.Call("roundTrip", Saved));
+    }
+
+    // 1122 AC-7: no backslash is written when no code follows, when the code is none the backtick can pair with or touch,
+    // when it pairs with another backtick of the text, or in a code block.
+    [Theory]
+    [InlineData("`x` a \u27e6 b\n", "`x` a ` b\n")]
+    [InlineData("a \u27e6 b ``` c``d ```\n", "a ` b ``` c``d ```\n")]
+    [InlineData("```\na \u27e6 b `x`\n```\n", "```\na ` b `x`\n```\n")]
+    [InlineData("a \u27e6 b\n\n`x`\n", "a ` b\n\n`x`\n")]
+    [InlineData("a \\\u27e6 b `x`\n", "a \\` b `x`\n")]
+    public void LoneBacktick_NoLaterCodeToPairWith_NoBackslash(string before, string saved)
+    {
+        Assert.Equal(saved, Typed(before, "`"));
+        Assert.Equal(saved, bundle.Call("roundTrip", saved));
+    }
+
+    // 1122 AC-7: deleting the later code and saving takes the added backslash away again.
+    [Fact]
+    public void LoneBacktick_LaterCodeDeleted_BackslashGone()
+    {
+        Assert.Equal("a ` b c\n", Keys("a \\` b \u27e6`x`\u27e7c\n", "Backspace").Markdown);
+    }
+
+    // 1122 AC-4, AC-8: opening and saving gives the same bytes, whatever \` the note holds.
+    [Theory]
+    [InlineData("a \\` b `x`\n")]
+    [InlineData("a \\` b\n")]
+    [InlineData("a \\\\` b\n")]
+    [InlineData("a \\\\\\` b `x`\n")]
+    [InlineData("\\` a \\` b \\` c `x` \\` d\n")]
+    [InlineData("\\`\\` `x`\n")]
+    [InlineData("a ` b\n")]
+    public void EscapedBacktick_OpenAndSave_Unchanged(string markdown)
+    {
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+        Assert.Equal("true", bundle.Call("isLossless", markdown));
+    }
+
+    // 1122 AC-8: a \` that saving would not add still shows as typed.
+    [Theory]
+    [InlineData("a \\` b\n", "text|a \\` b")]
+    [InlineData("a \\` b ```c``d```\n", "text|a \\` b ")]
+    public void EscapedBacktick_NotAdded_Shown(string markdown, string first)
+    {
+        Assert.Equal(first, Inline(Doc(markdown))[0]);
+    }
+
+    // 1122 AC-13: a paragraph of 20,000 lone backticks before code is saved and opened in linear time (bounded by the
+    // suite's hang timeout).
+    [Fact]
+    public void LoneBackticks_LongLine_IsLinear()
+    {
+        string saved = string.Concat(Enumerable.Repeat("a \\` ", 20_000)) + "`x`\n";
+
+        Assert.Equal(saved, bundle.Call("roundTrip", saved));
+        // Without the backslashes the backticks would pair with each other, so only the last one's is an added one.
+        Assert.Equal(19_999, Inline(Doc(saved))[0].Count(c => c == '\\'));
+        using JsonDocument nodes = JsonDocument.Parse(bundle.Call("inlineNodes", saved.Replace("`x`", "#tag `#no`")));
+        Assert.Equal("tag", Assert.Single(nodes.RootElement.GetProperty("tags").EnumerateArray()).GetString());
+    }
+
+    // 1122 AC-3, AC-11: a table is one paragraph in the editor (its preview is only a decoration), so backticks pair
+    // across its cells and rows. NoteHtmlTests.Render_TableBackticks_PairAsInEditor has the same tables.
+    [Theory]
+    [InlineData("| h | i |\n|---|---|\n| p ` q | a \\` b `x` |\n", "text|| h | i |\n|---|---|\n| p ", "text| q | a \\|code", "text| b ", "text|x|code", "text| |")]
+    [InlineData("| h | i |\n|---|---|\n| a \\` b | `x` |\n", "text|| h | i |\n|---|---|\n| a ` b | ", "text|x|code", "text| |")]
+    [InlineData("| h | i |\n|---|---|\n| a \\` b | c |\n| d | `x` |\n", "text|| h | i |\n|---|---|\n| a ` b | c |\n| d | ", "text|x|code", "text| |")]
+    public void EscapedBacktick_InTable_PairsAcrossCells(string markdown, params string[] nodes)
+    {
+        Assert.Equal(nodes, Inline(Doc(markdown)));
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+    }
+
+    // 1122 AC-13: a long run of backslashes in the code of a link's label is saved unchanged. This does not guard the
+    // linear time: a pattern that rescans the run is fast enough in this test engine to pass too.
+    [Fact]
+    public void LoneBackticks_LongBackslashRunInLink_SavedUnchanged()
+    {
+        string markdown = "[`" + new string('\\', 1_000_000) + " a`](u) `x`\n";
+
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+    }
+
+    // 1122 AC-13: a long backtick run beside code that is itself a backtick, in a link's label, is read and saved in
+    // linear time (a walk along the run from each of its backticks passes the engine's statement limit).
+    [Fact]
+    public void LoneBackticks_LongBacktickRunInLink_IsLinear()
+    {
+        string markdown = "[" + new string('`', 20_000) + " x `` ` ``](u)\n";
+
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+    }
+
+    // The doc after typing one backtick at the caret of before is the doc its saved text opens as, and saving again
+    // changes nothing.
+    private void AssertReopens(string before, string saved)
+    {
+        string typed = JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.typedAtJson({Js(before)}, '`')"))!;
+
+        Assert.Equal(Inline(typed), Inline(Doc(saved)));
+        Assert.Equal(WithoutLinkSource(typed), WithoutLinkSource(Doc(saved)));
+        Assert.Equal(saved, bundle.Call("roundTrip", saved));
+        Assert.Equal("true", bundle.Call("isLossless", saved));
+    }
+
     private KeyResult Keys(string markdown, params string[] keys)
     {
         using JsonDocument doc = JsonDocument.Parse(bundle.Json(

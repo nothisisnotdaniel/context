@@ -77,6 +77,17 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
             bundle.Call("decisionReferences", markdown));
     }
 
+    // 1122 AC-9: skipCode reads an escaped backtick as DecisionParser does.
+    [Theory]
+    [InlineData("\\` #!d12 `#!d13`", "[\"12\"]")]
+    [InlineData("`C:\\` #!d12 `x`", "[\"12\"]")]
+    [InlineData("\\\\` #!d13 ` #!d12", "[\"12\"]")]
+    public void References_EscapedBacktick_MatchCoreParser(string markdown, string expected)
+    {
+        Assert.Equal(expected, bundle.Call("decisionReferences", markdown));
+        Assert.Equal(expected, JsonSerializer.Serialize(DecisionParser.References(markdown).Select(r => r.Text)));
+    }
+
     // 943 AC-8: decisions.js's linesOutsideFences follows the shared fence rule (~~~, at least as long), so its
     // references stay DecisionParser.References.
     [Theory]

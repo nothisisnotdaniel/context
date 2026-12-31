@@ -306,23 +306,25 @@ internal static class TagParser
 
 /// <summary>
 /// The inline code spans of one line, found in one pass: a span is a run of backticks up to the next run of the
-/// same length on the line; a run with no such match is plain text. Built only for a line that holds a backtick
-/// (<see cref="For"/>), so every lookup is a dictionary hit and no path rescans the line per backtick run. Shared by
-/// <see cref="TagParser"/>, <see cref="NoteLinkParser"/> and <see cref="PersonParser"/>.
+/// same length on the line; a run with no such match is plain text. The first backtick of a run after an odd number of
+/// backslashes is escaped and opens no span, the rest of its run still can; inside a span a backslash is literal, so any
+/// run closes (job 1122). Built only for a line that holds a backtick (<see cref="For"/>), so every lookup is a
+/// dictionary hit and no path rescans the line per backtick run. Shared by <see cref="TagParser"/>,
+/// <see cref="NoteLinkParser"/> and <see cref="PersonParser"/>.
 /// </summary>
 internal sealed class CodeSpans
 {
     private readonly List<int> starts = [];
     private readonly List<int> ends = [];
 
-    // For each run: the index of the next run of the same length, or -1 when there is none.
+    // For each run, without its first backtick when that is escaped: the index of the next run (whole) of that length, or
+    // -1 when there is none.
     private readonly List<int> matches = [];
     private readonly Dictionary<int, int> runAt = [];
     private int cursor;
 
     private CodeSpans(string line)
     {
-        Dictionary<int, int> lastRunOfLength = [];
         int i = line.IndexOf('`');
         while (i >= 0)
         {
@@ -332,19 +334,38 @@ internal sealed class CodeSpans
                 end++;
             }
 
-            int run = starts.Count;
             starts.Add(i);
             ends.Add(end);
             matches.Add(-1);
-            runAt[i] = run;
-            if (lastRunOfLength.TryGetValue(end - i, out int previous))
-            {
-                matches[previous] = run;
-            }
-
-            lastRunOfLength[end - i] = run;
             i = end < line.Length ? line.IndexOf('`', end) : -1;
         }
+
+        Dictionary<int, int> nextOfLength = [];
+        for (int run = starts.Count - 1; run >= 0; run--)
+        {
+            int start = starts[run];
+            int open = IsEscaped(line, start) ? start + 1 : start;
+            starts[run] = open;
+            if (open < ends[run])
+            {
+                matches[run] = nextOfLength.GetValueOrDefault(ends[run] - open, -1);
+                runAt[open] = run;
+            }
+
+            nextOfLength[ends[run] - start] = run;
+        }
+    }
+
+    // True when an odd number of backslashes stands directly before line[at].
+    private static bool IsEscaped(string line, int at)
+    {
+        int from = at;
+        while (from > 0 && line[from - 1] == '\\')
+        {
+            from--;
+        }
+
+        return (at - from) % 2 == 1;
     }
 
     /// <summary>The code spans of <paramref name="line"/>, or <c>null</c> (nothing allocated) when it has no backtick.</summary>
@@ -352,8 +373,9 @@ internal sealed class CodeSpans
 
     /// <summary>
     /// At the backtick run starting at <paramref name="start"/>: the index just after the matching closing run, or just
-    /// after the opening run when there is none (then the backticks are plain text). A <paramref name="start"/> inside a
-    /// run (the scanners never land there) is treated as plain text up to the run's end.
+    /// after the opening run when there is none (then the backticks are plain text). At an escaped backtick: the index after
+    /// it, where the rest of its run starts. A <paramref name="start"/> inside a run (the scanners never land there) is
+    /// treated as plain text up to the run's end.
     /// </summary>
     public int Skip(int start)
     {

@@ -2,7 +2,7 @@
 // rules of the C# DecisionParser, mirrored char for char (the same lines, fences, code spans, BOM and .NET whitespace),
 // so the page replays a save's numbering and links exactly the paragraphs the index reads; plus the folder line, the
 // picker and the Copy reference button. The tests run both on the same fixtures.
-import { isNetWhite } from "./markdown.js";
+import { isEscaped, isNetWhite } from "./markdown.js";
 
 export const Marker = "!d";
 export const OpenMarker = "?d";
@@ -326,8 +326,12 @@ export function decisionsJson(markdown) {
   return JSON.stringify(decisions(markdown));
 }
 
-// At the backtick run starting at start: the index after its matching run (same length), or after the run itself.
+// At the backtick run starting at start: the index after its matching run (same length), or after the run itself. An
+// escaped backtick opens nothing (job 1122): the index after it, where the rest of its run can still open a span.
 function skipCode(line, start) {
+  if (isEscaped(line, start)) {
+    return start + 1;
+  }
   let end = start;
   while (end < line.length && line[end] === "`") {
     end++;
