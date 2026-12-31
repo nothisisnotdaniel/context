@@ -1018,6 +1018,8 @@ button:disabled {
 /* 1136: a question's Verdict status takes the focus after a send with the keyboard. */
 button:focus-visible,
 .verdict-status:focus-visible,
+.verdict-offers-heading:focus-visible,
+.verdict-offers li:focus-visible,
 .dialog:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;

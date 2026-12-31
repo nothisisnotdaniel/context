@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.AspNetCore.Components;
 
 namespace Context.Tests;
 
@@ -201,6 +202,159 @@ public sealed class VerdictOffersTests : IDisposable
         Assert.Contains("?d ab12-42 Which one?\n", Note(), StringComparison.Ordinal);
     }
 
+    // PR #210: after Cancel and after a refusal the focus is back on the button that opened the dialog.
+    [Fact]
+    public async Task Focus_CancelAndRefusal_BackOnButton()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteDecision(data.VerdictFolder!, VerdictFiles.Decision("A"));
+        IRenderedComponent<DecisionsPanel> cut = await Page();
+        Offers(cut, 1);
+        string hash = await Hash("A");
+        await StaleClick.ClickAsync(cut, "button.verdict-take");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-paragraph")), Wait);
+
+        await cut.InvokeAsync(() => cut.FindComponent<ConfirmDialog>().Instance.OnCancel.InvokeAsync());
+        Focused(cut, $"takeButtons['{hash}']");
+
+        // The dialog has the focus again first, so that the check below can't be met by the Cancel above.
+        await StaleClick.ClickAsync(cut, "button.verdict-take");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-paragraph")), Wait);
+        cut.WaitForAssertion(() => Assert.NotEqual(ElementRefs.Id<VerdictOffers, DecisionsPanel>(cut, $"takeButtons['{hash}']"), LastFocus()), Wait);
+        data.WriteNote("Plan", "\n" + Plan.Replace("?d ab12-43 When?\n", string.Empty, StringComparison.Ordinal));
+        await Confirm(cut);
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-offer-problem")), Wait);
+        Focused(cut, $"takeButtons['{hash}']");
+    }
+
+    // PR #210: after Dismiss the focus goes to the next offer, and after the last one to a line that says so.
+    [Fact]
+    public async Task Focus_Dismiss_NextOfferThenEnd()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteDecision(data.VerdictFolder!, VerdictFiles.Decision("A"));
+        VerdictFiles.WriteDecision(data.VerdictFolder!, VerdictFiles.Decision("B", key: "ab12-43", question: "When?", answer: "Now"));
+        IRenderedComponent<DecisionsPanel> cut = await Page();
+        Offers(cut, 2);
+        Assert.Empty(cut.FindAll(".verdict-offers-end"));
+        VerdictInbox inbox = (await data.State!.VerdictDecisions())!;
+
+        await StaleClick.ClickAsync(cut, "button.verdict-dismiss");
+        Offers(cut, 1);
+        Focused(cut, $"rows['{inbox.Offers[1].Decision.Hash}']");
+
+        await StaleClick.ClickAsync(cut, "button.verdict-dismiss");
+        cut.WaitForAssertion(() => Assert.Equal(
+            "No more decisions from Verdict.", cut.Find(".verdict-offers-end").TextContent), Wait);
+        Assert.Empty(cut.FindAll(".verdict-offers"));
+        Focused(cut, "end");
+    }
+
+    // PR #210: after the decision is written the focus goes to the next offer.
+    [Fact]
+    public async Task Focus_Written_NextOffer()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteDecision(data.VerdictFolder!, VerdictFiles.Decision("A"));
+        VerdictFiles.WriteDecision(data.VerdictFolder!, VerdictFiles.Decision("B", key: "ab12-43", question: "When?", answer: "Now"));
+        IRenderedComponent<DecisionsPanel> cut = await Page();
+        Offers(cut, 2);
+        VerdictInbox inbox = (await data.State!.VerdictDecisions())!;
+        await StaleClick.ClickAsync(cut, "button.verdict-take");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-paragraph")), Wait);
+
+        await Confirm(cut);
+
+        cut.WaitForAssertion(() => Assert.Equal(["Plan"], written), Wait);
+        Offers(cut, 1);
+        Focused(cut, $"rows['{inbox.Offers[1].Decision.Hash}']");
+    }
+
+    // PR #210: when a note can't be read, a fixed line stands in place of the offers, without the exception's text;
+    // the offers come back with the next read that works.
+    [Fact]
+    public async Task Unreadable_FixedLine_ThenOffersAgain()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteDecision(data.VerdictFolder!, VerdictFiles.Decision("A"));
+        IRenderedComponent<DecisionsPanel> cut = await Page();
+        Offers(cut, 1);
+
+        // Held by another program: the index is fine, so the page still shows its questions.
+        using (new FileStream(Path.Combine(data.Root, "Plan.md"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await cut.InvokeAsync(() => data.State!.RaiseChanged());
+            cut.WaitForAssertion(() => Assert.Equal(
+                "Can't read the decisions from Verdict.", cut.Find(".verdict-notice.red[role=status]").TextContent), Wait);
+            Assert.Empty(cut.FindAll(".verdict-offers li"));
+            Assert.Equal(2, cut.FindAll(".question-rows > li").Count);
+            Assert.DoesNotContain("Plan.md", cut.Markup, StringComparison.Ordinal);
+        }
+
+        await cut.InvokeAsync(() => data.State!.RaiseChanged());
+        Offers(cut, 1);
+        Assert.Empty(cut.FindAll(".verdict-notice"));
+    }
+
+    // PR #210: a refusal stays over the change that caused it, and goes once the offers are others.
+    [Fact]
+    public async Task Refusal_StaysUntilOffersChange()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteDecision(data.VerdictFolder!, VerdictFiles.Decision("A"));
+        IRenderedComponent<DecisionsPanel> cut = await Page();
+        Offers(cut, 1);
+        await StaleClick.ClickAsync(cut, "button.verdict-take");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-paragraph")), Wait);
+        data.WriteNote("Plan", Plan.Replace("Which one?", "Which two?", StringComparison.Ordinal));
+        await Confirm(cut);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-offer-problem")), Wait);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-offer-reason")), Wait);
+
+        await cut.InvokeAsync(() => data.State!.Refresh());
+        await cut.InvokeAsync(() => data.State!.RaiseChanged());
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        Assert.Single(cut.FindAll(".verdict-offer-problem"));
+
+        data.WriteNote("Plan", Plan);
+        await cut.InvokeAsync(() => data.State!.Refresh());
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".verdict-offer-problem")), Wait);
+        Offers(cut, 1);
+    }
+
+    // PR #210: a refusal is still there when the question, and this part of its page with it, is gone.
+    [Fact]
+    public async Task QuestionPage_RefusalStaysWhenQuestionGone()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteDecision(data.VerdictFolder!, VerdictFiles.Decision("A"));
+        await data.RefreshAsync();
+        IRenderedComponent<DecisionPanel> cut = data.Bunit.Render<DecisionPanel>(p => p.Add(c => c.Question, "42"));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("button.verdict-take")), Wait);
+        await StaleClick.ClickAsync(cut, "button.verdict-take");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-paragraph")), Wait);
+        data.WriteNote("Plan", "# Plan\n");
+        await Confirm(cut);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".verdict-offer-problem")), Wait);
+
+        await cut.InvokeAsync(() => data.State!.Refresh());
+
+        cut.WaitForAssertion(() => Assert.Equal("This question is no longer open.", cut.Find("p.question-gone").TextContent), Wait);
+        Assert.Equal(DesktopActions.VerdictDecisionChangedText, Assert.Single(cut.FindAll("p.red[role=alert]")).TextContent);
+    }
+
+    private async Task<string> Hash(string request) =>
+        (await data.State!.VerdictDecisions())!.Offers.Single(o => o.Decision.Request == request).Decision.Hash;
+
+    // Waits until the last focus call went to the element the section keeps at this path.
+    private void Focused(IRenderedComponent<DecisionsPanel> cut, string path) =>
+        cut.WaitForAssertion(() => Assert.Equal(ElementRefs.Id<VerdictOffers, DecisionsPanel>(cut, path), LastFocus()), Wait);
+
+    private string? LastFocus() => data.JsCalls("Blazor._internal.domWrapper.focus")
+        .Select(i => ((ElementReference)i.Arguments[0]!).Id)
+        .LastOrDefault();
+
     private async Task<IRenderedComponent<DecisionsPanel>> Page()
     {
         await data.RefreshAsync();
@@ -222,7 +376,7 @@ public sealed class VerdictOffersTests : IDisposable
     }
 
     private static Task Confirm<T>(IRenderedComponent<T> cut)
-        where T : Microsoft.AspNetCore.Components.IComponent =>
+        where T : IComponent =>
         StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
     private string Note() => File.ReadAllText(Path.Combine(data.Root, "Plan.md"));

@@ -125,6 +125,9 @@ internal sealed record VerdictInbox
     /// </summary>
     public bool RecordUnreadable { get; init; }
 
+    /// <summary>Whether there are decisions but the index or a note couldn't be read, so none can be offered.</summary>
+    public bool Unreadable { get; init; }
+
     /// <summary>The names of the deciders.</summary>
     public VerdictNames? Names { get; init; }
 
@@ -132,7 +135,7 @@ internal sealed record VerdictInbox
     public VerdictArrivals? Arrivals { get; init; }
 
     /// <summary>Whether a page shows anything for it.</summary>
-    public bool Any => Offers.Count > 0 || Refused.Count > 0 || RecordUnreadable;
+    public bool Any => Offers.Count > 0 || Refused.Count > 0 || RecordUnreadable || Unreadable;
 }
 
 /// <summary>

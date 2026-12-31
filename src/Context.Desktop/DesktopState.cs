@@ -3098,7 +3098,8 @@ internal sealed class DesktopState
 
     /// <summary>
     /// Job 1138: what came back from Verdict (<see cref="ReadVerdictInbox"/>), off the calling thread; <c>null</c> without
-    /// <see cref="VerdictFolder"/>, empty when the index or the notes can't be read. Reads only, never throws.
+    /// <see cref="VerdictFolder"/>, <see cref="VerdictInbox.Unreadable"/> when the index or a note can't be read. Reads
+    /// only, never throws.
     /// </summary>
     public Task<VerdictInbox?> VerdictDecisions() => Task.Run(() =>
     {
@@ -3108,7 +3109,7 @@ internal sealed class DesktopState
         }
         catch (Exception)
         {
-            return new VerdictInbox();
+            return new VerdictInbox { Unreadable = true };
         }
     });
 

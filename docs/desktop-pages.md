@@ -392,7 +392,8 @@ the row of a numbered question on the Decisions page have `Send to Verdict` and 
 Verdict has it, it can't be decided here ([verdict.md](verdict.md)). Job 1138: `VerdictOffers` is the section `From
 Verdict` with the decisions that came back, on the Decisions page above the open questions and on this page below the
 question (only its own). It is there only when there is something to show; `Bring into note…` asks first with the exact
-paragraph, and after the write `OnWritten` or `OnDecided` runs as after a decision made here.
+paragraph, and after the write `OnWritten` or `OnDecided` runs as after a decision made here. Its refusal stays on this
+page, with `This question is no longer open.`, when the question is gone.
 `SimilarPanel` (job 268, `/similar`; `Main`'s `similarShown`, after `DecisionsPanel`) has the heading `Similar notes`
 and `Close`, and lists `DesktopState.Similar()` (under `indexGate`, never throws): per pair two `note-button`s
 (`OnOpen`), the grey `span.reason` (`same title`, `similar title`, `<n>% same text` rounded down, joined by `, `) and

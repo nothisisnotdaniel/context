@@ -41,7 +41,7 @@
                                  Label="@Label" Sending="@writing"
                                  Refusal="@sendMessage" OnSend="SendToVerdict" />
                 }
-                <VerdictOffers Key="@view.Token" OnTaken="OnDecided" />
+                <VerdictOffers Key="@view.Token" OnTaken="OnDecided" OnProblem="OfferRefused" />
             </BelowQuestion>
             <BeforeOptions>
                 @if (changed)
@@ -77,6 +77,10 @@
         @if ((addMessage ?? decideMessage ?? sendMessage) is string message)
         {
             <p class="red" role="alert">@message</p>
+        }
+        @if (offerMessage is string refusal)
+        {
+            <p class="red" role="alert">@refusal</p>
         }
         @if (Typed.Count > 0)
         {
@@ -124,6 +128,10 @@
     private string? addMessage;
     private string? decideMessage;
     private string? sendMessage;
+
+    // Job 1138: why VerdictOffers wrote nothing. It shows that itself; here it shows once the question is gone, and
+    // VerdictOffers with it.
+    private string? offerMessage;
     private bool changed;
 
     // While a write runs, a reload would compare with the question from before it: it waits for the write's end.
@@ -223,8 +231,16 @@
             asked = now;
         }
 
+        if (result.Kind == QuestionViewKind.Open && view is { Kind: not QuestionViewKind.Open })
+        {
+            // The question is back, with a new VerdictOffers that has nothing to tell.
+            offerMessage = null;
+        }
+
         view = result;
     }
+
+    private void OfferRefused(string? text) => offerMessage = text;
 
     private void Choose(string id)
     {

@@ -218,6 +218,9 @@ public sealed class VerdictDecisionActionsTests : IDisposable
         SortedDictionary<string, string> before = Notes();
         VerdictOffer offer = await Offer(kind);
         Assert.False(offer.CanTake);
+        Assert.Equal(
+            kind is VerdictOfferKind.Changed or VerdictOfferKind.Removed,
+            DesktopText.VerdictOfferProblem(offer).EndsWith(", then dismiss this.", StringComparison.Ordinal));
 
         await AssertRefused(offer, $"{DesktopText.VerdictOfferProblem(offer)} Nothing was written.");
         Assert.Equal(before, Notes());

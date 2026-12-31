@@ -5878,7 +5878,9 @@ internal sealed class DesktopActions
             : Failed(ActionReason.WriteFailed, VerdictTakenWriteFailedText);
     }
 
-    /// <summary>Test hook (job 1138): runs just before <c>verdict-decisions.json</c> is written, so a test can make that fail.</summary>
+    /// <summary>
+    /// Test hook (job 1138): runs just before <c>verdict-decisions.json</c> is written, so a test can make that fail.
+    /// </summary>
     internal Action? BeforeVerdictRecord { get; set; }
 
     private bool SaveVerdictRecord(IReadOnlyList<VerdictTakenDecision> decisions)

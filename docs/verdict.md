@@ -111,14 +111,20 @@ has another answer than the one taken:
 | `Answer` | the question is open and its text is the one that was decided | yes, `?d` becomes `!d` |
 | `Replace` | an earlier decision was taken and its paragraph is as Context wrote it | yes, under the same number |
 | `New` | it started in Verdict | yes, into the note `Decisions` |
-| `Changed` | the question's text, cleaned as it is sent, is another one | no |
-| `Removed` | the question or the earlier paragraph is in no note any more | no |
+| `Changed` | the question's text, cleaned as it is sent, is another one | no; the reason says to decide by hand |
+| `Removed` | the question or the earlier paragraph is in no note any more | no; the reason says to write it by hand |
 | `DecidedHere` | the question was decided by hand | no |
 | `Edited` | the paragraph taken earlier was edited since | no |
 
 `VerdictOffers` shows them in the section `From Verdict`: all of them above the open questions of the Decisions page,
 and its own on a question's page. Each has `Dismiss`, which only writes Context's own record; a later decision is
 offered again. `Bring into note…` opens a question with the note's name and the whole paragraph.
+
+When the index or a note can't be read, `VerdictInbox.Unreadable` is set and the section shows only the red line `Can't
+read the decisions from Verdict.` until a later read works. Why nothing was written stays in red until the offers change
+or another button is used; the question's page keeps it also when the question is gone (`OnProblem`). After the dialog
+or `Dismiss` the focus goes back to the offer's button, or to the next offer when this one is gone; after the last one
+it goes to a hidden line, `No more decisions from Verdict.`
 
 ### What is written
 
@@ -127,10 +133,10 @@ known) on 2026-12-30. Verdict request Zk3x_9aQ, round 2.` The question of a note
 that comes from Verdict goes through `VerdictDecisionText.Inert`: control and invisible characters are replaced, and
 characters that could start a tag, person, link, marker, attribute, URL, HTML or formatting become ones that look alike
 (`＃`, `＠`, `(`). Round brackets in a name, an option or a reason become `‹` and `›`, so that none of them can look like
-the next decider; a comma in a name becomes `‚`, since commas part the deciders. As a second guard `CreatesNothing` compares what the app's parsers find in the edited note with what
-they find when each text is a plain word; a difference refuses the write. An answer and a question that started in
-Verdict are cut at 500 characters, a reason at 200 and a name at 100, each with `…`; after 20 deciders comes
-`and <n> more`.
+the next decider; a comma in a name becomes `‚`, since commas part the deciders. As a second guard `CreatesNothing`
+compares what the app's parsers find in the edited note with what they find when each text is a plain word; a difference
+refuses the write. An answer and a question that started in Verdict are cut at 500 characters, a reason at 200 and a
+name at 100, each with `…`; after 20 deciders comes `and <n> more`.
 
 The note `Decisions` is a plain note, made with `# Decisions` when missing. A new entry goes to its end with the next
 number; the number is reserved when the question opens, so Cancel leaves a gap. A sealed note of that name, or one that

@@ -48,18 +48,24 @@ internal static class DesktopText
         _ => string.Empty,
     };
 
+    /// <summary>Shown in place of the offers when what they need can't be read (job 1138).</summary>
+    internal const string VerdictDecisionsUnreadableText = "Can't read the decisions from Verdict.";
+
     /// <summary>
-    /// Why a decision of Verdict can't be brought into its note (job 1138); empty when it can. The question's number and
-    /// the note's name are the only texts in it that aren't fixed.
+    /// Why a decision of Verdict can't be brought into its note (job 1138); empty when it can. Where the user has
+    /// something left to do, it says what. The note's name is the only text in it that isn't fixed.
     /// </summary>
     public static string VerdictOfferProblem(VerdictOffer offer)
     {
         string note = offer.Place is { } place ? OneLine(place.Note) : string.Empty;
         return offer.Kind switch
         {
-            VerdictOfferKind.Changed => $"The question in {note} is not the one decided in Verdict any more.",
-            VerdictOfferKind.Removed when offer.Key is null => "The decision this one replaces is in no note any more.",
-            VerdictOfferKind.Removed => "This question is in no note any more.",
+            VerdictOfferKind.Changed =>
+                $"The question in {note} is not the one decided in Verdict any more. Decide it by hand, then dismiss this.",
+            VerdictOfferKind.Removed when offer.Key is null =>
+                "The decision this one replaces is in no note any more. If you need this one, write it into a note, then dismiss this.",
+            VerdictOfferKind.Removed =>
+                "This question is in no note any more. If you need the decision, write it into a note, then dismiss this.",
             VerdictOfferKind.DecidedHere => $"This question was already decided in {note}.",
             VerdictOfferKind.Edited => $"The decision in {note} was edited since it came from Verdict.",
             _ => string.Empty,
