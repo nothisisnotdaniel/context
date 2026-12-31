@@ -400,8 +400,8 @@ internal sealed record MeetingHeadingsChange
 /// The only place the desktop app changes data. Every action calls the same Core stores and checks as the console,
 /// never throws, runs one at a time (a call made while another runs is refused as <see cref="ActionReason.Busy"/>) and
 /// refreshes <see cref="DesktopState"/> after a change. Components call it only from event handlers.
-/// <see cref="SetSplit"/>, which saves the layout behind the user's back, waits for a running action instead of being
-/// refused, and an action started meanwhile waits for it (job 1156). Not one at a time:
+/// <see cref="SetSplit"/>, which saves the layout behind the user's back, waits for a running action's write instead of
+/// being refused, and an action started meanwhile waits for it (job 1158). Not one at a time:
 /// <see cref="RecordOpened"/>, and <see cref="SharePdf"/>, which writes only a new file outside the data folder (#339).
 /// </summary>
 internal sealed class DesktopActions
@@ -802,7 +802,7 @@ internal sealed class DesktopActions
     private readonly IScreenCapture? screenCapture;
     private int running;
 
-    // Job 1156: held around every write, so the layout's own save (SetSplit) and an action wait for each other.
+    // Job 1158: held around every write, so the layout's own save (SetSplit) and an action wait for each other.
     private readonly SemaphoreSlim writing = new SemaphoreSlim(1, 1);
 
     // Plain fields: only AutoBriefingNow touches them, and Run lets one action run at a time.
@@ -4513,10 +4513,10 @@ internal sealed class DesktopActions
 
     /// <summary>
     /// Stores the layout (jobs 806 and 1156, <c>"split"</c> in <c>settings.json</c>, every other property kept), or removes
-    /// it for null, without a refresh: no note or todo changes. Never Busy: it waits for a running action, and one started
-    /// meanwhile waits for it. Done with an empty text; an empty name, an equal pair or a pane without a note and a page
-    /// is Refused, a file that can't be read, would be too large or can't be written is not changed: Refused or Failed,
-    /// all with <see cref="SplitNotSavedText"/>.
+    /// it for null, without a refresh: no note or todo changes. Never Busy: it waits for a running action's write, and an
+    /// action started meanwhile waits for it (job 1158). Done with an empty text; an empty name, an equal pair or a pane
+    /// without a note and a page is Refused, a file that can't be read, would be too large or can't be written is not
+    /// changed: Refused or Failed, all with <see cref="SplitNotSavedText"/>.
     /// </summary>
     public Task<ActionResult> SetSplit(SplitLayout? layout) => Write(() => SetSplitNow(layout));
 

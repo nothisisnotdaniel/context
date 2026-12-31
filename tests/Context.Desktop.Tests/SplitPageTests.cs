@@ -2426,7 +2426,8 @@ public sealed class SplitPageTests : IDisposable
     private async Task WaitForSingle(IRenderedComponent<Main> cut)
     {
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".note-pane")), Wait);
-        // The window then saves the layout; a test that reads settings.json next sees it there.
+        // The window then saves the layout: a test that reads settings.json next sees it there, and an action a click
+        // starts meanwhile waits for that save.
         cut.WaitForAssertion(() => Assert.True(cut.Instance.SplitSaved), Wait);
         await SettledAsync(cut);
         cut.WaitForAssertion(() => AssertLoaded(cut.Find("main")), Wait);

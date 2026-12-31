@@ -141,9 +141,10 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one. Job 1156 (backlog i
   layout shown (`CurrentSplit()`) differs from the one the last save settled (`splitSettled`): split opened, a pane's
   note or page changed, a rename or move of a shown note, the divider moved (once at the end of a drag), a pane or the
   last page closed (saves null when a note alone is left). `SaveSplitAsync` writes through `DesktopActions.SetSplit` (no
-  refresh) and writes again when the layout changed meanwhile. `SetSplit` is never `Busy`: it waits for an action that
-  runs, and an action started meanwhile waits for it. A refused or failed save shows red `Can't save the split view.`
-  in the status bar and keeps the layout for the session; the next change tries again.
+  refresh) and writes again when the layout changed meanwhile. `SetSplit` is never `Busy` (job 1158): it waits for the
+  write of an action that runs, and an action started meanwhile, such as ticking a todo, waits for it. A refused or
+  failed save shows red `Can't save the split view.` in the status bar and keeps the layout for the session; the next
+  change tries again.
 - At start (`TakeSplit`, once the first snapshot is there and before today's start note is offered,
   `DesktopState.SplitSetting`, which never throws) each pane gets its pages and its note, if that exists
   (`Snapshot.Notes` or `Snapshot.Sensitive`). Both panes have something → the split comes back with the left pane active
