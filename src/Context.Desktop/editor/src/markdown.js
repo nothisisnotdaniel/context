@@ -854,18 +854,24 @@ const Ticks = /`+/g;
 // The fence length of each code text of texts (in order) in a link's source, up to the first one not found. A closing
 // fence is a whole backtick run, so each run of raw is looked at once as one: the text stands right before it, or one
 // space before it with one space on the other side too, and after a run at least as long. The text is compared only
-// when it holds no run of the fence's length (it would end there), so the work stays linear on long backtick runs.
+// when it holds no run of the fence's length (it would end there) and so the previous run of that length (ending at
+// before) ends ahead of it, so the compared stretches never overlap and the work stays linear on long backtick runs.
 function sourceFences(raw, texts) {
   const runs = [...raw.matchAll(Ticks)].map(m => ({ start: m.index, length: m[0].length }));
   const lengthByEnd = new Map(runs.map(run => [run.start + run.length, run.length]));
+  const endByLength = new Map();
+  for (const run of runs) {
+    run.before = endByLength.get(run.length) || 0;
+    endByLength.set(run.length, run.start + run.length);
+  }
   const lengths = [];
   let from = 0;
   let next = 0;
   for (const text of texts) {
     const inner = new Set([...text.matchAll(Ticks)].map(m => m[0].length));
-    const closes = ({ start, length }, pad) => {
+    const closes = ({ start, length, before }, pad) => {
       const at = start - pad - text.length;
-      return at - pad - length >= from && lengthByEnd.get(at - pad) >= length
+      return at - pad - length >= from && before <= at && lengthByEnd.get(at - pad) >= length
         && (pad === 0 || (raw[at - 1] === " " && raw[start - 1] === " ")) && raw.startsWith(text, at);
     };
     while (next < runs.length && (inner.has(runs[next].length) || !(closes(runs[next], 1) || closes(runs[next], 0)))) {
