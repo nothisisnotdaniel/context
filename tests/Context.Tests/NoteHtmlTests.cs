@@ -575,6 +575,17 @@ public sealed class NoteHtmlTests
         Assert.Equal(body, Body(text));
     }
 
+    // 1122 AC-3, AC-11: a table is one paragraph on the page as in the editor, so backticks pair across its cells and
+    // rows. CodeBlockBundleTests.EscapedBacktick_InTable_PairsAcrossCells has the same tables.
+    [Theory]
+    [InlineData("| h | i |\n|---|---|\n| p ` q | a \\` b `x` |\n", "<p>| h | i |\n|---|---|\n| p <code> q | a \\</code> b <code>x</code> |</p>\n")]
+    [InlineData("| h | i |\n|---|---|\n| a \\` b | `x` |\n", "<p>| h | i |\n|---|---|\n| a ` b | <code>x</code> |</p>\n")]
+    [InlineData("| h | i |\n|---|---|\n| a \\` b | c |\n| d | `x` |\n", "<p>| h | i |\n|---|---|\n| a ` b | c |\n| d | <code>x</code> |</p>\n")]
+    public void Render_TableBackticks_PairAsInEditor(string text, string body)
+    {
+        Assert.Equal(body, Body(text));
+    }
+
     // 1122 AC-11: a #private line after such a backtick is left out, and leaving a line out moves no hidden backslash.
     [Fact]
     public void Render_EscapedBacktickAndPrivate_LineLeftOut()

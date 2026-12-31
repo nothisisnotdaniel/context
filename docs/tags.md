@@ -12,7 +12,8 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     after whitespace, up to the first `]` on the line, not followed by `(`; trimmed, whitespace runs become one
     space, then the same rules plus spaces) outside fenced code blocks and inline backtick spans (a run of backticks up to the next run of the same length on
     the line; a run with no match is plain text; job 1122: outside a span the first backtick after an odd number of
-    backslashes opens none, the rest of its run still can, and inside a span a backslash is literal, so `` `C:\` `` closes). A fenced code block (job 943) opens on a line whose start, after
+    backslashes opens none, the rest of its run still can, and inside a span a backslash is literal, so `` `C:\` ``
+    closes). A fenced code block (job 943) opens on a line whose start, after
     leading whitespace, is 3 or more `` ` `` or 3 or more `~` (an info string may follow), and closes only on a line
     whose trimmed text is a run of that same character at least as long as the opener: a fence of four backticks is
     not closed by three, `~~~~` not by `~~~`, a line of three backticks (or with an info string such as `js`) inside

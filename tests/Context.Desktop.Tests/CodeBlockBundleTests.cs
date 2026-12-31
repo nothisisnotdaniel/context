@@ -940,6 +940,28 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("tag", Assert.Single(nodes.RootElement.GetProperty("tags").EnumerateArray()).GetString());
     }
 
+    // 1122 AC-3, AC-11: a table is one paragraph in the editor (its preview is only a decoration), so backticks pair
+    // across its cells and rows. NoteHtmlTests.Render_TableBackticks_PairAsInEditor has the same tables.
+    [Theory]
+    [InlineData("| h | i |\n|---|---|\n| p ` q | a \\` b `x` |\n", "text|| h | i |\n|---|---|\n| p ", "text| q | a \\|code", "text| b ", "text|x|code", "text| |")]
+    [InlineData("| h | i |\n|---|---|\n| a \\` b | `x` |\n", "text|| h | i |\n|---|---|\n| a ` b | ", "text|x|code", "text| |")]
+    [InlineData("| h | i |\n|---|---|\n| a \\` b | c |\n| d | `x` |\n", "text|| h | i |\n|---|---|\n| a ` b | c |\n| d | ", "text|x|code", "text| |")]
+    public void EscapedBacktick_InTable_PairsAcrossCells(string markdown, params string[] nodes)
+    {
+        Assert.Equal(nodes, Inline(Doc(markdown)));
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+    }
+
+    // 1122 AC-13: a long run of backslashes in the code of a link's label is read and saved in linear time (bounded by
+    // the suite's hang timeout).
+    [Fact]
+    public void LoneBackticks_LongBackslashRunInLink_IsLinear()
+    {
+        string markdown = "[`" + new string('\\', 1_000_000) + " a`](u) `x`\n";
+
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+    }
+
     // The doc after typing one backtick at the caret of before is the doc its saved text opens as, and saving again
     // changes nothing.
     private void AssertReopens(string before, string saved)

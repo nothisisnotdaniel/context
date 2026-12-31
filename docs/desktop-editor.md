@@ -435,8 +435,14 @@ from the runs as they will be written (`writtenRuns`), in one pass back and one 
 changes no byte; any other `` \` `` shows as typed. A `` \` `` the user typed before code therefore shows without its
 backslash after reopening. When the later code is deleted, the next save writes the backtick without the backslash.
 The shared page hides the same ones (Core `AddedBackslashes`); lists that show a source line (todos, decisions, search)
-show the backslash. Known limit: after an unmatched `[`, markdown-it can read no code where Core does, and then the
-editor shows a backslash that the shared page hides.
+show the backslash. A table is one paragraph on both sides, so backticks pair across its cells and rows.
+
+Known limits: the editor and the shared page can differ on which backslash they hide
+- after an unmatched `[`, where markdown-it can read no code and Core does (the editor then shows the backslash);
+- around a fence that is indented by four, stands in a list item or has a backtick in its info string (so also a line
+  that starts with a code span in three backticks), because Core has its own fence rule (see [tags.md](tags.md)).
+
+These are the causes found in a sample of random notes; there may be more.
 
 ## Old escape cleanup
 

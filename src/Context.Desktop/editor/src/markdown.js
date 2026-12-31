@@ -885,7 +885,8 @@ function linkWriting(nodes) {
   const atoms = new Set();
   const fences = new Map();
   const tails = new Map();
-  const plain = text => text.replace(/\\+`/g, "`");
+  // Each run of backslashes is matched once, whole, so a long one with no backtick after it stays linear.
+  const plain = text => text.replace(/\\+(`?)/g, (run, tick) => tick || run);
   for (let i = 0; i < nodes.length;) {
     const link = nodes[i].marks.find(m => m.type === schema.marks.link);
     if (!link) {

@@ -309,7 +309,8 @@ internal static class TagParser
 /// same length on the line; a run with no such match is plain text. The first backtick of a run after an odd number of
 /// backslashes is escaped and opens no span, the rest of its run still can; inside a span a backslash is literal, so any
 /// run closes (job 1122). Built only for a line that holds a backtick (<see cref="For"/>), so every lookup is a
-/// dictionary hit and no path rescans the line per backtick run. Shared by <see cref="TagParser"/>, <see cref="NoteLinkParser"/> and <see cref="PersonParser"/>.
+/// dictionary hit and no path rescans the line per backtick run. Shared by <see cref="TagParser"/>,
+/// <see cref="NoteLinkParser"/> and <see cref="PersonParser"/>.
 /// </summary>
 internal sealed class CodeSpans
 {
@@ -373,7 +374,8 @@ internal sealed class CodeSpans
     /// <summary>
     /// At the backtick run starting at <paramref name="start"/>: the index just after the matching closing run, or just
     /// after the opening run when there is none (then the backticks are plain text). At an escaped backtick: the index after
-    /// it, where the rest of its run starts. A <paramref name="start"/> inside a run (the scanners never land there) is treated as plain text up to the run's end.
+    /// it, where the rest of its run starts. A <paramref name="start"/> inside a run (the scanners never land there) is
+    /// treated as plain text up to the run's end.
     /// </summary>
     public int Skip(int start)
     {
