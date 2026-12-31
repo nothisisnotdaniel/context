@@ -1285,6 +1285,9 @@ internal sealed partial class JournalDirectory
                 {
                     CheckAvailable(Path.Combine(key, name));
                     using SafeFileHandle file = OpenHandle(name, false, folder, shareDelete: true);
+                    // Off Windows a file that can't be opened gives an invalid handle, whose length throws no
+                    // IOException; the identity does.
+                    _ = Identity(file, false);
                     // A last-resort copy of an attachment added by hand can exceed every kind limit; it is read within
                     // the length it has now, up to one fixed limit, and a change during the read fails the check.
                     long length = RandomAccess.GetLength(file);

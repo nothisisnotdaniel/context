@@ -180,6 +180,9 @@ public sealed class StatusBarViewTests : IDisposable
             Assert.Equal("button", x.GetAttribute("type"));
             Assert.Equal(StatusBarView.CloseText, x.GetAttribute("aria-label"));
         });
+        // The description tells the x of one warning from the others.
+        Assert.Equal(["Fourth", "Third", "Second", "First"], bar.FindAll("button.recovery-close")
+            .Select(x => bar.Find("#" + x.GetAttribute("aria-describedby")).TextContent).ToArray());
 
         // A middle one: the next older one gets the focus.
         await AssertCloseFocuses("Third", "Second", ["Fourth", "Second", "First", "Saved."]);
@@ -259,6 +262,8 @@ public sealed class StatusBarViewTests : IDisposable
     [InlineData("/n/M\u00FCller's & Co\n.md", "\"/n/M\u00FCller's & Co\\n.md\"")]
     [InlineData("/n/a\"b\\c\u202Egpj.md", "\"/n/a\\\"b\\\\c\\u202Egpj.md\"")]
     [InlineData("/n/\u2066d\u200Be.md", "\"/n/\\u2066d\\u200Be.md\"")]
+    [InlineData("/n/a\tb\r\b\f.md", "\"/n/a\\u0009b\\u000D\\u0008\\u000C.md\"")]
+    [InlineData("/n/\U0001F600\n.md", "\"/n/\\uD83D\\uDE00\\n.md\"")]
     public void RecoveryPaths_CodedPath_ReadableAndReversible(string path, string shown)
     {
         IRenderedComponent<RecoveryPaths> paths = data.Bunit.Render<RecoveryPaths>(p => p
@@ -275,6 +280,16 @@ public sealed class StatusBarViewTests : IDisposable
         {
             Assert.Contains(part, help.TextContent, StringComparison.Ordinal);
         }
+    }
+
+    // 1148 AC-10: half of a surrogate pair, which a Windows file name can hold, shows as its own code, not as U+FFFD.
+    [Fact]
+    public void Coded_LoneSurrogates_KeepTheirCodes()
+    {
+        string path = "C:\\n\\" + (char)0xD83D + "a" + (char)0xDE00 + ".md";
+
+        Assert.False(RecoveryPathList.IsLiteral(path));
+        Assert.Equal(@"""C:\\n\\\uD83Da\uDE00.md""", RecoveryPathList.Coded(path));
     }
 
     // 1148 AC-3: a readable path with an umlaut, ' and & shows as it is, without help.

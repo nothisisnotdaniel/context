@@ -552,11 +552,14 @@ ol {
     max-width: 50vw;
 }
 
+/* The side padding keeps the focus rings inside the scrolling box, which would cut them off. */
 .recovery-warnings {
     align-self: stretch;
     grid-column: 1 / -1;
+    margin: 0 -4px;
     max-height: calc(50vh - var(--status-bar-height));
     overflow-y: auto;
+    padding: 0 4px;
 }
 
 .recovery-warning {
@@ -573,8 +576,15 @@ ol {
 }
 
 .recovery-close {
-    line-height: 18px;
-    padding: 0 8px;
+    background: none;
+    border: none;
+    color: var(--grey);
+    padding: 2px 4px;
+}
+
+.recovery-close:hover,
+.recovery-close:focus-visible {
+    color: var(--accent-strong);
 }
 
 .status-bar .recovery-status {
@@ -587,9 +597,14 @@ ol {
     cursor: pointer;
 }
 
+/* More space below than above, so a mark or help line belongs to its own field and not to the next one. */
 .recovery-mark,
 .recovery-help {
-    margin: 2px 0 0;
+    margin: 2px 0 12px;
+}
+
+.recovery-mark:has(+ .recovery-help) {
+    margin-bottom: 0;
 }
 
 .recovery-mark {

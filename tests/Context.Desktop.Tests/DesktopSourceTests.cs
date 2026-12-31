@@ -802,8 +802,8 @@ public sealed class DesktopSourceTests
                 && System.Text.RegularExpressions.Regex.IsMatch(r.Body, @"padding-right:[^;]*--caption-inset"));
     }
 
-    // 489 AC-3: the outline and both sidebars still scroll on their own; the layout takes the height left above the status bar (job 490: the
-    // columns now hold the two separators and the saved widths).
+    // 489 AC-3: the outline and both sidebars still scroll on their own; the layout takes the height left above the
+    // status bar (job 490: the columns now hold the two separators and the saved widths).
     [Fact]
     public void AppCss_StickyBar_LeavesSidebarsAndLayout()
     {

@@ -1389,9 +1389,7 @@ public sealed class JournalEditorIntegrityTests : IDisposable
     {
         (NoteInfo note, string id) = Prepare(data, Body, "Earlier", 6);
         string history = Path.GetDirectoryName(VersionPath(note, id))!;
-        string owner = EditableNote.Hash(System.Text.Encoding.UTF8.GetBytes(
-            Path.GetRelativePath(data.Root, history).Replace(Path.DirectorySeparatorChar, '/')));
-        string file = Path.Combine(history, $".recovery-{owner}-{Guid.NewGuid():N}.tmp");
+        string file = RecoveryFile(history);
         long length = 64L * 1024 * 1024 + extra;
         using (FileStream sparse = new(file, FileMode.CreateNew, FileAccess.Write))
         {
@@ -1415,6 +1413,63 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         Assert.DoesNotContain("No recovery location could be verified", result.Text);
         Assert.Equal(length, new FileInfo(file).Length);
         Assert.Equal(Body, File.ReadAllText(note.Path));
+    }
+
+    // 1148 AC-4: a recovery file that can't be opened is listed as not checked, next to a readable one, by an operation
+    // that refuses and by marking the note sensitive, which finds the files only after the note is sealed.
+    [Theory]
+    [InlineData("move")]
+    [InlineData("rename")]
+    [InlineData("mark sensitive")]
+    public async Task PendingRecoveryFile_ThatCannotBeOpened_IsListedAsNotChecked(string operation)
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
+        {
+            return; // Unix permissions only, and root reads everything.
+        }
+        data.Keys = FakeKeyStore.Ready();
+        (NoteInfo note, string id) = Prepare(data, Body, "Earlier", 6);
+        string history = Path.GetDirectoryName(VersionPath(note, id))!;
+        string locked = RecoveryFile(history), readable = RecoveryFile(history);
+        File.WriteAllText(locked, "Locked");
+        File.WriteAllText(readable, "Readable");
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        await data.RefreshAsync().WaitAsync(Wait);
+        using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
+        using BoundNote link = new(note, directory);
+        Assert.True(await link.Bind().WaitAsync(Wait));
+
+        ActionResult result = await (operation switch
+        {
+            "move" => data.Actions!.MoveNote(link.Target, "Destination"),
+            "rename" => data.Actions!.RenameNote(link.Target, "Renamed", new Confirmation()),
+            _ => data.Actions!.MarkSensitive(link.Target, new Confirmation()),
+        }).WaitAsync(Wait);
+
+        Assert.Equal([Path.GetFileName(readable)], result.RecoveryFiles.Select(path => Path.GetFileName(path)));
+        Assert.Equal([Path.GetFileName(locked)], result.NotCheckedFiles.Select(path => Path.GetFileName(path)));
+        Assert.True(File.Exists(locked));
+        Assert.Equal("Readable", File.ReadAllText(readable));
+        if (operation == "mark sensitive")
+        {
+            Assert.Equal((ActionKind.Done, ActionReason.PlainHistoryLeft), (result.Kind, result.Reason));
+            Assert.False(File.Exists(note.Path));
+        }
+        else
+        {
+            Assert.Equal(ActionKind.Failed, result.Kind);
+            Assert.Contains("An earlier history recovery is still pending.", result.Text);
+            Assert.Contains("Some files couldn't be checked.", result.Text);
+            Assert.Equal(Body, File.ReadAllText(note.Path));
+        }
+    }
+
+    // A new recovery file name that belongs to the note with this history folder.
+    private string RecoveryFile(string history)
+    {
+        string owner = EditableNote.Hash(Encoding.UTF8.GetBytes(
+            Path.GetRelativePath(data.Root, history).Replace(Path.DirectorySeparatorChar, '/')));
+        return Path.Combine(history, $".recovery-{owner}-{Guid.NewGuid():N}.tmp");
     }
 
     // Job 878: a note delete reads no attachment, so this source reads each discarded attachment within its limit first,

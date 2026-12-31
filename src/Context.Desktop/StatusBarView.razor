@@ -20,10 +20,10 @@
                 @* A warning wraps in full (no title), can be focused, and lists its paths below. The region at the end
                    announces it, so it has no role here. *@
                 <div @key="warning.Id" class="recovery-warning">
-                    <p class="main-status recovery-status @warning.Css" tabindex="0"
+                    <p id="@TextIdOf(warning.Id)" class="main-status recovery-status @warning.Css" tabindex="0"
                        aria-describedby="@(RecoveryPaths.Any(warning.Paths) ? RecoveryPaths.SummaryIdOf(warning.Id) : null)">@warning.Text</p>
                     <button @ref="closeButtons[warning.Id]" type="button" class="recovery-close" aria-label="@CloseText" title="@CloseText"
-                            @onclick="() => Close(warning.Id)">×</button>
+                            aria-describedby="@TextIdOf(warning.Id)" @onclick="() => Close(warning.Id)"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
                     <RecoveryPaths Id="warning.Id" Paths="warning.Paths" />
                 </div>
             }
@@ -84,6 +84,9 @@
 
     /// <summary>The accessible name of a warning's x.</summary>
     internal const string CloseText = "Close this recovery warning";
+
+    // The id of a warning's text, which describes its x, so several x with the same name can be told apart.
+    private static string TextIdOf(long id) => $"recovery-warning-{id}";
 
     private readonly Dictionary<long, ElementReference> closeButtons = [];
 
