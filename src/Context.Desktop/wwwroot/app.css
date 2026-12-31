@@ -759,7 +759,8 @@ ol {
     padding: 20px 24px;
     padding-top: 12px;
     /* 1076: holds the absolutely positioned elements inside it, so none of them makes the document taller than the
-       window. No z-index: the top bar's popovers stay above it. */
+       window. No z-index: the top bar's popovers stay above it, and an open More actions menu (1130) above the top
+       bar. */
     position: relative;
     scroll-padding-top: var(--editor-bar-height);
 }
@@ -2061,7 +2062,7 @@ ul.on-this-day-all button:focus-visible {
 
 /* The dot sits right after the name; space-between would push a lone dot to the right edge.
    489: the bar sticks at the top of the middle column while the note scrolls under it; z-index 1 stays below the
-   popover backdrops (2) and popovers (3). */
+   top bar (2) and its popovers. */
 .editor-bar {
     background: var(--background);
     height: var(--editor-bar-height);
@@ -2071,12 +2072,28 @@ ul.on-this-day-all button:focus-visible {
     z-index: 1;
 }
 
-/* 283: the formatting toolbar (inline code, code block) after the title. */
+/* 1130: while More actions is open its bar lies above the top bar (2) and the sidebar calendar (5), so the menu's
+   backdrop covers them too and a click there only closes the menu; below the status bar (9) and the dialogs (10). */
+.editor-bar:has(.page-menu) {
+    z-index: 6;
+}
+
+/* 1130: in a narrow header the title gives way first (its shrink factor outweighs the toolbar's), then the formatting
+   toolbar is cut; the More actions pill keeps its size, so it is always reachable. */
+.editor-bar .note-title {
+    flex: 0 1000 auto;
+}
+
+/* 283: the formatting toolbar (inline code, code block) after the title. The padding, taken back by the margin, keeps
+   its buttons' focus rings inside the cut. */
 .format-bar {
     display: flex;
-    flex: none;
+    flex: 0 1 auto;
     gap: 6px;
-    margin-left: auto;
+    margin: -4px -4px -4px auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 4px;
 }
 
 .format-bar button {
@@ -2085,6 +2102,32 @@ ul.on-this-day-all button:focus-visible {
     font-size: 13px;
     padding: 4px 14px;
     white-space: nowrap;
+}
+
+/* 1130: the More actions pill (PageMenu), last in the bar's group at the card's top right: 6px after the formatting
+   toolbar (the bar's 12px gap less 6px), or alone at the right end while no toolbar shows. */
+.page-actions {
+    display: flex;
+    flex: none;
+    margin-left: auto;
+}
+
+.format-bar + .page-actions {
+    margin-left: -6px;
+}
+
+.page-menu-open {
+    align-items: center;
+    border-radius: 999px;
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    padding: 3px 10px;
+}
+
+.page-menu-open:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 1px;
 }
 
 .dirty-dot {
@@ -2662,9 +2705,9 @@ ul.search-pop-hits .line {
     color: var(--on-accent);
 }
 
-/* More actions: the shown page's actions as a menu under the three dots, anchored to the right edge. */
-/* 1076: the window can't scroll, so a long menu in a low window ends above the status bar and scrolls by itself. 84px:
-   the wrapped top bar beside the Windows caption buttons ends at 76px, and a gap. */
+/* More actions: the shown note's actions as a menu under its pill. 1130: pagemenu.js sets top, left and max-height, so
+   it stays inside the window (which can't scroll, 1076) and above the status bar, scrolling by itself, and shows it
+   once it has its place. */
 .page-menu {
     background: var(--panel);
     border: 1px solid var(--line);
@@ -2673,14 +2716,15 @@ ul.search-pop-hits .line {
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    max-height: calc(100vh - 84px - var(--status-bar-height));
-    max-width: calc(100vw - 48px);
+    left: 0;
+    max-height: calc(100vh - 16px - var(--status-bar-height));
+    max-width: calc(100vw - 16px);
     min-width: 200px;
     overflow-y: auto;
     padding: 4px;
-    position: absolute;
-    right: 8px;
-    top: 100%;
+    position: fixed;
+    top: 0;
+    visibility: hidden;
     z-index: 3;
 }
 

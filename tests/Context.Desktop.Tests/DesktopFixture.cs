@@ -562,6 +562,9 @@ internal sealed class DesktopFixture : IDisposable
         // Job 948: DayPicker and the search page prevent the default of their own keys while they are shown.
         Bunit.JSInterop.SetupVoid("ContextKeys.prevent", _ => true).SetVoidResult();
         Bunit.JSInterop.SetupVoid("ContextKeys.release", _ => true).SetVoidResult();
+        // Job 1130: the note header's More actions menu is placed in the window while it is open.
+        Bunit.JSInterop.SetupVoid("ContextPageMenu.place", _ => true).SetVoidResult();
+        Bunit.JSInterop.SetupVoid("ContextPageMenu.release", _ => true).SetVoidResult();
 
         // Job 804: Main reads and sets the middle column's scroll top around the Decisions view; the column is at 0
         // unless a test's EditorJs says otherwise, and each set completes the waits RegionScrolledTo handed out.

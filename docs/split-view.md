@@ -5,8 +5,8 @@ app.
 
 ## Opening and closing
 
-- `TopBar` shows `button.split-open` (`type="button"`, `aria-label`/`title` `Split view`, after Pick a day and
-  before More actions) while `Main.CanSplit`: a note is open, no page is shown and the view is not split. A click
+- `TopBar` shows `button.split-open` (`type="button"`, `aria-label`/`title` `Split view`, last in the
+  bar, after Pick a day) while `Main.CanSplit`: a note is open, no page is shown and the view is not split. A click
   (`OnSplit`, `Main.OpenSplitPicker`) opens the quick switcher with `splitPicking` set; its pick (`SwitchTo`) or the
   note it creates (`SwitchCreate`) goes through `Main.OpenSplit`: the open note moves to the left pane and the pick
   opens in the right pane, which becomes active, 50/50. Picking the open note only focuses it. Esc or a click
@@ -34,9 +34,9 @@ app.
 - A `pointerdown` or `focusin` in a pane makes it active (`ActivatePane`; nothing happens while a question is open
   or an action runs). The active pane has the class `active`, `aria-current="true"` and a 2px `--accent-strong` top border (the plain `--accent` is kept out of `app.css`).
 - Only the active pane renders the panels above and below its editor (breadcrumb, toolbar and rename field,
-  sources, subpages, history, person, item and links panels, as before). The outline,
-  More actions, Back/Forward (one `NoteTrail` per pane; `CanGoBack` reads the active one) and Mod+S follow the
-  active pane; each editor saves only its own note.
+  sources, subpages, history, person, item and links panels, as before). The outline, More actions (the pill is only
+  in the active pane's header, job 1130), Back/Forward (one `NoteTrail` per pane; `CanGoBack` reads the active one)
+  and Mod+S follow the active pane; each editor saves only its own note.
 - Every open (sidebar, switcher, palette, link, Back/Forward, Today) goes into the active pane. A note never shows
   in both panes: opening the other pane's note makes that pane active (`RequestOpen` and `ShowNote`).
 - Opening a page (Journal, Decisions, Settings and the rest) hides the whole note area; closing it shows the same

@@ -1,0 +1,1 @@
+More actions moved from the top bar into the note's header, as a pill beside Inline code and Code block. It keeps the same actions and keys on every kind of note, and its menu always stays inside the window.

@@ -132,6 +132,32 @@ public sealed class SplitViewTests : IDisposable
         Assert.False(cut.Find("button.note-forward").HasAttribute("disabled"));
     }
 
+    // 1130 AC-8: only the active pane has the More actions pill, and its actions act on that pane's note; making the other
+    // pane active moves the pill there and mounts no editor again.
+    [Fact]
+    public async Task MoreActions_OnlyInTheActivePane_ActsOnItsNote()
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha", "Beta");
+        await SplitAsync(cut, js, "Beta");
+        AssertPillIn(cut, 1);
+        int mounts = js.Calls("ContextEditor.mount").Count;
+
+        await StaleClick.FireAsync(cut, ".note-pane:first-child", e => e.TriggerEventAsync("onpointerdown", new PointerEventArgs { Button = 0 }));
+        cut.WaitForAssertion(() => AssertPanes(cut, ("Alpha", true), ("Beta", false)), Wait);
+        AssertPillIn(cut, 0);
+        Assert.Equal(mounts, js.Calls("ContextEditor.mount").Count);
+
+        await MainTests.ChooseAsync(cut, "delete");
+        cut.WaitForAssertion(() => Assert.Contains("Alpha", cut.Find(".dialog").TextContent, StringComparison.Ordinal), Wait);
+        Assert.DoesNotContain("Beta", cut.Find(".dialog").TextContent, StringComparison.Ordinal);
+    }
+
+    private static void AssertPillIn(IRenderedComponent<Main> cut, int pane)
+    {
+        MainTests.AssertPill(cut);
+        Assert.Single(cut.FindAll(".note-pane")[pane].QuerySelectorAll("button.page-menu-open"));
+    }
+
     // AC-4, AC-13: a saved split whose notes both exist comes back with the left pane active and its divider, and
     // today's start note is not opened.
     [Fact]
