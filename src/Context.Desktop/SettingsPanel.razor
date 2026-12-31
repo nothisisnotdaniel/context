@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* The settings: the theme (job 341; job 579: DesktopState.ChosenTheme and ThemeList, the custom themes with their
    editor, whose colour changes Main shows through OnThemePreview; Main applies the saved theme through
    OnThemeChanged), the Exchange calendar link (set, replace, remove), whether Context reads classic Outlook (Windows
@@ -1027,6 +1027,13 @@
             "Last check " + local.ToString(TimeFormat, CultureInfo.InvariantCulture) + ": " + last.Text);
     }
 
+    // No section shows Loading… any more.
+    protected override bool PageLoaded =>
+        chosenTheme is not null && customThemes is not null && link is not null && outlook is not null
+        && callNotify is not null && onThisDay is not null && fetchTitles is not null && screenshots is not null
+        && keyBindings is not null && repositories is not null && devOpsSetting is not null && aiSetting is not null
+        && graphList is not null && backup is not null && key is not null && pro is not null;
+
     protected override void OnInitialized()
     {
         base.OnInitialized();
@@ -1105,6 +1112,8 @@
                 await linkField.FocusAsync();
             }
         }
+
+        await base.OnAfterRenderAsync(firstRender);
     }
 
     protected override async Task OnStateChangedAsync()

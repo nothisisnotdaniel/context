@@ -1,5 +1,5 @@
 @using System.Globalization
-@inherits StateComponent
+@inherits PageComponent
 @* Pairs of plain notes that look like near-duplicates (DesktopState.Similar, job 268): nearly the same title or largely
    the same text. Clicking a note opens it; a Keep button merges the other note into the kept one after a confirmation
    (DesktopActions.MergeNotes). Main can hold a merge back (Guard: either note is open with unsaved changes) and hears
@@ -114,6 +114,8 @@
 
     private static string More(int count) =>
         $"{CurrentView.Outside} {(count - MaxRows).ToString(CultureInfo.InvariantCulture)} more";
+
+    protected override bool PageLoaded => view is not null;
 
     protected override Task OnInitializedAsync() => Load();
 

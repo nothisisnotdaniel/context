@@ -7,6 +7,7 @@
 
 <div class="dialog-backdrop">
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="todo-suggestions-title" tabindex="-1" @onkeydown="Key">
+        <DialogMark />
         <p id="todo-suggestions-title" class="question">@($"Todos from {DesktopText.OneLine(Name)}")</p>
         <div class="todo-suggestions">
             @* One element for every state, so a screen reader hears each change. *@

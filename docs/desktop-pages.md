@@ -330,8 +330,9 @@ the browser default (page scrolling) for ArrowUp and ArrowDown on it only; Tab, 
 the release on dispose ignores every error. `OnOpen` carries `(Note,
 Text)`, the shown query; `Main.OpenFromSearch` opens the note through `RequestOpen` (save or discard flow) and
 then shows `button.search-back` (`Back to search`) above the breadcrumb; it shows the page again for that text
-with `Focus` = the note (that row, else the first, is the tab stop and gets the focus). It goes when another note,
-Today, a day or any page opens, the Search page included.
+with `Focus` = the note (that row, else the first, is the tab stop and gets the focus). Since job 1150 that is a Back
+step when the entry before the note is that search. It goes when another note, Today, a day or any page opens, the
+Search page included.
 `DecisionsPanel` (job 180, job 343, `/decisions [tag]`, or with no tag the exclamation-mark icon `button.decisions-open`
 in `NotesPanel`'s bar between Todos and Settings, `OnDecisions`, job 488; both go through `Main.ShowDecisions`;
 job 804: a page of its own, `Page.Decisions` with the tag in `Main`'s `decisionsShown`, `section.page.decisions-panel`
@@ -356,29 +357,20 @@ has grey `span.decision-places` `Also in: <notes>`; at
 most `MaxRows` (100) per section, then grey `… <n> more`. Grey `Loading…`, grey `No decisions yet.` / `No decisions in
 notes tagged #<tag>.`, red `Can't read the decisions.`, red `Type /decisions [tag].` for an invalid tag (nothing read);
 same read-only (its one `Actions.` call is `SendQuestion`, job 1136), reload and stale-result rules.
-Opening a note, `Today` or another page closes it; a new
-start always begins with it closed (nothing of it is saved). Job 804: on open, `Main` keeps the origin, the open
-note's trail entry (or none) and the column's scroll top (`EditorInterop.RegionScrollTopAsync` on
-`main.current-region`, the bundle's `regionScrollTop`; only when no other page was shown), and scrolls the column to 0
-(`setRegionScrollTop`, which ignores a non-finite or negative value); asked again while shown it only changes the tag.
-`Close` and Back (`GoBack`; Back is enabled while the view shows) show the origin note again: when it is still the open
-note the view just closes and the column goes back to the kept scroll top after the render, otherwise the open note is
-saved first (or the discard dialog asks, as for Back) and the origin opens as a Back step (the trail moves to its
-entry, so Forward reaches the note opened from the list), its new editor scrolling the column there once after its
-mount (`NoteEditor.ScrollTop`, only without `Heading`, `Decision` and `Line`); with no origin (none was open, or it
-was deleted) no note is open afterwards (`No note open.`). A note opened from the view (label, headline or note
-button; for a numbered question only its note button, see `DecisionPanel`) gets `decisionsBack`: Back from it shows the
-view again with the same tag and origin; any other open, a step, or a page ends it, and a rename or move of the note
-keeps it (`NoteTrail.RenamedName`). `Main`'s `RequestOpen(name, heading, decision)` keeps `pendingDecision` through the
-unsaved-changes dialog and gives the new editor `Decision` (the open note itself jumps through `JumpToDecisionAsync`).
+Opening a note, `Today` or another page closes it; a new start always begins with it closed (nothing of it is saved).
+Asked again while shown it only changes the tag. `Close` is a Back step (job 1150, *Back and Forward* below), so Forward
+reaches the view again; with no earlier entry no note is open afterwards (`No note open.`), or the note under it shows.
+`Main`'s `RequestOpen(name, heading, decision)` keeps `pendingDecision` through the unsaved-changes dialog and gives
+the new editor `Decision` (the open note itself jumps through `JumpToDecisionAsync`).
 `DecisionPanel` (job 1125, `Page.Decide` with the label in `Main`'s `questionShown`) is the page of one open question.
 The label and the headline of a numbered question on the Decisions page open it (`OnOpenQuestion`,
 `Main.ShowQuestion`); an unnumbered question still opens its note. Unsaved text is saved first (`HeadingsHeld`), and
-when that fails the page doesn't open and the red line shows. `Close` and Back (`BackToDecisions`) go back to the
-Decisions page with its tag, and `Show in note` opens the note at the question. The screen itself is Verdict's
-`DecisionScreen` from the package `Verdict.DecisionUi` (record 750; its `decision.css` is linked before `app.css`, which
-sets every colour token of it on `.decision-screen` from Context's theme variables and lets the question and the option
-titles wrap, which the package cuts to one line, with the choice circle at the first line); Context copies none of it.
+when that fails the page doesn't open and the red line shows. `Close` and a decision (`BackToDecisions`) go back to the
+Decisions page with its tag, as a Back step when that is the entry before, and `Show in note` opens the note at the
+question. The screen itself is Verdict's `DecisionScreen` from the package `Verdict.DecisionUi` (record 750; its
+`decision.css` is linked before `app.css`, which sets every colour token of it on `.decision-screen` from Context's
+theme variables and lets the question and the option titles wrap, which the package cuts to one line, with the choice
+circle at the first line); Context copies none of it.
 The host passes every note text through `OneLine` first, since the package cleans more weakly; an option's `Id` is its
 position, and what is written comes from the note's raw text. The page reads the question with
 `DesktopState.OpenQuestion` (never throws; `QuestionView`): grey `Loading…`, `This question is no longer open.` or red
@@ -765,24 +757,43 @@ open, or while `running`. The default Ctrl/Cmd+Shift+F (see docs/key-bindings.md
 app, the editor, the web view or the OS, and U is in none of those lists (the reasons are in the job's spec).
 
 **Back and Forward while split (job 806):** each pane keeps its own `NoteTrail`; Back/Forward and `CanGoBack` use
-the active pane's trail (see [split-view.md](split-view.md)). Job 1144: a step back to the Decisions view that the
-other pane shows makes that pane active.
+the active pane's trail (see [split-view.md](split-view.md)). A step to a note or page that the other pane shows makes
+that pane active.
 
 **Back and Forward (job 582):** `.top-bar-start` holds `button.note-back` and `button.note-forward` (icon-only arrows,
 `aria-label`/`title` `Back` and `Forward`, fixed texts only), `disabled` while `TopBar`'s `CanGoBack`/`CanGoForward`
 is false; a click calls `OnBack`/`OnForward` (`Main.GoBack`/`GoForward`). `Main` keeps one `NoteTrail`
-(`NoteTrail.cs`, in memory only, never written): the note names opened in this session plus a position, at most
-`NoteTrail.MaxEntries` (100, the oldest goes first). `ShowNote` calls `Visit(name)` for every note it shows (sidebar,
-link, search hit, Today, a day, today's note at start; the current entry again adds nothing, a new one drops every
-later entry), `MoveTo(target)` when the note is shown by a step, and `Renamed(old, new)` after a rename or move of the
-open note (`record: false`; its subpages' entries take the new prefix). `BackTarget(exists)`/`ForwardTarget(exists)`
-give the nearest earlier/later entry that exists (in `Snapshot.Notes` or `Snapshot.Sensitive`) and is not the current
-one, else null (the button is disabled). A step runs like `RequestOpen`: `KeptUnsaved()` first, else the
-`Discard changes to <name>?` dialog with the step in `pendingStep` (Discard steps and moves the position, Keep editing
-clears it and the position stays). A step clears `Back to search` like any opening and opens the note at the top.
-Job 804: Back also counts the Decisions view (see `DecisionsPanel`): while it shows, Back closes it to the note it
-was opened over, and from a note or a question's page (job 1125) opened from it Back shows it again; `CanGoBack` is true
-then too. The layout div's `@onmouseup` maps `MouseEventArgs.Button` 3 to Back and 4 to Forward (other buttons render
+(`NoteTrail.cs`, in memory only, never written) per pane: the notes and pages it showed in this session plus a position,
+at most `NoteTrail.MaxEntries` (100, the oldest goes first, with what it kept). `Record` calls `Visit(shown)` for every
+note, page and panel opened (`PaneShown`: the page, its subject and the note under it). What shows already adds nothing,
+and a new entry drops every later one. Another text, filter or tag in Search, Glossary, Decisions or Tags updates its
+entry; another board, appointment, question, tag panel or find result is a new one. `Renamed(old, new)` follows a rename
+or move of the open note (its subpages' entries take the new prefix). `BackTarget(exists)`/`ForwardTarget(exists)` give
+the nearest earlier/later entry; a note that is gone from `Snapshot.Notes` and `Snapshot.Sensitive` is skipped, and
+without a target the button is disabled.
+A step to a page (`ShowStep`) leaves the pane's note mounted under it with its unsaved text; a panel's entry brings its
+note back below the panel when it can. A step that replaces the note runs like `RequestOpen`: `KeptUnsaved()` first, else
+the `Discard changes to <name>?` dialog with the step in `pendingStep` (Discard steps and moves the position, `Keep
+editing` changes nothing).
+**What a page keeps (job 1150):** pages and panels derive from `PageComponent` (`JournalPanel` does the same by hand).
+When one goes it leaves a `PageState` (`PageState.cs`) in its entry's `PageSlot`, and takes it when it is made again:
+Search its texts, dates, the save field and the row opened; Glossary, People and Tags their filters; Decisions its tag
+and the rows shown in full; a question its draft, and the choice only while a hash of the question and its options is
+the same (else `The question changed. This is how it is now; choose again.`); Triage its form while its line is still
+there; an appointment the typed note title; the mail digest its rows, without reading mail; the Journal its oldest day.
+The rows themselves are read again. Settings keeps nothing, so no key or token typed there stays. A new page with typed
+text needs a `PageState` of its own; it holds no note text, clips texts to their field, and is never written to disk.
+A question's fields have no limit of their own, so a text there over 10,000 characters comes back cut.
+The mail digest's `MailState` is the object its page works on: a page shown again while a read or an Accept still runs
+shows it running, with the buttons disabled, and renders its result.
+**Scroll places:** an entry has the scroll top of its pane's region (`main.current-region` or the pane), read by
+`KeepPlace` before anything replaces it. `PageComponent` reports `OnShown` once, after the render that shows its first
+load, and `Main` then sets the place once; a page left before that is not scrolled. A note that a page covered gets its
+place back too, also when its editor mounts again (`NoteEditor.ScrollTop`); a note replaced by a note opens at the top.
+**Dialogs:** nothing steps while a dialog is open, also one that opens while the step still waits. `ConfirmDialog` and
+every other dialog render `DialogMark`, which counts itself in `OpenDialogs` until it is disposed; a new dialog
+component needs one.
+The layout div's `@onmouseup` maps `MouseEventArgs.Button` 3 to Back and 4 to Forward (other buttons render
 nothing); none of them acts while an action runs or the discard, delete or another dialog, the palette or the quick
 switcher is shown. Its `@onmouseup:preventDefault` is set for every button, since Blazor can't prevent per button; a
 mouse up has no other default action in the web view, and preventing it keeps WebView2's own history navigation on the

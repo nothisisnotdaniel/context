@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* The Todos page (job 331): every open global todo (todos.json todos, meeting-tied ones included, and - GLATER /
    - GNOW lines in notes; never a note's own - LATER, - NOW or - [>] checkboxes) in NoteTodos.Merge order, grouped by
    due date, each with where it comes from, and a checkbox that marks it done at once like TodoPanel's.
@@ -337,4 +337,6 @@
             tickGeneration++;
         }
     }
+
+    protected override bool PageLoaded => Snapshot is not null;
 }

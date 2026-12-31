@@ -1,5 +1,5 @@
 @using System.Globalization
-@inherits StateComponent
+@inherits PageComponent
 @* The glossary (job 380, DesktopState.Glossary): every Term:: meaning line of the plain notes, one term per
    upper-invariant spelling with each meaning and the note it came from, sorted by term. The filter narrows the loaded
    rows in memory (GlossaryView.Narrow), so typing reads no index. It reads only and reloads whenever the state
@@ -71,6 +71,7 @@
     private GlossaryView? loadedView;
     private string typed = string.Empty;
     private int? shownRequest;
+    private bool started;
     private int request;
 
     /// <summary>The filter typed after <c>/glossary</c>; it fills the filter field when <see cref="Request"/> changes.</summary>
@@ -94,9 +95,23 @@
     // Narrows the loaded rows only: no index read.
     private void Typed(ChangeEventArgs e) => typed = e.Value?.ToString() ?? string.Empty;
 
+    protected override bool PageLoaded => loadedView is not null;
+
+    private protected override PageState KeepState() => new GlossaryState(typed);
+
+    private protected override void RestoreState(PageState state)
+    {
+        if (state is GlossaryState kept)
+        {
+            shownRequest = Request;
+            typed = kept.Typed;
+        }
+    }
+
     protected override Task OnParametersSetAsync()
     {
-        bool first = shownRequest is null;
+        bool first = !started;
+        started = true;
         if (shownRequest != Request)
         {
             shownRequest = Request;

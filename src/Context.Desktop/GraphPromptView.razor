@@ -5,6 +5,7 @@
 
 <div class="dialog-backdrop">
     <div class="dialog graph-prompt" role="alertdialog" aria-modal="true" aria-labelledby="graph-prompt-text">
+        <DialogMark />
         @if (Prompt.Text is { } text)
         {
             <p id="graph-prompt-text" class="question">@DesktopText.OneLine(text)</p>

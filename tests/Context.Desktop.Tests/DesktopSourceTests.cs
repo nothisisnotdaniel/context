@@ -1439,7 +1439,7 @@ public sealed class DesktopSourceTests
                         ("absent.Add(path);", 1), ("absent.Add(to + child[from.Length..]);", 1), ("absent.Add(from);", 1),
                         ("readable.Add(location.Path);", 1), ("entries.Clear();", 1), ("absent.Clear();", 1),
                         ("notChecked.Add(", 4), ("refused.Add(", 3), ("reopened.Add(location.Path);", 1)],
-                "src/Context.Desktop/NoteTrail.cs" => [("entries.Add(name);", 1)],
+                "src/Context.Desktop/NoteTrail.cs" => [("entries.Add(entry);", 1)],
                 "src/Context.Desktop/CaptionLayout.cs" =>
                     [("hash.Add(", 2), ("holes.Add(hole);", 1), ("rects.Add(new PixelRect(", 1), ("rest.Add((", 3)],
                 _ => [],
@@ -4153,6 +4153,29 @@ public sealed class DesktopSourceTests
         string costs = Read(root, "src/Context.Core/AiCosts.cs");
         Assert.DoesNotMatch(@"\bFile\.|\bFileInfo\b|\.(Delete|Move|Rewrite|OpenNew)\(|FileMode\.(Create|Truncate)", costs);
         Assert.All(Regex.Matches(costs, @"(\w+)\.SetLength\("), m => Assert.Equal("held", m.Groups[1].Value));
+    }
+
+    // Job 1150 AC-14, AC-16: Settings names no page state, so nothing typed there (keys, tokens) can stay in a trail; and
+    // every component that shows a dialog counts it, so Back and Forward never step under one. The palette and the
+    // switcher are held by Main's own flags.
+    [Fact]
+    public void Settings_KeepsNoState_EveryDialogIsCounted()
+    {
+        string root = RepoFiles.Root();
+        string settings = Read(root, "src/Context.Desktop/SettingsPanel.razor");
+        string[] states = Regex.Matches(Read(root, "src/Context.Desktop/PageState.cs"), @"\bclass (\w+State)\b").Select(m => m.Groups[1].Value).ToArray();
+        Assert.Contains("SearchState", states);
+        Assert.All(
+            [.. states, "PageState", "PageSlot", "KeepState", "RestoreState"],
+            name => Assert.DoesNotMatch($@"\b{name}\b", settings));
+        string[] uncounted = Directory.GetFiles(Path.Combine(root, "src", "Context.Desktop"), "*.razor")
+            .Where(f => File.ReadAllText(f) is { } text
+                && (text.Contains("role=\"dialog\"", StringComparison.Ordinal) || text.Contains("role=\"alertdialog\"", StringComparison.Ordinal))
+                && !text.Contains("<DialogMark />", StringComparison.Ordinal))
+            .Select(f => Path.GetFileName(f)!)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(["CommandPalette.razor", "QuickSwitcher.razor"], uncounted);
     }
 
     private static string Read(string root, string file) =>

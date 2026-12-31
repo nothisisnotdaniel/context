@@ -1,5 +1,5 @@
 @using System.Globalization
-@inherits StateComponent
+@inherits PageComponent
 @* The ?d open questions (job 1110), each with its options and their pros and cons, and below them the !d decisions of
    every note, or of the notes with a tag (DesktopState.Decisions, jobs 343 and 349), both newest first, each with its
    date, label (Decision 1234, Question ab12-1234), note, people, headline, Copy reference and the other notes that hold
@@ -8,8 +8,8 @@
    only (Copy reference writes the clipboard), except that a numbered open question can be sent to the app Verdict from
    its row (VerdictLine, job 1136) and that the decisions which came back from Verdict are above the questions
    (VerdictOffers, job 1138), and reloads whenever the state changes. Job 804: Main shows it as a page of its
-   own in place of the note area (Page.Decisions); Close (the icon-only x of every page, as .page .close sizes it) shows
-   the note it was opened over again. *@
+   own in place of the note area (Page.Decisions); Close (the icon-only x of every page, as .page .close sizes it) is a
+   Back step (job 1150). *@
 
 <section class="page decisions-panel" aria-label="Decisions">
     <div class="panel-bar">
@@ -344,6 +344,18 @@
 
     private static string More(int count) =>
         $"{CurrentView.Outside} {(count - MaxRows).ToString(CultureInfo.InvariantCulture)} more";
+
+    protected override bool PageLoaded => !Valid || view is not null;
+
+    private protected override PageState KeepState() => new DecisionsState(expanded);
+
+    private protected override void RestoreState(PageState state)
+    {
+        if (state is DecisionsState kept)
+        {
+            expanded = [.. kept.Expanded];
+        }
+    }
 
     protected override Task OnParametersSetAsync()
     {

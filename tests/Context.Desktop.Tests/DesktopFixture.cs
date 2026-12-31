@@ -591,6 +591,7 @@ internal sealed class DesktopFixture : IDisposable
         Bunit.Services.AddSingleton(Guard);
         Bunit.Services.AddSingleton(CommandBar);
         Bunit.Services.AddSingleton(StatusBar);
+        Bunit.Services.AddSingleton<OpenDialogs>();
         return State;
     }
 

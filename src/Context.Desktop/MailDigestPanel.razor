@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* Mail digest (job 286): with its setting on, "Read mail" reads the last week of Inbox mail once
    (DesktopState.MailDigest, bounded by the Outlook timeout) and lists suggested todos, follow-ups and meeting notes.
    Nothing is read when the page opens or on a state change, and nothing is written before Accept
@@ -23,9 +23,9 @@
     else
     {
         <div class="mail-digest-bar">
-            <button type="button" class="read-mail" disabled="@(reading || running || Busy)" @ref="readButton" @onclick="ReadMail">Read mail</button>
+            <button type="button" class="read-mail" disabled="@(mail.Reading || mail.Running || Busy)" @ref="readButton" @onclick="ReadMail">Read mail</button>
         </div>
-        @if (reading)
+        @if (mail.Reading)
         {
             <p class="grey mail-digest-reading" role="status">@ReadingText</p>
         }
@@ -33,29 +33,29 @@
         {
             <p class="mail-digest-status @OutlookStatusLine.Css(OutlookStatus.TimedOut)" role="status">@busyLine</p>
         }
-        else if (status is { } shown && OutlookStatusLine.MailText(shown) is { } line)
+        else if (mail.Status is { } shown && OutlookStatusLine.MailText(shown) is { } line)
         {
             <p class="mail-digest-status @OutlookStatusLine.Css(shown)" role="status">@line</p>
         }
-        else if (status == OutlookStatus.Ok && rows.Count == 0)
+        else if (mail.Status == OutlookStatus.Ok && mail.Rows.Count == 0)
         {
             <p class="grey mail-digest-empty" role="status">@EmptyText</p>
         }
-        @if (rows.Count > 0)
+        @if (mail.Rows.Count > 0)
         {
             <ul class="digest-rows">
-                @for (int i = 0; i < rows.Count; i++)
+                @for (int i = 0; i < mail.Rows.Count; i++)
                 {
                     int index = i;
-                    Row row = rows[index];
+                    MailRow row = mail.Rows[index];
                     MailSuggestion s = row.Suggestion;
                     <li class="digest-row" @key="row">
                         <span class="digest-kind">@KindText(s.Kind)</span>
                         <span class="digest-text">@DesktopText.OneLine(s.Text)</span>
                         <span class="digest-source grey">@SourceText(s)</span>
                         <span class="digest-buttons">
-                            <button type="button" class="digest-accept" aria-label="@("Accept: " + DesktopText.OneLine(s.Text))" disabled="@running" @ref="row.AcceptButton" @onclick="() => Accept(row, index)">Accept</button>
-                            <button type="button" class="digest-dismiss" aria-label="@("Dismiss: " + DesktopText.OneLine(s.Text))" disabled="@running" @onclick="() => Dismiss(row, index)">Dismiss</button>
+                            <button type="button" class="digest-accept" aria-label="@("Accept: " + DesktopText.OneLine(s.Text))" disabled="@mail.Running" @ref="row.AcceptButton" @onclick="() => Accept(row, index)">Accept</button>
+                            <button type="button" class="digest-dismiss" aria-label="@("Dismiss: " + DesktopText.OneLine(s.Text))" disabled="@mail.Running" @onclick="() => Dismiss(row, index)">Dismiss</button>
                         </span>
                     </li>
                 }
@@ -80,10 +80,8 @@
     private ElementReference panel;
     private ElementReference readButton;
     private bool? on;
-    private bool reading;
-    private bool running;
-    private OutlookStatus? status;
-    private List<Row> rows = [];
+    // The rows and what runs on them; the trail entry keeps the same object for the page shown next.
+    private MailState mail = new MailState();
     // Job 455: the id of this panel's latest Accept result in the status bar.
     private long resultId;
     private int request;
@@ -102,10 +100,30 @@
         _ => "Meeting note",
     };
 
+    protected override bool PageLoaded => on is not null;
+
+    private protected override PageState? KeepState() =>
+        mail.Rows.Count == 0 && mail.Status is null && !mail.Reading ? null : mail;
+
+    private protected override void RestoreState(PageState state)
+    {
+        if (state is MailState kept)
+        {
+            mail = kept;
+        }
+    }
+
     protected override Task OnInitializedAsync()
     {
         base.OnInitialized();
+        mail.Ended += Refresh;
         return LoadOn();
+    }
+
+    protected override void OnDisposing()
+    {
+        mail.Ended -= Refresh;
+        base.OnDisposing();
     }
 
     // A state change only rechecks the setting; mail is read only on Read mail.
@@ -122,18 +140,20 @@
             await panel.FocusAsync();
         }
 
-        if (focusIndex is int index && !running)
+        if (focusIndex is int index && !mail.Running)
         {
             focusIndex = null;
-            if (index < rows.Count)
+            if (index < mail.Rows.Count)
             {
-                await rows[index].AcceptButton.FocusAsync();
+                await mail.Rows[index].AcceptButton.FocusAsync();
             }
             else if (on == true)
             {
                 await readButton.FocusAsync();
             }
         }
+
+        await base.OnAfterRenderAsync(firstRender);
     }
 
     private async Task LoadOn()
@@ -153,72 +173,87 @@
 
     private async Task ReadMail()
     {
-        if (reading || running || Busy || on != true)
+        if (mail.Reading || mail.Running || Busy || on != true)
         {
             return;
         }
 
-        reading = true;
+        mail.Reading = true;
         Bar.Clear(resultId);
         StateHasChanged();
-        MailDigestView view;
         try
         {
-            view = await State.MailDigest();
+            MailDigestView view = await State.MailDigest();
+            mail.Status = view.Status;
+            if (view.Status == OutlookStatus.Off)
+            {
+                on = false;
+            }
+
+            mail.Rows = [.. view.Suggestions.Select(s => new MailRow(s))];
         }
         finally
         {
-            reading = false;
+            mail.Reading = false;
+            EndAfterLeave();
         }
-
-        status = view.Status;
-        if (view.Status == OutlookStatus.Off)
-        {
-            on = false;
-        }
-
-        rows = [.. view.Suggestions.Select(s => new Row(s))];
     }
 
-    private async Task Accept(Row row, int index)
+    private async Task Accept(MailRow row, int index)
     {
-        if (running || reading)
+        if (mail.Running || mail.Reading)
         {
             return;
         }
 
-        running = true;
+        mail.Running = true;
         ActionResult result;
         try
         {
             result = await Actions.AcceptSuggestion(row.Suggestion);
+            if (result.Kind == ActionKind.Done)
+            {
+                mail.Rows.Remove(row);
+            }
         }
         finally
         {
-            running = false;
+            mail.Running = false;
+            EndAfterLeave();
         }
 
-        if (result.Kind == ActionKind.Done)
-        {
-            rows.Remove(row);
-            resultId = Bar.Show(AcceptedText + " " + DesktopText.OneLine(result.Text), "accent");
-            focusIndex = index;
-            return;
-        }
-
-        resultId = Bar.Show(DesktopText.OneLine(result.Text), "red");
+        resultId = result.Kind == ActionKind.Done
+            ? Bar.Show(AcceptedText + " " + DesktopText.OneLine(result.Text), "accent")
+            : Bar.Show(DesktopText.OneLine(result.Text), "red");
         focusIndex = index;
     }
 
-    private void Dismiss(Row row, int index)
+    // A read or an Accept that ended after the page was left: the page shown now on the same entry renders its result.
+    private void EndAfterLeave()
     {
-        if (running || reading)
+        if (Disposed)
+        {
+            mail.End();
+        }
+    }
+
+    private void Refresh()
+    {
+        if (!Disposed)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void Dismiss(MailRow row, int index)
+    {
+        if (mail.Running || mail.Reading)
         {
             return;
         }
 
         State.HideMailSuggestion(row.Suggestion);
-        rows.Remove(row);
+        mail.Rows.Remove(row);
         Bar.Clear(resultId);
         focusIndex = index;
     }
@@ -236,13 +271,5 @@
     {
         DateTime received = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(s.Source.Received, DateTimeKind.Utc), State.Zone);
         return DesktopText.OneLine(s.Source.Sender) + " · " + received.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-    }
-
-    // One shown suggestion and its Accept button.
-    private sealed class Row(MailSuggestion suggestion)
-    {
-        public MailSuggestion Suggestion { get; } = suggestion;
-
-        public ElementReference AcceptButton { get; set; }
     }
 }

@@ -5,6 +5,7 @@
 
 <div class="dialog-backdrop">
     <div class="dialog rewrite-dialog" role="dialog" aria-modal="true" aria-labelledby="rewrite-title" tabindex="-1" @onkeydown="Key">
+        <DialogMark />
         <p id="rewrite-title" class="question">@Title</p>
         <div class="ai-rewrite">
             @* One element for both states, so a screen reader hears that the rewrite is there. *@

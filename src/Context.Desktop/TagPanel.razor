@@ -1,4 +1,4 @@
-@inherits StateComponent
+@inherits PageComponent
 @* The notes with one tag (DesktopState.NotesWithTag), sorted ignoring case; clicking one opens it. *@
 
 <section class="tag-panel" aria-label="Notes with this tag">
@@ -60,6 +60,8 @@
 
     [Parameter]
     public EventCallback OnClose { get; set; }
+
+    protected override bool PageLoaded => !loading;
 
     protected override async Task OnParametersSetAsync()
     {
