@@ -15,7 +15,7 @@
         <h2 class="cut" title="@Heading">@Heading</h2>
         <button type="button" class="close" aria-label="Close" title="Close" @onclick="() => OnClose.InvokeAsync()"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
     </div>
-    @if (refused is { } lost && !RowShown(lost.Label))
+    @if (refused is { } lost && refusedAbove)
     {
         @* The row went with the reload (the question was decided, its note is gone), so the refusal shows up here. *@
         <p class="red verdict-refusal" role="alert">Question @lost.Label: @lost.Text</p>
@@ -55,7 +55,7 @@
                             {
                                 <VerdictLine Status="@DesktopText.VerdictStatusText(standing, State.Zone)" CanSend="standing.CanSend"
                                              Label="@($"Question {label}")" Sending="@sending"
-                                             Refusal="@(refused?.Label == label ? refused?.Text : null)" OnSend="() => SendRow(question)" />
+                                             Refusal="@(!refusedAbove && refused?.Label == label ? refused?.Text : null)" OnSend="() => SendRow(question)" />
                             }
                             @if (question.Options.Options.Count > 0)
                             {
@@ -116,6 +116,11 @@
     private IReadOnlyDictionary<string, VerdictStanding> standings = new Dictionary<string, VerdictStanding>();
     private (string Label, string Text)? refused;
     private bool sending;
+
+    // Where the refusal shows is settled once, by the reload right after the send: above the list when that reload has no
+    // row for it. placing is true until then; a later change never moves an already shown refusal up there.
+    private bool placing;
+    private bool refusedAbove;
 
     // The rows whose full text is shown, by note and line.
     private HashSet<(string Note, int Line)> expanded = [];
@@ -262,6 +267,8 @@
 
         sending = true;
         refused = null;
+        placing = false;
+        refusedAbove = false;
         QuestionView now = await State.OpenQuestion(reference);
         if (now is not { Note: { } note, Question: { } asked })
         {
@@ -283,6 +290,7 @@
         sending = false;
         if (!Disposed)
         {
+            placing = refused is not null;
             await Load();
         }
     }
@@ -334,6 +342,8 @@
         loaded = Tag;
         view = null;
         refused = null;
+        placing = false;
+        refusedAbove = false;
         return Load();
     }
 
@@ -361,6 +371,11 @@
         {
             view = result;
             standings = inVerdict;
+            if (placing)
+            {
+                placing = false;
+                refusedAbove = refused is { } last && !RowShown(last.Label);
+            }
         }
     }
 }

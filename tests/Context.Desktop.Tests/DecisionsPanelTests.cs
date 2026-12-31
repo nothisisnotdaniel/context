@@ -574,6 +574,29 @@ public sealed class DecisionsPanelTests : IDisposable
         Assert.False(Directory.Exists(data.VerdictFolder));
     }
 
+    // 1136: a refusal shown in its row does not move above the list when a later change takes the row away.
+    [Fact]
+    public async Task Send_FromRow_RefusalStaysWithItsRow()
+    {
+        data.WriteNote("Plan", "?d ab12-42 one?\n\n?d ab12-43 two?\n");
+        IRenderedComponent<DecisionsPanel> cut = await Questions(2);
+        await StaleClick.ClickAsync(cut, "button.verdict-send[aria-label$='43']");
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Single(cut.FindAll(".question-rows .verdict-refusal"));
+            Assert.Equal(2, cut.FindAll("button.verdict-send:not([disabled])").Count);
+        }, Wait);
+
+        data.WriteNote("Plan", "?d ab12-42 one?\n\n!d ab12-43 two? yes\n");
+        await data.RefreshAsync();
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Single(cut.FindAll(".question-rows > li"));
+            Assert.Empty(cut.FindAll(".verdict-refusal"));
+        }, Wait);
+    }
+
     // 1136 AC-8: a question that is no longer as the row shows it is not sent.
     [Theory]
     [InlineData("?d ab12-42 another?\n", DesktopActions.VerdictNoteChangedText)]

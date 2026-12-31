@@ -60,12 +60,13 @@ Verdict writes the status before it deletes the file):
 | else | nothing | yes | yes |
 
 `VerdictLine` shows this and the button `Send to Verdict` on the question's page and in the row of each numbered
-question on the Decisions page, with a refusal in red beside it. When the row is gone after a refused send (the
-question was decided meanwhile, for example), the refusal shows above the list with the question's number. After a send
-with the keyboard the focus goes to the status, since the button is gone. While Verdict has the question, the page's choice,
-`Decide` and `No longer needed` are off and a line says what to do in Verdict first; `DecideQuestion` checks again right
-before it writes. `Add option` still works, with `Verdict doesn't get options added now.` Changing `?d` to `!d` by hand
-in the editor is not blocked.
+question on the Decisions page, with a refusal in red beside it. When the reload right after a refused send has no row
+for the question (it was decided meanwhile, for example), the refusal shows above the list with the question's number; a
+refusal shown in its row does not move up there when a later change takes the row away. After a send with the keyboard
+the focus goes to the status, since the button is gone. While Verdict has the question, the page's choice, `Decide` and
+`No longer needed` are off and a line says what to do in Verdict first; `DecideQuestion` checks again right before it
+writes. `Add option` still works, with `Verdict doesn't get options added now.` Changing `?d` to `!d` by hand in the
+editor is not blocked.
 
 `VerdictWatcher` watches `intake` and `context-status` and refreshes the state when a `.json` there changes; a timer
 looks for folders that appear later. The page keeps the choice and what was typed when only the status changes.
