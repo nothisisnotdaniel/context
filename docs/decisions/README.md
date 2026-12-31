@@ -27,3 +27,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [750](750-decision-screen-comes-from-verdict.md) | The decision screen is Verdict's shared component | done | #685 |
 | [751](751-private-questions-never-go-to-verdict.md) | Questions from sealed and #private notes are never sent to Verdict | done | #685 |
 | [752](752-verdict-decisions-wait-for-a-click.md) | A decision from Verdict changes a note only after a click | accepted | #685 |
+| [753](753-split-view-pages-in-panes.md) | Split view: a page opens in one pane, Cmd+click means the other pane | accepted | #731 |

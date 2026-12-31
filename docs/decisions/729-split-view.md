@@ -1,6 +1,6 @@
 # 729 Split view: two note panes side by side
 
-Status: accepted, done (job 806; any page in a pane is a follow-up item)
+Status: replaced by 753
 Date: 2026-12-19
 
 ## Context
