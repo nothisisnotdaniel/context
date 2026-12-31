@@ -36,6 +36,12 @@ export function setRegionScrollTop(el, top) {
   }
 }
 
+/** Whether no element of the page holds the focus, as after the focused one was removed. */
+export function focusLost() {
+  const active = document.activeElement;
+  return !active || active === document.body || active.isConnected === false;
+}
+
 /**
  * A picker's left, in CSS pixels from the box it is placed from (its offsetParent). caret, box and region.left are the
  * page's x of the caret, of that box and of the region's inner left edge; width is the picker's and region.width the

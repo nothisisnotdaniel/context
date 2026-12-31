@@ -2480,6 +2480,29 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, bundle.Json($"ContextEditor.regionScrollTop({element})"));
     }
 
+    // 1144 AC-10: the focus is lost when no element holds it: none, the body, or one no longer in the page.
+    [Theory]
+    [InlineData("null", "true")]
+    [InlineData("body", "true")]
+    [InlineData("{ isConnected: false }", "true")]
+    [InlineData("{ isConnected: true }", "false")]
+    public void FocusLost_OnlyWithoutAHolder(string active, string expected)
+    {
+        string json = bundle.Json($$"""
+            (() => {
+              const body = {};
+              const before = globalThis.document;
+              globalThis.document = { body };
+              document.activeElement = {{active}};
+              const lost = ContextEditor.focusLost();
+              globalThis.document = before;
+              return lost;
+            })()
+            """);
+
+        Assert.Equal(expected, json);
+    }
+
     // 1144 AC-1: while split, an element's own pane is what scrolls, not the column around both panes.
     [Fact]
     public void RegionScrollTop_InSplitPane_IsThePane()

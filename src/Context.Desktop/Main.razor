@@ -664,6 +664,12 @@ else
     private bool focusLayout;
     // Job 803: a quick switcher pick of the note already open; its editor takes the focus once the switcher is gone.
     private bool focusEditor;
+
+    // Job 1144: a pane closes that nobody asked to close (its note locked or gone), the focus then moves only when it is
+    // lost; and a discard question about the active pane's note, which a change to the other pane leaves open.
+    private bool closeUnasked;
+    private bool focusIfLost;
+    private bool questionStays;
     private bool focusMenu;
     private bool running;
     // The id of Main's own latest message in the status bar (job 455), so clearing it never clears a panel's.
@@ -1153,6 +1159,17 @@ else
         {
             focusRename = false;
             await renameField.FocusAsync();
+        }
+
+        // A close nobody asked for moves the focus only when the closed pane took it along.
+        if (focusIfLost)
+        {
+            focusIfLost = false;
+            if (!await ThemeInterop.FocusLostAsync())
+            {
+                focusLayout = false;
+                focusEditor = false;
+            }
         }
 
         if (focusLayout && !switcherOpen)
@@ -3508,6 +3525,11 @@ else
 
     private void KeepEditing()
     {
+        if (questionStays)
+        {
+            return;
+        }
+
         discarding = false;
         pendingClose = false;
         pendingOther = false;
@@ -3632,15 +3654,22 @@ else
             }
         }
 
-        pendingStep = null;
+        if (!questionStays)
+        {
+            pendingStep = null;
+        }
 
         openName = name;
         openHeading = name is null ? null : heading;
         openDecision = name is null || heading is not null ? null : decision;
         openLine = name is null || heading is not null || decision is not null ? null : line;
-        pendingHeading = null;
-        pendingDecision = null;
-        pendingLine = null;
+        if (!questionStays)
+        {
+            pendingHeading = null;
+            pendingDecision = null;
+            pendingLine = null;
+        }
+
         openSensitive = link is null && name is not null
             && Snapshot is { } snapshot
             && snapshot.Sensitive.Any(n => string.Equals(n.Name, name, StringComparison.Ordinal));
@@ -3669,6 +3698,16 @@ else
     // What every shown note resets: the requests waiting for the discard question and the edit fields.
     private void ResetAsked(string? name)
     {
+        if (!questionStays)
+        {
+            ForgetAsked(name);
+        }
+
+        ResetEdits();
+    }
+
+    private void ForgetAsked(string? name)
+    {
         pendingOther = false;
         pendingNote = default;
         pendingPerson = null;
@@ -3687,7 +3726,6 @@ else
         pendingSearchBack = null;
         pendingDecisionsBack = null;
         pendingDecisionsReturn = false;
-        ResetEdits();
     }
 
     // The edit fields and questions about the shown note.
@@ -4623,7 +4661,7 @@ else
             running = false;
         }
 
-        await RenameEnded(renamed, origin);
+        await RenameEnded(renamed, name, origin);
     }
 
     // Confirmed in the rename question: renames and updates the links in the notes it asked about. When those changed
@@ -4656,7 +4694,7 @@ else
             return;
         }
 
-        await RenameEnded(renamed, origin);
+        await RenameEnded(renamed, name, origin);
     }
 
     // Cancel or Esc in the rename question: nothing is written and the name field keeps its text.
@@ -4670,7 +4708,7 @@ else
 
     // A refusal keeps the name field; Done opens the note under its new name, the text accent (red when links were left
     // or, #366, when pinned.json could not be saved, which adds PinnedNotSavedText).
-    private async Task RenameEnded(ActionResult renamed, JournalNoteLink? origin)
+    private async Task RenameEnded(ActionResult renamed, string from, JournalNoteLink? origin)
     {
         if (renamed.Kind != ActionKind.Done)
         {
@@ -4685,21 +4723,22 @@ else
             return;
         }
 
-        if (await ShowRelocated(renamed, origin))
+        if (await ShowRelocated(renamed, from, origin))
         {
             ShowStatus(DesktopText.OneLine(renamed.Text) + PinnedNotSavedSuffix(renamed),
                 renamed.Reason == ActionReason.LinksLeft || renamed.PinnedNotSaved ? "red" : "accent", renamed);
             // Job 806: the rename may have changed links in the other pane's note on disk.
-            await ReloadOtherPane();
+            await ReloadBeside(renamed);
         }
     }
 
-    // After a rename or move: opens the note under its new name. A journal note is bound again to its moved file;
+    // After a rename or move: opens the note under its new name, in the pane that holds the old one (job 1144: a page or
+    // a Mod+click during the write may have made that the other pane). A journal note is bound again to its moved file;
     // when that fails no note is open and the status says the note can't be read. False when nothing was shown
-    // (the open note changed meanwhile, or the journal note could not be bound again).
-    private async Task<bool> ShowRelocated(ActionResult result, JournalNoteLink? origin)
+    // (neither pane holds the note any more, or the journal note could not be bound again).
+    private async Task<bool> ShowRelocated(ActionResult result, string from, JournalNoteLink? origin)
     {
-        if (disposed || journalNote != origin)
+        if (disposed || !StillHeld(from, origin))
         {
             return false;
         }
@@ -4708,12 +4747,12 @@ else
         if (origin is not null)
         {
             link = result.RelocatedNote is { } moved ? origin.Relocated(moved) : null;
-            if (link is null || !await link.Bind() || disposed || origin != journalNote)
+            if (link is null || !await link.Bind() || disposed || !StillHeld(from, origin))
             {
                 link?.Dispose();
-                if (!disposed && origin == journalNote)
+                if (!disposed && StillHeld(from, origin))
                 {
-                    DropNote(paned: split);
+                    DropHeld(from);
                     string failure = DesktopActions.CantReadText(name);
                     ShowStatus(DesktopText.OneLine(result.Reason == ActionReason.LinksLeft ? result.Text + " " + failure : failure)
                         + PinnedNotSavedSuffix(result), "red", result);
@@ -4721,9 +4760,25 @@ else
                 return false;
             }
         }
-        ShowNote(name, record: false, link: link);
+
+        if (string.Equals(from, openName, StringComparison.Ordinal))
+        {
+            ShowNote(name, record: false, link: link, keepPages: split && view.Page != Page.None);
+        }
+        else
+        {
+            KeepingQuestion(from, () => InOther(() => ShowNote(name, record: false, link: link, keepPages: true)));
+        }
+
         return true;
     }
+
+    private bool StillHeld(string name, JournalNoteLink? origin) =>
+        string.Equals(name, openName, StringComparison.Ordinal) ? journalNote == origin : OtherHolds(name) && otherLink == origin;
+
+    // Reads the plain notes beside the renamed or moved one again when they have no unsaved text.
+    private Task ReloadBeside(ActionResult result) =>
+        ReloadClean(name => !string.Equals(name, result.Name ?? result.Text, StringComparison.Ordinal));
 
     private async Task AskDelete()
     {
@@ -4960,14 +5015,19 @@ else
             return;
         }
 
-        bool shown = await ShowRelocated(moved, origin);
-        FocusMenuButton();
+        bool shown = await ShowRelocated(moved, name, origin);
+        // A pane swap during the write left the moved note in the other pane: the focus stays where it is.
+        if (!shown || !OtherHolds(moved.Name ?? moved.Text))
+        {
+            FocusMenuButton();
+        }
+
         if (shown)
         {
             ShowStatus($"Moved to {DesktopText.OneLine(moved.Text)}" + PinnedNotSavedSuffix(moved),
                 moved.PinnedNotSaved ? "red" : "accent");
             // Job 806: the move may have changed links in the other pane's note on disk.
-            await ReloadOtherPane();
+            await ReloadBeside(moved);
         }
     }
 
@@ -5600,10 +5660,10 @@ else
     // Runs action as if the other pane were the active one, which stays as it is and keeps the focus.
     private void InOther(Action action)
     {
-        (bool onLayout, bool onEditor) = (focusLayout, focusEditor);
+        (bool onLayout, bool onEditor, bool ifLost) = (focusLayout, focusEditor, focusIfLost);
         Exchange();
         action();
-        (focusLayout, focusEditor) = (onLayout, onEditor);
+        (focusLayout, focusEditor, focusIfLost) = (onLayout, onEditor, ifLost);
         if (split)
         {
             Exchange();
@@ -5634,17 +5694,36 @@ else
         focusPane = true;
     }
 
-    // The deleted or sealed note goes from the pane that shows it. Job 1144: a page or a Mod+click while the write ran may
-    // have moved it into the other pane, or put another note in its place, which stays.
-    private void DropHeld(string name)
+    // The deleted, sealed or locked note goes from the pane that shows it. Job 1144: a page or a Mod+click while the
+    // write ran may have moved it into the other pane, or put another note in its place, which stays.
+    private void DropHeld(string name) => DropHeld(name, split);
+
+    private void DropHeld(string name, bool paned) => KeepingQuestion(name, () =>
     {
         if (string.Equals(name, openName, StringComparison.Ordinal))
         {
-            DropNote(paned: split);
+            DropNote(paned);
         }
         else if (OtherHolds(name))
         {
             InOther(() => DropNote(paned: true));
+        }
+    });
+
+    // Runs a change to the pane of the note changed. A discard question stays, with its request, when the change is to
+    // the other pane and the question is about the active one's note; else it goes with the note, and so does a request
+    // made in that note's pane.
+    private void KeepingQuestion(string changed, Action action)
+    {
+        bool before = questionStays;
+        questionStays = discarding && !pendingOther && !string.Equals(changed, openName, StringComparison.Ordinal);
+        try
+        {
+            action();
+        }
+        finally
+        {
+            questionStays = before;
         }
     }
 
@@ -5740,19 +5819,18 @@ else
             return false;
         }
 
-        if (otherName is { } other && otherLink is null && !NoteExists(other))
+        string? gone = otherName is { } other && otherLink is null && !NoteExists(other) ? other
+            : openName is { } active && journalNote is null && !NoteExists(active) ? active
+            : null;
+        if (gone is null)
         {
-            InOther(() => DropNote(paned: true));
-            return true;
+            return false;
         }
 
-        if (openName is { } active && journalNote is null && !NoteExists(active))
-        {
-            DropNote(paned: true);
-            return true;
-        }
-
-        return false;
+        closeUnasked = true;
+        DropHeld(gone);
+        closeUnasked = false;
+        return true;
     }
 
     // Split view: the quick switcher, whose pick goes into a second pane.
@@ -5911,8 +5989,9 @@ else
     }
 
     // The active pane closes: the other pane is the single one, with its page, its note and its own trail; its editor stays
-    // mounted, unsaved text included, and takes the focus, or the layout does when a page shows. A discard question goes,
-    // as its request went with the pane.
+    // mounted, unsaved text included, and takes the focus, or the layout does when a page shows; after a close nobody asked
+    // for only when nothing else holds the focus. A discard question goes with its request, unless the closed pane was
+    // the other one and the question is about the note of the pane that is left.
     private void CloseActivePane()
     {
         journalNote?.Dispose();
@@ -5930,10 +6009,14 @@ else
         openHeading = null;
         openDecision = null;
         openLine = null;
-        pendingHeading = null;
-        pendingDecision = null;
-        pendingLine = null;
-        pendingStep = null;
+        if (!questionStays)
+        {
+            pendingHeading = null;
+            pendingDecision = null;
+            pendingLine = null;
+            pendingStep = null;
+        }
+
         if (discarding)
         {
             KeepEditing();
@@ -5942,16 +6025,8 @@ else
         ResetAsked(openName);
         focusEditor = openName is not null && page == Page.None;
         focusLayout = !focusEditor;
+        focusIfLost = closeUnasked;
         ShowStatus(string.Empty, string.Empty);
-    }
-
-    // Reads the other pane's plain note again when it has no unsaved text (job 806: a rename changed links in it).
-    private async Task ReloadOtherPane()
-    {
-        if (otherName is not null && !otherSensitive && otherEditor is { } other && !await other.IsDirtyAsync())
-        {
-            await other.ReloadAsync();
-        }
     }
 
     // The one place the split is saved (SplitWatch calls it when the split changed since the last save): the latest
@@ -6123,16 +6198,19 @@ else
             return;
         }
 
+        closeUnasked = true;
         if (other is not null)
         {
-            InOther(() => DropNote(paned: true));
+            DropHeld(other, paned: true);
         }
 
         if (own is not null)
         {
             // This also drops openHeading and pendingHeading: no heading text of the locked note stays here.
-            DropNote(paned);
+            DropHeld(own, paned);
         }
+
+        closeUnasked = false;
 
         ShowStatus($"Locked {DesktopText.OneLine(name)}.", "grey");
     }

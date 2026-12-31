@@ -1274,6 +1274,164 @@ public sealed class SplitPageTests : IDisposable
         Assert.Equal(editor, EditorFocusCount(js, "Beta"));
     }
 
+    // AC-10: a close nobody asked for (the active pane's note deleted outside the app, or locked) leaves the focus
+    // where the user has it, and gives it to the other pane only when it went with the closed one.
+    [Theory]
+    [InlineData("deleted", false)]
+    [InlineData("deleted", true)]
+    [InlineData("locked", false)]
+    [InlineData("locked", true)]
+    public async Task UnaskedClose_FocusMovesOnlyWhenLost(string how, bool lost)
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("Alpha", "# Alpha\n");
+        if (how == "locked")
+        {
+            data.WriteSensitive("Beta", "# Beta\n");
+        }
+        else
+        {
+            data.WriteNote("Beta", "# Beta\n");
+        }
+
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenShownAsync("Alpha");
+        await SplitAsync(cut, js, "Beta");
+        js.FocusLost = lost;
+        int editor = EditorFocusCount(js, "Alpha");
+
+        if (how == "locked")
+        {
+            await cut.InvokeAsync(() => cut.FindComponents<NoteEditor>().Single(e => e.Instance.Name == "Beta").Instance.OnLocked.InvokeAsync());
+        }
+        else
+        {
+            File.Delete(PathOf("Beta"));
+            await data.State!.Refresh();
+        }
+
+        await WaitForSingle(cut);
+        cut.WaitForAssertion(() => Assert.NotEmpty(js.Calls("ContextEditor.focusLost")), Wait);
+        await SettledAsync(cut);
+        Assert.Equal(lost ? editor + 1 : editor, EditorFocusCount(js, "Alpha"));
+    }
+
+    // AC-11: a discard question about the active pane's note stays, with its request, when the other pane's note goes.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OtherNoteGoes_QuestionStays(bool covered)
+    {
+        data.WriteNote("Alpha", "# Alpha\n");
+        data.WriteNote("Beta", "# Beta\n");
+        data.WriteNote("Gamma", "# Gamma\n");
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenShownAsync("Alpha");
+        await SplitAsync(cut, js, "Beta");
+        if (covered)
+        {
+            await ActivateAsync(cut, 0);
+            await ClickAsync(cut, "button.settings-open");
+            await WaitForPanes(cut, 0, "Settings", "Beta");
+            await ActivateAsync(cut, 1);
+        }
+
+        js.EditUnsavable("# Beta\n\nUnsaved\n");
+        await cut.InvokeAsync(() => PageOf(js, "Beta").OnDirty(true));
+        await cut.InvokeAsync(() => PageOf(js, "Beta").OnLink("[[Gamma]]", false));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog] .question")), Wait);
+
+        File.Delete(PathOf("Alpha"));
+        await data.State!.Refresh();
+
+        if (covered)
+        {
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".note-title")), Wait);
+        }
+        else
+        {
+            await WaitForSingle(cut);
+        }
+
+        Assert.Equal("Discard changes to Beta?", cut.Find("[role=dialog] .question").TextContent);
+
+        await ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("Gamma", Assert.Single(cut.FindComponents<NoteEditor>()).Instance.Name), Wait);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    // AC-10: a page or a Mod+click while a rename or move still writes: the note opens under its new name in the pane
+    // that holds it, and no other note is replaced.
+    [Theory]
+    [InlineData("rename", "beside")]
+    [InlineData("rename", "other")]
+    [InlineData("rename", "replaced")]
+    [InlineData("move", "beside")]
+    [InlineData("move", "other")]
+    [InlineData("move", "replaced")]
+    public async Task OpenedWhileNoteMoves_NewNameInItsPane(string action, string during)
+    {
+        data.WriteNote("Gamma", "# Gamma\n");
+        data.WriteNote("Parent", "# Parent\n");
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Gamma", "Beta", "Alpha");
+        await OpenNoteOnce(cut, "Beta");
+        if (during != "beside")
+        {
+            await ClickAsync(cut, "button.settings-open", mod: true);
+            await WaitForPanes(cut, 1, "Beta", "Settings");
+            await NoteOpener.OpenAsync(cut, "Alpha");
+            await WaitForPanes(cut, 1, "Beta", "Alpha");
+            await ActivateAsync(cut, 0);
+        }
+
+        string field = action == "rename" ? "input.rename-title" : "input.move-parent";
+        string moved = action == "rename" ? "Delta" : "Parent/Beta";
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        await MainTests.ChooseAsync(cut, action);
+        await StaleClick.InputAsync(cut, field, new ChangeEventArgs { Value = action == "rename" ? "Delta" : "Parent" });
+        await SettledAsync(cut);
+        data.Actions!.BeforeWrite = () =>
+        {
+            entered.Set();
+            release.Wait(Wait);
+        };
+        Task confirmed = StaleClick.KeyDownAsync(cut, field, new KeyboardEventArgs { Key = "Enter" });
+        try
+        {
+            Assert.True(entered.Wait(Wait), "waited for the write to start");
+            if (during == "replaced")
+            {
+                await ClickAsync(cut, ".notes-region button.name[title='Gamma']");
+                cut.WaitForAssertion(() => Assert.Equal("Gamma", Panes(cut)[0].GetAttribute("aria-label")), Wait);
+            }
+            else
+            {
+                await ClickAsync(cut, "button.settings-open", mod: true);
+                cut.WaitForAssertion(() => Assert.Equal("Settings", Panes(cut)[1].GetAttribute("aria-label")), Wait);
+            }
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await confirmed.WaitAsync(Wait);
+
+        if (during == "replaced")
+        {
+            await WaitForPanes(cut, 0, "Gamma", "Alpha");
+        }
+        else
+        {
+            await WaitForPanes(cut, 1, moved, "Settings");
+        }
+
+        string[] shown = cut.FindComponents<NoteEditor>().Select(e => e.Instance.Name).Order(StringComparer.Ordinal).ToArray();
+        string[] expected = during switch { "beside" => [moved], "other" => ["Alpha", moved], _ => ["Alpha", "Gamma"] };
+        Assert.Equal(expected.Order(StringComparer.Ordinal), shown);
+        Assert.False(File.Exists(PathOf("Beta")));
+    }
+
     // AC-10: a page or a note opened while a delete or Mark sensitive still writes: only the deleted or sealed note's
     // editor goes, from whichever pane has it by then.
     [Theory]

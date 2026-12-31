@@ -331,6 +331,9 @@ internal sealed class EditorInterop
     public ValueTask<bool> MarkCleanIfAsync(ElementReference element, string markdown) =>
         js.InvokeAsync<bool>("ContextEditor.markCleanIf", element, markdown);
 
+    /// <summary>Whether no element of the page holds the focus, as after the focused one was removed.</summary>
+    public ValueTask<bool> FocusLostAsync() => js.InvokeAsync<bool>("ContextEditor.focusLost");
+
     /// <summary>Puts the cursor in the editor.</summary>
     public ValueTask FocusAsync(ElementReference element) => js.InvokeVoidAsync("ContextEditor.focus", element);
 

@@ -16,12 +16,14 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
   saves its unsaved text first (`KeptUnsaved`; when the save fails `Discard changes to <name>?` asks, and Discard
   closes it through `pendingPaneClose`), then `ShowNote(null)` collapses the split: the pane goes with its page, and
   the other one is the single view with whatever it showed, its note, its page and its own trail. It also takes the
-  keyboard focus: its editor, or the window's layout when a page shows there.
+  keyboard focus: its editor, or the window's layout when a page shows there. After a close nobody asked for (a lock,
+  a note gone outside the app) it takes the focus only when nothing else holds it (`ContextEditor.focusLost`).
 - `ShowNote(null)` while split always closes the active pane instead of showing no note: a delete, a note marked
   sensitive, a lock (`Locked` closes each sensitive pane; an idle sensitive note in either pane locks after its
   text is saved), a journal note that can't be bound again. The survivor keeps its editor, with its unsaved text.
   When a page covers the note that is deleted, locked or gone, the page stays and only the note leaves the pane, with
-  a discard question that waited for it.
+  a discard question that waited for it. A question about the active pane's note stays when only the other pane's note
+  goes (`KeepingQuestion`).
 - A delete and Mark sensitive close the note by its name in whichever pane holds it once they are done (`DropHeld`): a
   page or note opened meanwhile stays.
 - A shown note deleted or renamed outside the app (`OnStateChangedAsync`, `ClosePanesGone`, not while an action
@@ -50,8 +52,9 @@ Cmd+click (Ctrl+click outside macOS) opens in the other one.
   person's mention and a link that creates its note.
 - Focus mode while split keeps both panes and hides the strip and both sidebars; `.layout.focus.split >
   .current-region` is not capped at 72ch.
-- After a rename or move of the active pane's note, the other pane reads its note again when it has no unsaved
-  text, since the link rewrite may have changed it.
+- A rename or move shows the new name in the pane that holds the note by then, so a page or note opened while it ran
+  stays. After it, the other pane reads its note again when it has no unsaved text, since the link rewrite may have
+  changed it.
 
 ## Pages in a pane
 
