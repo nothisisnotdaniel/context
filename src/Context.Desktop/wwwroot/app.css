@@ -1694,6 +1694,11 @@ input[type="password"]:disabled {
     white-space: normal;
 }
 
+/* The choice circle stays level with the first line of a title that wraps. */
+.decision-screen .option-title-group {
+    align-items: flex-start;
+}
+
 /* What was typed for a question that is no longer open. */
 .question-typed dd {
     margin: 0 0 8px;

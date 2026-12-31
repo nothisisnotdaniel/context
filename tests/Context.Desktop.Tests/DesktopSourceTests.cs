@@ -324,7 +324,7 @@ public sealed class DesktopSourceTests
     private const string WrappedTitles = ".decision-screen .decision-title.truncate,.decision-screen .option-name.truncate";
 
     // 1125 AC-7: the build serves the decision screen's stylesheet from the restored package, and no source of the app
-    // holds a copy of it or of the screen's markup: app.css only sets tokens and four small corrections.
+    // holds a copy of it or of the screen's markup: app.css only sets tokens and five small corrections.
     [Fact]
     public void DecisionScreen_ServedFromPackage_NotCopied()
     {
@@ -341,7 +341,7 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             [
                 ".decision-screen", ".decision-screen h2", ".decision-screen .input,.decision-screen .textarea",
-                ".decision-screen .option-card", WrappedTitles,
+                ".decision-screen .option-card", WrappedTitles, ".decision-screen .option-title-group",
             ],
             CssRules(Read(root, "src/Context.Desktop/wwwroot/app.css"))
                 .Where(r => r.Selector.Contains(".decision-screen", StringComparison.Ordinal))
@@ -363,6 +363,10 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"white-space:\s*normal;", body);
         Assert.Matches(@"overflow:\s*visible;", body);
         Assert.Matches(@"overflow-wrap:\s*anywhere;", body);
+        string group = Assert.Single(
+            CssRules(Read(RepoFiles.Root(), "src/Context.Desktop/wwwroot/app.css")),
+            r => r.Selector.Trim() == ".decision-screen .option-title-group").Body;
+        Assert.Matches(@"align-items:\s*flex-start;", group);
     }
 
     // 1125 AC-17: every colour token of the package's stylesheet, and the shadows made of one, is set on the screen from

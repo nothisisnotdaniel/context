@@ -376,17 +376,17 @@ when that fails the page doesn't open and the red line shows. `Close` and Back (
 Decisions page with its tag, and `Show in note` opens the note at the question. The screen itself is Verdict's
 `DecisionScreen` from the package `Verdict.DecisionUi` (record 750; its `decision.css` is linked before `app.css`, which
 sets every colour token of it on `.decision-screen` from Context's theme variables and lets the question and the option
-titles wrap, which the package cuts to one line); Context copies none of it. The host passes every note text through
-`OneLine` first, since the package cleans more weakly; an option's `Id` is its position, and what is written comes from
-the note's raw text. The page reads the question with `DesktopState.OpenQuestion` (never throws; `QuestionView`): grey
-`Loading…`, `This question is no longer open.` or red `Can't read this question.`, both with what was typed still shown.
-It reloads on every state change: the choice and the typed texts stay while the question and its options are the same
-(whole texts, also past the length shown), else the new ones show, the choice goes and a line says so. `Decide`,
-`No longer needed` and `Add option` go through `DesktopActions.DecideQuestion` and `AddQuestionOption`, which write only
-when the note still has the bytes the page read, keep the previous ones as a history version and say in red on the page
-why nothing was written (what is written: [tags.md](tags.md), Open questions). After a decision `Main` shows the
-Decisions page with `Question <label> is decided.`; after every write a pane that shows the note, without unsaved text,
-reads it again.
+titles wrap, which the package cuts to one line, with the choice circle at the first line); Context copies none of it.
+The host passes every note text through `OneLine` first, since the package cleans more weakly; an option's `Id` is its
+position, and what is written comes from the note's raw text. The page reads the question with
+`DesktopState.OpenQuestion` (never throws; `QuestionView`): grey `Loading…`, `This question is no longer open.` or red
+`Can't read this question.`, both with what was typed still shown. It reloads on every state change: the choice and the
+typed texts stay while the question and its options are the same (whole texts, also past the length shown), else the new
+ones show, the choice goes and a line says so. `Decide`, `No longer needed` and `Add option` go through
+`DesktopActions.DecideQuestion` and `AddQuestionOption`, which write only when the note still has the bytes the page
+read, keep the previous ones as a history version and say in red on the page why nothing was written (what is written:
+[tags.md](tags.md), Open questions). After a decision `Main` shows the Decisions page with `Question <label> is
+decided.`; after every write a pane that shows the note, without unsaved text, reads it again.
 `SimilarPanel` (job 268, `/similar`; `Main`'s `similarShown`, after `DecisionsPanel`) has the heading `Similar notes`
 and `Close`, and lists `DesktopState.Similar()` (under `indexGate`, never throws): per pair two `note-button`s
 (`OnOpen`), the grey `span.reason` (`same title`, `similar title`, `<n>% same text` rounded down, joined by `, `) and
