@@ -42,6 +42,19 @@ internal sealed partial class JournalDirectory
             public long Limit { get; init; }
         }
 
+        // What reopening a named recovery file showed: its bytes, something else (or nothing any more), or no answer.
+        private enum RecoveryCheck
+        {
+            Verified,
+            Different,
+            NotChecked,
+        }
+
+        /// <summary>
+        /// The largest recovery file found on disk that is read to check it (job 1148). A larger one is only listed.
+        /// </summary>
+        internal const long MaxCheckedRecoveryBytes = 64L * 1024 * 1024;
+
         // Only a failed relocation can leave an ordinary destination note or kept version
         // belonging to this source. Keep its relative name and proof of the published bytes.
         private sealed record RetainedPublication(string RelativePath, string FolderId, string FileId, string Hash);
@@ -57,6 +70,8 @@ internal sealed partial class JournalDirectory
         // Copies of what a read entry held after it changed through a handle held elsewhere. They are reported, but never
         // stand in for the entry's original, so rollback still keeps the captured original bytes beside them.
         private readonly Dictionary<string, RecoveryLocation> changedCopies = new(StringComparer.Ordinal);
+        // Paths of recovery files this edit left on disk whose check could not be done.
+        private readonly HashSet<string> notChecked = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Observation> entries = new(StringComparer.Ordinal);
         private readonly Dictionary<FileId, SafeFileHandle> witnesses = [];
         private readonly HashSet<string> absent = new(StringComparer.Ordinal);
@@ -696,6 +711,8 @@ internal sealed partial class JournalDirectory
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
+                    // The copy may have been written before its check failed. Rollback drops the path when it is gone.
+                    AddNotChecked(folder, leaf);
                     return null;
                 }
             }
@@ -703,8 +720,9 @@ internal sealed partial class JournalDirectory
 
         // Resolve the containing directory, then reopen the reported name there. A retained
         // handle can still be readable even when its former name cannot be used for recovery.
+        // With report, a file whose check could not be done is remembered in notChecked.
         private RecoveryLocation? NamedLocation(string key, SafeFileHandle folder, string name, bool directory,
-            SafeFileHandle original, string? hash, long limit)
+            SafeFileHandle original, string? hash, long limit, bool report = true)
         {
             try
             {
@@ -716,15 +734,63 @@ internal sealed partial class JournalDirectory
                     Folder = DirectoryId(folder), Item = Identity(original, directory), Directory = directory,
                     Hash = directory ? null : hash ?? CopyAndHash(original, observed), Limit = hash is null ? observed : limit,
                 };
-                return CanReopen(named) ? named : null;
+                RecoveryCheck check = Reopen(named);
+                if (check == RecoveryCheck.NotChecked && report)
+                {
+                    notChecked.Add(named.Path);
+                }
+                return check == RecoveryCheck.Verified ? named : null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                if (report)
+                {
+                    AddNotChecked(folder, name);
+                }
                 return null;
             }
         }
 
-        private bool CanReopen(RecoveryLocation named)
+        private void AddNotChecked(SafeFileHandle folder, string name)
+        {
+            try
+            {
+                notChecked.Add(Path.Combine(CheckedPath(folder, true), name));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // The folder has no path any more, so there is none to name.
+            }
+        }
+
+        // True only when the file system says that nothing has this name; a refused look keeps the path.
+        private static bool IsGone(string path)
+        {
+            try
+            {
+                string parent = Path.GetDirectoryName(path)!;
+                using SafeFileHandle folder = OpenHandle(parent, true, shareDelete: true);
+                if (folder.IsInvalid)
+                {
+                    // Windows gives no handle for a missing folder either; elsewhere that throws.
+                    return OperatingSystem.IsWindows() && !Directory.Exists(parent);
+                }
+                using SafeFileHandle file = OpenHandle(Path.GetFileName(path), false, folder, shareDelete: true);
+                return false;
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        private bool CanReopen(RecoveryLocation named) => Reopen(named) == RecoveryCheck.Verified;
+
+        private RecoveryCheck Reopen(RecoveryLocation named)
         {
             try
             {
@@ -735,14 +801,20 @@ internal sealed partial class JournalDirectory
                 using SafeFileHandle folder = OpenHandle(Path.GetDirectoryName(named.Path)!, true, shareDelete: true);
                 if (DirectoryId(folder) != named.Folder)
                 {
-                    return false;
+                    return RecoveryCheck.Different;
                 }
                 using SafeFileHandle current = OpenHandle(Path.GetFileName(named.Path), named.Directory, folder, shareDelete: true);
-                return Identity(current, named.Directory) == named.Item && (named.Directory || CopyAndHash(current, named.Limit) == named.Hash);
+                return Identity(current, named.Directory) == named.Item && (named.Directory || CopyAndHash(current, named.Limit) == named.Hash)
+                    ? RecoveryCheck.Verified : RecoveryCheck.Different;
+            }
+            catch (Exception e) when (e is FileNotFoundException or FileTooLargeException)
+            {
+                // Gone, or grown past what was verified.
+                return RecoveryCheck.Different;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                return false;
+                return RecoveryCheck.NotChecked;
             }
         }
 
@@ -910,26 +982,26 @@ internal sealed partial class JournalDirectory
         internal enum ConversionOutcome { Sealed, PlainHistoryLeft, Restored }
 
         internal ConversionOutcome FinishConversion(NoteInfo note, IReadOnlyList<string> versions, Action? beforeHistoryCleanup,
-            out IReadOnlyList<string> recoveryFiles)
+            out IReadOnlyList<string> recoveryFiles, out IReadOnlyList<string> notCheckedFiles)
         {
             try
             {
-                return RetirePlaintext(note, versions, beforeHistoryCleanup, out recoveryFiles)
+                return RetirePlaintext(note, versions, beforeHistoryCleanup, out recoveryFiles, out notCheckedFiles)
                     ? ConversionOutcome.Sealed : ConversionOutcome.PlainHistoryLeft;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 Rollback();
-                recoveryFiles = [];
+                recoveryFiles = notCheckedFiles = [];
                 return ConversionOutcome.Restored;
             }
         }
 
         private bool RetirePlaintext(NoteInfo note, IReadOnlyList<string> versions, Action? beforeHistoryCleanup,
-            out IReadOnlyList<string> recoveryFiles)
+            out IReadOnlyList<string> recoveryFiles, out IReadOnlyList<string> notCheckedFiles)
         {
             string notePath = note.Path;
-            recoveryFiles = [];
+            recoveryFiles = notCheckedFiles = [];
             historyPath = Key(NoteHistory.FolderFor(notePath));
             if (entries.ContainsKey(historyPath))
             {
@@ -991,9 +1063,10 @@ internal sealed partial class JournalDirectory
             ReleaseChanges();
             absent.Remove(historyPath);
             absent.Remove(Path.GetDirectoryName(historyPath)!);
-            List<string> readable = [];
-            clean &= InventoryRecovery(historyPath, conversion: true, readable);
+            List<string> readable = [], refused = [];
+            clean &= InventoryRecovery(historyPath, conversion: true, readable, refused);
             recoveryFiles = readable;
+            notCheckedFiles = refused;
             return clean;
 
             void VerifyPublication()
@@ -1020,7 +1093,8 @@ internal sealed partial class JournalDirectory
 
         // Earlier releases used anonymous temporary names. They cannot be attributed
         // with certainty, so leave them in place and surface unconfirmed cleanup.
-        private bool InventoryRecovery(string history, bool conversion, List<string> readable)
+        // A file found but not checked goes into refused, never into readable.
+        private bool InventoryRecovery(string history, bool conversion, List<string> readable, List<string> refused)
         {
             string level = Path.GetDirectoryName(Path.GetDirectoryName(history)!)!;
             string prefix = RecoveryPrefix(history);
@@ -1042,7 +1116,7 @@ internal sealed partial class JournalDirectory
                                 bool found;
                                 try
                                 {
-                                    found = CollectRetainedPublication(receipt, readable);
+                                    found = CollectRetainedPublication(receipt, readable, refused);
                                 }
                                 catch (FileNotFoundException)
                                 {
@@ -1076,7 +1150,7 @@ internal sealed partial class JournalDirectory
                     clean = false;
                     using SafeFileHandle folder = OpenEntry(key, true);
                     RecoveryFolder ??= VerifiedFolder(folder);
-                    readable.AddRange(ReadableRecovery(folder, key, names));
+                    readable.AddRange(ReadableRecovery(folder, key, names, refused));
                 }
                 catch (Exception e) when (conversion && e is IOException or UnauthorizedAccessException)
                 {
@@ -1088,7 +1162,8 @@ internal sealed partial class JournalDirectory
                             CheckAvailable(key);
                             RecoveryFolder ??= VerifiedFolder(historyFolder);
                             using SafeFileHandle held = ReopenFolder(historyFolder, enumerate: true);
-                            readable.AddRange(ReadableRecovery(held, key, source.ListDirectory(held, key, strict: true).Files.Where(MatchesRecovery)));
+                            readable.AddRange(ReadableRecovery(held, key,
+                                source.ListDirectory(held, key, strict: true).Files.Where(MatchesRecovery), refused));
                         }
                         catch (Exception unavailable) when (unavailable is IOException or UnauthorizedAccessException)
                         {
@@ -1148,14 +1223,15 @@ internal sealed partial class JournalDirectory
                 // Without a record, retire the verified duplicate if the source is independently readable.
                 string from = key == Key(target) ? originalPath : Key(Path.Combine(NoteHistory.FolderFor(originalPath), Path.GetFileName(key)));
                 if (recoveryLocations.TryGetValue(from, out RecoveryLocation? original) && CanReopen(original)
-                    && NamedLocation(key, created.Parent, Path.GetFileName(key), false, created.Handle, hash, NoteHistory.MaxVersionBytes) is not null)
+                    && NamedLocation(key, created.Parent, Path.GetFileName(key), false, created.Handle, hash, NoteHistory.MaxVersionBytes,
+                        report: false) is not null)
                 {
                     created.RollbackChecked();
                 }
             }
         }
 
-        private bool CollectRetainedPublication(string receipt, List<string> readable)
+        private bool CollectRetainedPublication(string receipt, List<string> readable, List<string> refused)
         {
             // A record is advisory. Only report a regular file reached from this bound root
             // whose parent, file identity and bytes match what the operation left there.
@@ -1173,40 +1249,65 @@ internal sealed partial class JournalDirectory
                 return false;
             }
             string leaf = Path.GetFileName(key);
-            CheckAvailable(key);
-            using SafeFileHandle file = OpenHandle(leaf, false, folder, shareDelete: true);
-            if (Identity(file, false).ToString() != known.FileId || CopyAndHash(file, NoteHistory.MaxVersionBytes) != known.Hash)
+            try
             {
-                return false;
+                CheckAvailable(key);
+                using SafeFileHandle file = OpenHandle(leaf, false, folder, shareDelete: true);
+                if (Identity(file, false).ToString() != known.FileId || CopyAndHash(file, NoteHistory.MaxVersionBytes) != known.Hash)
+                {
+                    return false;
+                }
+                CollectVerifiedFile(readable, key, folder, file, known.Hash, NoteHistory.MaxVersionBytes);
+                return true;
             }
-            CollectVerifiedFile(readable, key, folder, file, known.Hash, NoteHistory.MaxVersionBytes);
-            return true;
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException
+                && e is not (FileNotFoundException or FileTooLargeException))
+            {
+                refused.Add(Path.Combine(CheckedPath(folder, true), leaf));
+                throw;
+            }
         }
 
         private void CollectVerifiedFile(List<string> readable, string key, SafeFileHandle folder, SafeFileHandle file, string hash, long limit)
         {
-            RecoveryLocation location = NamedLocation(key, folder, Path.GetFileName(key), false, file, hash, limit) ?? throw Ineligible();
+            RecoveryLocation location = NamedLocation(key, folder, Path.GetFileName(key), false, file, hash, limit, report: false)
+                ?? throw Ineligible();
             readable.Add(location.Path);
         }
 
-        private IReadOnlyList<string> ReadableRecovery(SafeFileHandle folder, string key, IEnumerable<string> names)
+        private IReadOnlyList<string> ReadableRecovery(SafeFileHandle folder, string key, IEnumerable<string> names, List<string> refused)
         {
             List<string> readable = [];
+            string path = CheckedPath(folder, true);
             foreach (string name in names.Order(StringComparer.Ordinal))
             {
                 try
                 {
                     CheckAvailable(Path.Combine(key, name));
                     using SafeFileHandle file = OpenHandle(name, false, folder, shareDelete: true);
+                    // Off Windows a file that can't be opened gives an invalid handle, whose length throws no
+                    // IOException; the identity does.
+                    _ = Identity(file, false);
                     // A last-resort copy of an attachment added by hand can exceed every kind limit; it is read within
-                    // the length it has now, and a change during the read fails the check.
+                    // the length it has now, up to one fixed limit, and a change during the read fails the check.
                     long length = RandomAccess.GetLength(file);
+                    if (length > MaxCheckedRecoveryBytes)
+                    {
+                        refused.Add(Path.Combine(path, name));
+                        continue;
+                    }
+                    source.BeforeRecoveryRead?.Invoke(Path.Combine(key, name));
                     string hash = CopyAndHash(file, length);
                     CollectVerifiedFile(readable, Path.Combine(key, name), folder, file, hash, length);
                 }
+                catch (FileNotFoundException)
+                {
+                    // Gone since the folder was listed.
+                }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
-                    // An unverified file can prevent cleanup, but is never offered for recovery.
+                    // An unverified file prevents cleanup; it is listed as not checked, never as readable.
+                    refused.Add(Path.Combine(path, name));
                 }
             }
             return readable;
@@ -1214,10 +1315,11 @@ internal sealed partial class JournalDirectory
 
         public override void RequireResolvedHistory(string folder)
         {
-            List<string> readable = [];
-            if (!InventoryRecovery(Key(folder), conversion: false, readable))
+            List<string> readable = [], refused = [];
+            if (!InventoryRecovery(Key(folder), conversion: false, readable, refused))
             {
-                throw new RecoveryFailure(readable.Count == 0 && RecoveryFolder is { } path ? [path] : readable, earlierHistory: true);
+                throw new RecoveryFailure(readable.Count + refused.Count == 0 && RecoveryFolder is { } path ? [path] : readable,
+                    earlierHistory: true, notChecked: refused);
             }
         }
 
@@ -1238,13 +1340,17 @@ internal sealed partial class JournalDirectory
         {
             internal IReadOnlyList<string> Locations { get; }
             internal bool EarlierHistory { get; }
-            // Some location is a copy of what a file held after it changed, so it may differ from the original.
-            internal bool Changed { get; }
-            internal RecoveryFailure(IReadOnlyList<string> locations, bool earlierHistory = false, bool changed = false)
+            // Those locations that are a copy of what a file held after it changed, so they may differ from the original.
+            internal IReadOnlyList<string> Changed { get; }
+            // Files left on disk whose check could not be done; none of them is in Locations.
+            internal IReadOnlyList<string> NotChecked { get; }
+            internal RecoveryFailure(IReadOnlyList<string> locations, bool earlierHistory = false,
+                IReadOnlyList<string>? changed = null, IReadOnlyList<string>? notChecked = null)
             {
                 Locations = locations;
                 EarlierHistory = earlierHistory;
-                Changed = changed;
+                Changed = changed ?? [];
+                NotChecked = notChecked ?? [];
             }
         }
 
@@ -1301,9 +1407,29 @@ internal sealed partial class JournalDirectory
             changes.Clear();
             if (incomplete)
             {
-                RecoveryLocation[] changed = changedCopies.Values.Where(CanReopen).ToArray();
-                throw new RecoveryFailure(recoveryLocations.Values.Where(CanReopen).Concat(changed).Select(file => file.Path)
-                    .Distinct(StringComparer.Ordinal).ToArray(), changed: changed.Length > 0);
+                string[] changed = Reopened(changedCopies.Values);
+                string[] verified = Reopened(recoveryLocations.Values).Concat(changed).Distinct(StringComparer.Ordinal).ToArray();
+                throw new RecoveryFailure(verified, changed: changed,
+                    notChecked: notChecked.Where(path => !IsGone(path)).Except(verified, StringComparer.Ordinal).ToArray());
+            }
+
+            // The paths that still hold what was verified; one whose check can't be repeated is remembered as not checked.
+            string[] Reopened(IEnumerable<RecoveryLocation> locations)
+            {
+                List<string> reopened = [];
+                foreach (RecoveryLocation location in locations)
+                {
+                    RecoveryCheck check = Reopen(location);
+                    if (check == RecoveryCheck.Verified)
+                    {
+                        reopened.Add(location.Path);
+                    }
+                    else if (check == RecoveryCheck.NotChecked)
+                    {
+                        notChecked.Add(location.Path);
+                    }
+                }
+                return reopened.ToArray();
             }
 
             void CheckOriginals()
@@ -1312,10 +1438,12 @@ internal sealed partial class JournalDirectory
                 originalRoot = true;
                 foreach ((string path, Original kept) in originals)
                 {
+                    bool opened = false;
                     try
                     {
                         using SafeFileHandle parent = OpenEntry(Path.GetDirectoryName(path)!, true);
                         using SafeFileHandle file = OpenEntry(path, false);
+                        opened = true;
                         RecoveryLocation original = NamedLocation(path, parent, Path.GetFileName(path), false, file,
                             kept.Expected.Hash, kept.Expected.Limit) ?? throw Ineligible();
                         if (recoveryLocations.TryGetValue(path, out RecoveryLocation? earlier) && earlier.Key != path)
@@ -1327,9 +1455,21 @@ internal sealed partial class JournalDirectory
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
                         incomplete = true;
-                        if (recoveryLocations.TryGetValue(path, out RecoveryLocation? existing) && CanReopen(existing))
+                        if (!opened && e is not FileNotFoundException)
                         {
-                            continue;
+                            AddNotChecked(source.original, Path.GetRelativePath(source.root, path));
+                        }
+                        if (recoveryLocations.TryGetValue(path, out RecoveryLocation? existing))
+                        {
+                            RecoveryCheck check = Reopen(existing);
+                            if (check == RecoveryCheck.Verified)
+                            {
+                                continue;
+                            }
+                            if (check == RecoveryCheck.NotChecked)
+                            {
+                                notChecked.Add(existing.Path);
+                            }
                         }
                         recoveryLocations.Remove(path);
                         if (!HasSealedFallback(path))

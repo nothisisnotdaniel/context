@@ -761,9 +761,10 @@ public sealed class MainTests : IDisposable
     }
 
     // PR #7 review: when Delete can't capture what it would remove (here a kept version is larger than
-    // NoteHistory.MaxVersionBytes), the confirmed dialog deletes nothing and shows the red line.
+    // NoteHistory.MaxVersionBytes), nothing is asked or deleted and the red line shows at once (1148
+    // AC-5, AC-15).
     [Fact]
-    public async Task Delete_CaptureFails_ConfirmDeletesNothing()
+    public async Task Delete_CaptureFails_ShowsItAtOnceAndDeletesNothing()
     {
         data.WriteNote("Plan", "# Plan\n");
         string path = Path.Combine(data.Root, "Plan.md");
@@ -777,11 +778,8 @@ public sealed class MainTests : IDisposable
         await Open(cut, js, "Plan");
 
         await ChooseAsync(cut, "delete");
-        cut.WaitForAssertion(() => Assert.Equal("Delete Plan? This can't be undone.", cut.Find("[role=dialog] .question").TextContent), Wait);
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
-        cut.WaitForAssertion(() => Assert.Equal("Can't delete Plan.", cut.Find(".main-status").TextContent), Wait);
-        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        cut.WaitForAssertion(() => Assert.Equal(DesktopActions.DeleteCaptureFailedText("Plan"), cut.Find(".main-status.red").TextContent), Wait);
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.Equal(text, File.ReadAllText(path));
         Assert.True(Directory.Exists(NoteHistory.FolderFor(path)));
@@ -791,9 +789,9 @@ public sealed class MainTests : IDisposable
     }
 
     // PR #7 review: a capture that fails with an exception other than an I/O one (here InvalidOperationException from
-    // the capture seam) also captures nothing, so the confirmed dialog deletes nothing and shows the red line.
+    // the capture seam) also captures nothing, so nothing is asked or deleted and the red line shows at once.
     [Fact]
-    public async Task Delete_CaptureFailsWithNonIoException_ConfirmDeletesNothing()
+    public async Task Delete_CaptureFailsWithNonIoException_ShowsItAtOnceAndDeletesNothing()
     {
         data.WriteNote("Plan", "# Plan\n");
         string path = Path.Combine(data.Root, "Plan.md");
@@ -809,13 +807,9 @@ public sealed class MainTests : IDisposable
         };
 
         await ChooseAsync(cut, "delete");
-        cut.WaitForAssertion(() => Assert.Equal("Delete Plan? This can't be undone.", cut.Find("[role=dialog] .question").TextContent), Wait);
-        Assert.True(thrown);
-        data.State.BeforeCaptureDelete = null;
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
-        cut.WaitForAssertion(() => Assert.Equal("Can't delete Plan.", cut.Find(".main-status").TextContent), Wait);
-        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        cut.WaitForAssertion(() => Assert.Equal(DesktopActions.DeleteCaptureFailedText("Plan"), cut.Find(".main-status.red").TextContent), Wait);
+        Assert.True(thrown);
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.Equal(text, File.ReadAllText(path));
         Assert.Contains(data.State.Snapshot!.Notes, n => n.Name == "Plan");

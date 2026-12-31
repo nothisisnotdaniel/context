@@ -1,29 +1,65 @@
-@if (Paths is { Count: > 0 })
+@* The paths of one recovery warning (job 756), each in a field to select and copy. A path that is not one plain line shows
+   as a JSON string with help on how to read it. Job 1148: marks for a file that was not checked and for one that may
+   differ from the original; help and marks stay outside the label, so it names only the field. *@
+@if (Any(Paths))
 {
+    string[] all = [.. Paths.Verified, .. Paths.NotChecked];
+    HashSet<string> changed = new(Paths.Changed, StringComparer.Ordinal);
     <details class="recovery-paths">
-        <summary id="@SummaryId">Recovery paths</summary>
-        @for (int i = 0; i < Paths.Count; i++)
+        <summary id="@SummaryIdOf(Id)">Recovery paths</summary>
+        @for (int i = 0; i < all.Length; i++)
         {
-            string path = Paths[i];
+            string path = all[i];
             int number = i + 1;
-            @if (DesktopText.OneLine(path) == path)
+            bool literal = RecoveryPathList.IsLiteral(path);
+            string? mark = i >= Paths.Verified.Count ? NotCheckedText : changed.Contains(path) ? ChangedText : null;
+            string markId = $"recovery-mark-{Id}-{number}";
+            string helpId = $"recovery-help-{Id}-{number}";
+            string described = string.Join(' ', new[] { mark is null ? null : markId, literal ? null : helpId }.OfType<string>());
+            string? describedBy = described.Length > 0 ? described : null;
+            @if (literal)
             {
-                <input type="text" readonly aria-label="@($"Recovery path {number} of {Paths.Count}")" value="@path" />
+                <input type="text" readonly aria-label="@($"Recovery path {number} of {all.Length}")" aria-describedby="@describedBy" value="@path" />
             }
             else
             {
-                <label>Recovery path @number of @Paths.Count, with special characters (JSON string)
-                    <input type="text" readonly value="@System.Text.Json.JsonSerializer.Serialize(path)" />
+                <label>Recovery path @number of @all.Length, with special characters (JSON string)
+                    <input type="text" readonly aria-describedby="@describedBy" value="@RecoveryPathList.Coded(path)" />
                 </label>
+            }
+            @if (mark is not null)
+            {
+                <p id="@markId" class="recovery-mark">@mark</p>
+            }
+            @if (!literal)
+            {
+                <p id="@helpId" class="recovery-help grey">@HelpText</p>
             }
         }
     </details>
 }
 
 @code {
-    /// <summary>The id of the list's summary, which the recovery warning names in its <c>aria-describedby</c>.</summary>
-    internal const string SummaryId = "recovery-paths-summary";
+    /// <summary>The mark of a file that couldn't be opened or read, or is too large to be read.</summary>
+    internal const string NotCheckedText = "not checked";
+
+    /// <summary>The mark of a verified copy whose bytes changed.</summary>
+    internal const string ChangedText = "may differ from the original";
+
+    /// <summary>How to read a path in coded form.</summary>
+    internal const string HelpText = "How to read this path: leave out the outer quotes. \\\\ is one backslash, \\\" is a quote, "
+        + "\\n is a line break, and \\uXXXX is the character with that Unicode number.";
+
+    /// <summary>The id of the summary in warning <paramref name="id"/>, which its <c>aria-describedby</c> names.</summary>
+    internal static string SummaryIdOf(long id) => $"recovery-paths-summary-{id}";
+
+    /// <summary>Whether there is a path to list.</summary>
+    internal static bool Any(RecoveryPathList paths) => paths.Verified.Count + paths.NotChecked.Count > 0;
+
+    /// <summary>The warning's id; it keeps the element ids of several warnings apart.</summary>
+    [Parameter]
+    public long Id { get; set; }
 
     [Parameter]
-    public IReadOnlyList<string>? Paths { get; set; }
+    public RecoveryPathList Paths { get; set; } = RecoveryPathList.Empty;
 }

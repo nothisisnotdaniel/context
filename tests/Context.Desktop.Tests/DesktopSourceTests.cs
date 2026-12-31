@@ -802,8 +802,8 @@ public sealed class DesktopSourceTests
                 && System.Text.RegularExpressions.Regex.IsMatch(r.Body, @"padding-right:[^;]*--caption-inset"));
     }
 
-    // 489 AC-3: the outline and both sidebars still scroll on their own; the layout keeps its height (job 490: the
-    // columns now hold the two separators and the saved widths).
+    // 489 AC-3: the outline and both sidebars still scroll on their own; the layout takes the height left above the
+    // status bar (job 490: the columns now hold the two separators and the saved widths).
     [Fact]
     public void AppCss_StickyBar_LeavesSidebarsAndLayout()
     {
@@ -815,7 +815,8 @@ public sealed class DesktopSourceTests
         Assert.Contains("overflow-y: auto;", sidebars, StringComparison.Ordinal);
         string layout = Assert.Single(CssRules(css), r => r.Selector == ".layout").Body;
         Assert.Contains("grid-template-columns: 56px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
-        Assert.Contains("height: calc(100% - var(--status-bar-height));", layout, StringComparison.Ordinal);
+        Assert.Contains("flex: 1 1 0;", layout, StringComparison.Ordinal);
+        Assert.Contains("min-height: 0;", layout, StringComparison.Ordinal);
     }
 
     // 489 AC-4: the editor's top scroll margin is the bar height in app.css plus ProseMirror's default 5, and view.js
@@ -1436,7 +1437,8 @@ public sealed class DesktopSourceTests
                 "src/Context.Desktop/JournalDirectory.Edit.cs" =>
                     [("changes.Add(new(() => RemoveAt", 1), ("changes.Add(new(() =>", 1), ("changes.Add(new(Undo,", 1), ("changes.Clear();", 2),
                         ("absent.Add(path);", 1), ("absent.Add(to + child[from.Length..]);", 1), ("absent.Add(from);", 1),
-                        ("readable.Add(location.Path);", 1), ("entries.Clear();", 1), ("absent.Clear();", 1)],
+                        ("readable.Add(location.Path);", 1), ("entries.Clear();", 1), ("absent.Clear();", 1),
+                        ("notChecked.Add(", 4), ("refused.Add(", 3), ("reopened.Add(location.Path);", 1)],
                 "src/Context.Desktop/NoteTrail.cs" => [("entries.Add(name);", 1)],
                 "src/Context.Desktop/CaptionLayout.cs" =>
                     [("hash.Add(", 2), ("holes.Add(hole);", 1), ("rects.Add(new PixelRect(", 1), ("rest.Add((", 3)],

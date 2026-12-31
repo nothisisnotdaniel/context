@@ -83,8 +83,22 @@ Read this before you change note versions, the history panel or `NoteHistory` an
   If rollback retains an ordinary destination note or version, its source owner's private location record
   identifies the publication by its relative path, parent, file identity and content hash on later conversion.
   Done/`PlainHistoryLeft` shows a red status-bar warning with the verified folder and readable recovery paths.
-  The disclosure has selectable paths, each labelled `Recovery path <n> of <count>`. Paths containing control
-  characters use a labeled, reversible JSON string.
+  A recovery warning stays until the user closes it (job 1148, [decision 756](decisions/756-recovery-warnings-stay-until-closed.md)),
+  and Context never deletes a recovery file by itself. Its disclosure `Recovery paths` has selectable paths, each
+  labelled `Recovery path <n> of <count>`. A path that is not one plain line shows as a JSON string (`RecoveryPathList.Coded`)
+  with help on how to read it: hidden and direction characters are `\n` or `\uXXXX` codes, `ü`, `'` and `&` stay readable.
+  `ActionResult` keeps three lists: `RecoveryFiles` (verified), `ChangedFiles` (those of them that hold later bytes: the
+  sentence names them, or points to the mark `may differ from the original` for a coded path, and says to compare
+  before deleting) and `NotCheckedFiles` (the check could not be done: marked `not checked` in the list, never called
+  recovered or readable). A file that was checked and holds something else is in none of them. A recovery file found
+  on disk is read up to 64 MB (`JournalDirectory.Edit.MaxCheckedRecoveryBytes`); a larger one is listed as `not checked`
+  without being read, and the operation that found it still refuses. Copies the running rollback wrote itself have no
+  such limit.
+  Remaining gap in `NoteHistory.Remove`: it checks who owns the name right before it deletes the versions, but no
+  file system offers "delete unless a new owner exists". If another program or a sync creates a note of the same kind
+  and stem in the moment between that check and the last delete, the versions it gets in that moment can be deleted
+  too; its text is never touched. Moving the versions aside first would close the gap, but an interruption would then
+  leave them hidden from their note, so it is not done.
   The user can secure plaintext files
   and keep the `.ctxs` files. During reversible version removal an empty `.<id>.reserved` file keeps that ID
   occupied for other editors until the operation finishes. `MakePlain` (question ends `Its history,

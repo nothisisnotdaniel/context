@@ -1,6 +1,6 @@
 # 756 Recovery warnings stay until closed and stack
 
-Status: accepted
+Status: done
 From: Context #533, 2026-12-31
 
 ## Context

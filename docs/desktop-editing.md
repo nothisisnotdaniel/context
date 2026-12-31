@@ -115,7 +115,7 @@ breadcrumb, `MeetingTodosPanel`, subpages, `SourcesPanel` (so the source key, de
 `PersonPanel`, `ItemPanel` and `LinksPanel` are not rendered; the top bar, the editor with its format bar, the
 rename/subpage/move field, `role=alert` lines and the decision-clash lines stay. `app.css` zeroes every column but the current region's and centres it at
 `72ch` + its padding; `[hidden]` rules for the strip, the sidebars and the status bar let the markup hide them.
-`StatusBarView` gets `Focus` and hides its footer unless the message is a recovery warning or red (its class, or a
+`StatusBarView` gets `Focus` and hides its footer unless a recovery warning is open, the message is red (its class, or a
 line's), or an Undo offer or an undo's result is open (job 1077). The sidebar layout is never changed, so off again
 shows the same widths and collapsed states.
 Esc in the note editor ends it (`NoteEditor.OnEscape`, raised by an Escape keydown on `.note-editor`); the bundle
