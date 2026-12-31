@@ -30,6 +30,7 @@ internal sealed class DesktopFixture : IDisposable
     {
         parent = Path.Combine(Path.GetTempPath(), "context-desktop-" + Guid.NewGuid().ToString("N"));
         Root = Path.Combine(parent, rootName);
+        VerdictFolder = Outside("Verdict");
         Directory.CreateDirectory(parent);
         Bunit = new BunitContext();
         Guard = new CloseGuard(Close);
@@ -45,6 +46,7 @@ internal sealed class DesktopFixture : IDisposable
     {
         parent = other.parent;
         Root = other.Root;
+        VerdictFolder = other.VerdictFolder;
         ownsFolder = false;
         Bunit = new BunitContext();
         Guard = new CloseGuard(Close);
@@ -62,6 +64,12 @@ internal sealed class DesktopFixture : IDisposable
 
     /// <summary>The UTC clock of the state and the feed; tests may change it.</summary>
     public DateTime UtcNow { get; set; } = new(2026, 10, 29, 9, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>
+    /// The fake Verdict folder (job 1136) next to the data folder, never the real one; nothing is there until
+    /// <see cref="VerdictFiles.Make"/>. <c>null</c> leaves the feature out; set it before <see cref="CreateState"/>.
+    /// </summary>
+    public string? VerdictFolder { get; set; }
 
     /// <summary>The changelog the app ships (job 1062); none by default. Set it before the state is created.</summary>
     public ShippedChangelog? Changelog { get; set; }
@@ -517,6 +525,7 @@ internal sealed class DesktopFixture : IDisposable
         {
             Graphs = Graphs,
             ActiveGraph = ActiveGraph,
+            VerdictFolder = VerdictFolder,
             DevOps = devOps,
             DevOpsToken = DevOpsToken,
             Ai = new AiRequests(

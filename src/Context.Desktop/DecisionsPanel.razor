@@ -4,8 +4,9 @@
    every note, or of the notes with a tag (DesktopState.Decisions, jobs 343 and 349), both newest first, each with its
    date, label (Decision 1234, Question ab12-1234), note, people, headline, Copy reference and the other notes that hold
    a copy (Also in); the full paragraph unfolds below. Clicking the label or the headline opens the note at the decision,
-   for a numbered open question its decision page (job 1125); the note button opens the note at the top. It reads only
-   (Copy reference writes the clipboard), and reloads whenever the state changes. Job 804: Main shows it as a page of its
+   for a numbered open question its decision page (job 1125); the note button opens the note at the top. It reads
+   only (Copy reference writes the clipboard), except that a numbered open question can be sent to the app Verdict from
+   its row (VerdictLine, job 1136), and reloads whenever the state changes. Job 804: Main shows it as a page of its
    own in place of the note area (Page.Decisions); Close (the icon-only x of every page, as .page .close sizes it) shows
    the note it was opened over again. *@
 
@@ -14,6 +15,11 @@
         <h2 class="cut" title="@Heading">@Heading</h2>
         <button type="button" class="close" aria-label="Close" title="Close" @onclick="() => OnClose.InvokeAsync()"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
     </div>
+    @if (refused is { } lost && refusedAbove)
+    {
+        @* The row went with the reload (the question was decided, its note is gone), so the refusal shows up here. *@
+        <p class="red verdict-refusal" role="alert">Question @lost.Label: @lost.Text</p>
+    }
     @if (!Valid)
     {
         <p class="red" role="status">Type /decisions [tag].</p>
@@ -45,6 +51,12 @@
                     {
                         <li>
                             @Row(question)
+                            @if (question.Label is string label && standings.TryGetValue(label, out VerdictStanding? standing))
+                            {
+                                <VerdictLine Status="@DesktopText.VerdictStatusText(standing, State.Zone)" CanSend="standing.CanSend"
+                                             Label="@($"Question {label}")" Sending="@sending"
+                                             Refusal="@(!refusedAbove && refused?.Label == label ? refused?.Text : null)" OnSend="() => SendRow(question)" />
+                            }
                             @if (question.Options.Options.Count > 0)
                             {
                                 <ul class="question-options" aria-label="Options">
@@ -99,6 +111,16 @@
     internal const int MaxRows = 100;
 
     private DecisionsView? view;
+
+    // Job 1136: how each numbered question shown stands in Verdict, by its label, and why the last send was refused.
+    private IReadOnlyDictionary<string, VerdictStanding> standings = new Dictionary<string, VerdictStanding>();
+    private (string Label, string Text)? refused;
+    private bool sending;
+
+    // Where the refusal shows is settled once, by the reload right after the send: above the list when that reload has no
+    // row for it. placing is true until then; a later change never moves an already shown refusal up there.
+    private bool placing;
+    private bool refusedAbove;
 
     // The rows whose full text is shown, by note and line.
     private HashSet<(string Note, int Line)> expanded = [];
@@ -234,6 +256,50 @@
         Bar.Show(ok ? $"Copied {text}." : $"Can't copy {text}.", ok ? "grey" : "red");
     }
 
+    // Job 1136: sends the question of the row to Verdict. The row comes from the index, so its note is read first; a
+    // question that is no longer as the row shows it is not sent.
+    private async Task SendRow(Decision question)
+    {
+        if (sending || question.Label is not string label || !DecisionParser.TryParseReference(label, out DecisionRef reference))
+        {
+            return;
+        }
+
+        sending = true;
+        refused = null;
+        placing = false;
+        refusedAbove = false;
+        QuestionView now = await State.OpenQuestion(reference);
+        if (now is not { Note: { } note, Question: { } asked })
+        {
+            refused = (label, now.Kind == QuestionViewKind.Unreadable
+                ? DesktopActions.VerdictNoteUnreadableText
+                : DesktopActions.VerdictQuestionNotOpenText);
+        }
+        else if (note.Name != question.Note || asked.Marker.Text != question.Text
+            || !DecisionAnswer.SameOptions(asked.Options, question.Options))
+        {
+            refused = (label, DesktopActions.VerdictNoteChangedText);
+        }
+        else
+        {
+            ActionResult result = await Actions.SendQuestion(note, now.Prefix, now.Number);
+            refused = result.Kind == ActionKind.Done ? null : (label, DesktopText.OneLine(result.Text));
+        }
+
+        sending = false;
+        if (!Disposed)
+        {
+            placing = refused is not null;
+            await Load();
+        }
+    }
+
+    // Whether a row with this label is in the list with its Verdict line, which then shows the refusal itself.
+    private bool RowShown(string label) =>
+        view is { Kind: not (DecisionsViewKind.IndexUnreadable or DecisionsViewKind.InvalidTag) } shown
+        && standings.ContainsKey(label) && shown.Questions.Take(MaxRows).Any(q => q.Label == label);
+
     private void Toggle((string Note, int Line) key)
     {
         // Shown state only (no data is written): a new set with the row added, or the row removed.
@@ -275,6 +341,9 @@
         // Another tag: its rows are not known yet, so the old ones go.
         loaded = Tag;
         view = null;
+        refused = null;
+        placing = false;
+        refusedAbove = false;
         return Load();
     }
 
@@ -296,9 +365,17 @@
         }
 
         DecisionsView result = await State.Decisions(tag);
+        IReadOnlyDictionary<string, VerdictStanding> inVerdict =
+            await State.VerdictStandings(result.Questions.Take(MaxRows).ToList());
         if (mine == request && string.Equals(tag, Tag, StringComparison.Ordinal))
         {
             view = result;
+            standings = inVerdict;
+            if (placing)
+            {
+                placing = false;
+                refusedAbove = refused is { } last && !RowShown(last.Label);
+            }
         }
     }
 }

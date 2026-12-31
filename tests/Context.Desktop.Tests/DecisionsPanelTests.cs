@@ -1,4 +1,5 @@
 using System.Reflection;
+using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components.Web;
 
@@ -528,15 +529,216 @@ public sealed class DecisionsPanelTests : IDisposable
         Assert.DoesNotContain("\u0007", cut.Markup, StringComparison.Ordinal);
     }
 
-    // AC-9: the panel only reads: it calls no Actions.
+    // AC-9, 1136: the panel only reads, apart from the one call that sends a question to Verdict.
     [Fact]
-    public void Source_CallsNoActions()
+    public void Source_CallsOnlySendQuestion()
     {
         string root = RepoFiles.Root();
         string source = File.ReadAllText(Path.Combine(root, "src", "Context.Desktop", "DecisionsPanel.razor"));
 
-        Assert.DoesNotContain("Actions.", source, StringComparison.Ordinal);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(source, @"\bActions\."));
+        Assert.Contains("Actions.SendQuestion(", source, StringComparison.Ordinal);
         Assert.Contains("State.Decisions(", source, StringComparison.Ordinal);
+    }
+
+    // 1136 AC-1, AC-6: a numbered question's row sends it and then shows its status; one without a number has no button.
+    [Fact]
+    public async Task Send_FromRow_ShowsWaiting()
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        data.WriteNote("Plan", "?d ab12-42 Which *database*,\nfor now?\n\n- SQLite\n  - + small\n\n?d not numbered\n");
+        IRenderedComponent<DecisionsPanel> cut = await Questions(2);
+        Assert.Equal("Send to Verdict: Question 42", Assert.Single(cut.FindAll("button.verdict-send")).GetAttribute("aria-label"));
+        Assert.Empty(cut.Find(".verdict-status[role=status]").TextContent);
+
+        await StaleClick.ClickAsync(cut, "button.verdict-send");
+
+        cut.WaitForAssertion(() => Assert.Equal("Sent, waiting for Verdict", cut.Find(".verdict-status").TextContent), Wait);
+        Assert.Empty(cut.FindAll("button.verdict-send, .verdict-refusal"));
+        Assert.Equal(["context-ab12-42.json"], VerdictFiles.Intake(data.VerdictFolder!));
+    }
+
+    // 1136 AC-6, AC-9: the refusal shows in the row that was sent, and the button stays.
+    [Fact]
+    public async Task Send_FromRow_RefusalInThatRow()
+    {
+        data.WriteNote("Plan", "?d ab12-42 one?\n\n?d ab12-43 two?\n");
+        IRenderedComponent<DecisionsPanel> cut = await Questions(2);
+
+        await StaleClick.ClickAsync(cut, "button.verdict-send[aria-label$='43']");
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            "Open Verdict once, then send again.", cut.Find(".verdict-refusal[role=alert]").TextContent), Wait);
+        Assert.Contains("two?", cut.Find("li:has(.verdict-refusal)").TextContent, StringComparison.Ordinal);
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("button.verdict-send:not([disabled])").Count), Wait);
+        Assert.False(Directory.Exists(data.VerdictFolder));
+    }
+
+    // 1136: a refusal shown in its row does not move above the list when a later change takes the row away.
+    [Fact]
+    public async Task Send_FromRow_RefusalStaysWithItsRow()
+    {
+        data.WriteNote("Plan", "?d ab12-42 one?\n\n?d ab12-43 two?\n");
+        IRenderedComponent<DecisionsPanel> cut = await Questions(2);
+        await StaleClick.ClickAsync(cut, "button.verdict-send[aria-label$='43']");
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Single(cut.FindAll(".question-rows .verdict-refusal"));
+            Assert.Equal(2, cut.FindAll("button.verdict-send:not([disabled])").Count);
+        }, Wait);
+
+        data.WriteNote("Plan", "?d ab12-42 one?\n\n!d ab12-43 two? yes\n");
+        await data.RefreshAsync();
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Single(cut.FindAll(".question-rows > li"));
+            Assert.Empty(cut.FindAll(".verdict-refusal"));
+        }, Wait);
+    }
+
+    // 1136 AC-8: a question that is no longer as the row shows it is not sent.
+    [Theory]
+    [InlineData("?d ab12-42 another?\n", DesktopActions.VerdictNoteChangedText)]
+    [InlineData("?d ab12-42 one?\n- new\n", DesktopActions.VerdictNoteChangedText)]
+    [InlineData("!d ab12-42 one? yes\n", DesktopActions.VerdictQuestionNotOpenText)]
+    public async Task Send_FromRow_ChangedOnDisk_Refused(string now, string text)
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        data.WriteNote("Other", "?d ab12-43 two?\n");
+        data.WriteNote("Plan", "?d ab12-42 one?\n");
+        IRenderedComponent<DecisionsPanel> cut = await Questions(2);
+        data.WriteNote("Plan", now);
+
+        await StaleClick.ClickAsync(cut, "button.verdict-send[aria-label$='42']");
+
+        // The row of a decided question goes with the reload; its refusal then shows above the list, naming it.
+        bool stays = text == DesktopActions.VerdictNoteChangedText;
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(stays ? 2 : 1, cut.FindAll(".question-rows > li").Count);
+            IElement refusal = Assert.Single(cut.FindAll(".verdict-refusal[role=alert]"));
+            Assert.Equal(stays ? text : "Question 42: " + text, refusal.TextContent);
+            Assert.Equal(stays, refusal.Closest(".question-rows") is not null);
+        }, Wait);
+        Assert.Empty(VerdictFiles.Intake(data.VerdictFolder!));
+    }
+
+    // 1136 AC-6, AC-8: the refusal shows too when its question was the only one, so the list is empty after it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Send_FromRow_LastRowGone_RefusalShows(bool decided)
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        data.WriteNote("Plan", "?d ab12-42 one?\n");
+        IRenderedComponent<DecisionsPanel> cut = await Questions(1);
+        if (decided)
+        {
+            data.WriteNote("Plan", "!d ab12-42 one? yes\n");
+        }
+        else
+        {
+            File.Delete(Path.Combine(data.Root, "Plan.md"));
+        }
+
+        await StaleClick.ClickAsync(cut, "button.verdict-send");
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Single(cut.FindAll(".no-questions"));
+            Assert.Equal(
+                "Question 42: " + DesktopActions.VerdictQuestionNotOpenText,
+                Assert.Single(cut.FindAll(".verdict-refusal[role=alert]")).TextContent);
+        }, Wait);
+        Assert.Empty(VerdictFiles.Intake(data.VerdictFolder!));
+    }
+
+    // 1136: after a send with the keyboard the status, which replaces the button, takes the focus; a refused send and
+    // one with the mouse move nothing.
+    [Theory]
+    [InlineData(true, 0, 1)]
+    [InlineData(true, 1, 0)]
+    [InlineData(false, 0, 0)]
+    public async Task Send_FromRow_Focus(bool sent, int clicks, int focused)
+    {
+        if (sent)
+        {
+            VerdictFiles.Make(data.VerdictFolder!);
+        }
+
+        data.WriteNote("Plan", "?d ab12-42 one?\n");
+        IRenderedComponent<DecisionsPanel> cut = await Questions(1);
+
+        await StaleClick.ClickAsync(cut, "button.verdict-send", new MouseEventArgs { Detail = clicks });
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(sent ? "Sent, waiting for Verdict" : string.Empty, cut.Find(".verdict-status").TextContent);
+            Assert.Equal(sent ? 0 : 1, cut.FindAll(".verdict-refusal").Count);
+        }, Wait);
+        await cut.InvokeAsync(() => { });
+        Assert.Equal("-1", cut.Find(".verdict-status").GetAttribute("tabindex"));
+        Assert.Equal(focused, data.JsCalls().Count(i => i.Identifier == "Blazor._internal.domWrapper.focus"));
+    }
+
+    // 1136: the row's grey status is readable on the page in light, dark and Cream (whose middle column has its own
+    // colours).
+    [Theory]
+    [InlineData(":root")]
+    [InlineData(":root[data-theme=\"dark\"]")]
+    [InlineData(":root[data-theme=\"cream\"] .dialog")]
+    public void RowStatus_HasContrast(string theme)
+    {
+        Assert.Contains("color: var(--grey);", ThemeContrastCssTests.Body(".question-rows .verdict-status"), StringComparison.Ordinal);
+        string body = ThemeContrastCssTests.Body(theme);
+        double ratio = ThemeContrastCssTests.Contrast(
+            ThemeContrastCssTests.Var(body, "--grey"), ThemeContrastCssTests.Var(body, "--background"));
+        Assert.True(ratio >= 4.5, theme + " " + ratio);
+    }
+
+    // 1136 AC-3, AC-5, AC-6, AC-12: the row's status text and button for each state; the note's title in the file is
+    // never shown.
+    [Theory]
+    [InlineData("draft", "Draft in Verdict, not sent to anyone yet", false)]
+    [InlineData("open", "Open in Verdict: 1 of 3 verdicts, due 2026-11-05", false)]
+    [InlineData("decided", "Decided in Verdict", false)]
+    [InlineData("superseded", "Decided in Verdict", false)]
+    [InlineData("undecided", "Undecided in Verdict: the deadline passed without a decision", true)]
+    [InlineData("withdrawn", "Withdrawn in Verdict", true)]
+    [InlineData("discarded", "Discarded in Verdict: the draft was never sent", true)]
+    public async Task Row_ShowsStatus(string state, string text, bool canSend)
+    {
+        VerdictFiles.Make(data.VerdictFolder!);
+        VerdictFiles.WriteStatus(data.VerdictFolder!, "r1", state, note: "<b>odd</b>");
+        data.WriteNote("Plan", "?d ab12-42 one?\n");
+
+        IRenderedComponent<DecisionsPanel> cut = await Questions(1);
+
+        Assert.Equal(text, cut.Find(".verdict-status[role=status]").TextContent);
+        Assert.Equal(canSend ? 1 : 0, cut.FindAll("button.verdict-send").Count);
+        Assert.DoesNotContain("odd", cut.Markup, StringComparison.Ordinal);
+    }
+
+    // 1136: without a Verdict folder there is neither a button nor a status.
+    [Fact]
+    public async Task NoVerdictFolder_NoLine()
+    {
+        data.VerdictFolder = null;
+        data.WriteNote("Plan", "?d ab12-42 one?\n");
+
+        IRenderedComponent<DecisionsPanel> cut = await Questions(1);
+
+        Assert.Empty(cut.FindAll(".verdict-line"));
+    }
+
+    // The page with this many open questions, once they are rendered.
+    private async Task<IRenderedComponent<DecisionsPanel>> Questions(int count)
+    {
+        await data.RefreshAsync();
+        IRenderedComponent<DecisionsPanel> cut = Render(string.Empty);
+        cut.WaitForAssertion(() => Assert.Equal(count, cut.FindAll(".question-rows > li").Count), Wait);
+        return cut;
     }
 
     private IRenderedComponent<DecisionsPanel> Render(string tag) =>

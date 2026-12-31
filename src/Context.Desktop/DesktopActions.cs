@@ -949,6 +949,71 @@ internal sealed class DesktopActions
     /// <summary>The refusal of a text the note would read as something else, such as another marker (job 1125).</summary>
     public const string DecisionMisreadText = "The note would read this text as something else. Change it and try again. Nothing was written.";
 
+    /// <summary>The result of a sent question (job 1136).</summary>
+    public const string VerdictSentText = "Sent to Verdict.";
+
+    /// <summary>The refusal while Verdict has no intake folder yet (job 1136).</summary>
+    public const string VerdictNotSetUpText = "Open Verdict once, then send again.";
+
+    /// <summary>The refusal when Verdict's folders are links or open to other accounts (job 1136).</summary>
+    public const string VerdictUnsafeFolderText =
+        "Verdict's folder is a link or open to other accounts on this computer. Nothing was sent.";
+
+    /// <summary>The refusal while Verdict has the question or has decided it (job 1136).</summary>
+    public const string VerdictAlreadyThereText = "Verdict already has this question. Nothing was sent.";
+
+    /// <summary>The failure when <c>verdict-sent.json</c> can't be read (job 1136).</summary>
+    public const string VerdictRecordUnreadableText = $"Can't read {VerdictSent.FileName}. Nothing was sent.";
+
+    /// <summary>The failure when the file can't be written (job 1136).</summary>
+    public const string VerdictWriteFailedText = "Can't write the question into Verdict's folder. Nothing was sent.";
+
+    /// <summary>The refusal for a sealed note (job 1136).</summary>
+    public const string VerdictSealedNoteText = "This note is sensitive, so its questions don't leave Context. Nothing was sent.";
+
+    /// <summary>The refusal for a private note (job 1136).</summary>
+    public const string VerdictPrivateNoteText =
+        "This note is #private, or below a private note, so its questions don't leave Context. Nothing was sent.";
+
+    /// <summary>The refusal when the note is not as it was shown (job 1136).</summary>
+    public const string VerdictNoteChangedText = "The note changed since this page read it. Nothing was sent.";
+
+    /// <summary>The refusal when the note is gone (job 1136).</summary>
+    public const string VerdictNoteGoneText = "The question's note is gone. Nothing was sent.";
+
+    /// <summary>The failure when the note can't be read (job 1136).</summary>
+    public const string VerdictNoteUnreadableText = "Can't read the question's note. Nothing was sent.";
+
+    /// <summary>The refusal when the question was decided or removed meanwhile (job 1136).</summary>
+    public const string VerdictQuestionNotOpenText = "This question is no longer open. Nothing was sent.";
+
+    /// <summary>The refusal when Context itself reads only a part of the options (job 1136).</summary>
+    public const string VerdictCutText = "The options are too many or too long to be read whole. Nothing was sent.";
+
+    /// <summary>The refusal of a question without text (job 1136).</summary>
+    public const string VerdictBlankQuestionText = "The question has no text. Nothing was sent.";
+
+    /// <summary>The refusal of an option, pro or con without text (job 1136).</summary>
+    public const string VerdictBlankOptionText = "An option, pro or con has no text. Nothing was sent.";
+
+    /// <summary>The refusal of too many options (job 1136).</summary>
+    public static readonly string VerdictTooManyOptionsText =
+        $"Verdict takes at most {VerdictIntake.MaxOptions} options. Nothing was sent.";
+
+    /// <summary>The refusal of too many pros or cons (job 1136).</summary>
+    public static readonly string VerdictTooManyPointsText =
+        $"Verdict takes at most {VerdictIntake.MaxPoints} pros and {VerdictIntake.MaxPoints} cons per option. Nothing was sent.";
+
+    /// <summary>The refusal of a pro or con that is too long (job 1136).</summary>
+    public static readonly string VerdictPointTooLongText =
+        $"Verdict takes at most {VerdictIntake.MaxPointLength} characters per pro or con. Nothing was sent.";
+
+    /// <summary>The refusal of a question that is too large as a whole (job 1136).</summary>
+    public const string VerdictTooLargeText = "The question and its options are too long for Verdict. Nothing was sent.";
+
+    /// <summary>The refusal of a note title or question number that Verdict doesn't take (job 1136).</summary>
+    public const string VerdictBadNoteText = "Verdict can't take this note's title or this question's number. Nothing was sent.";
+
     /// <summary>
     /// Job 349: what a save did to the note's decision markers that the user should know, or <c>null</c>: markers left
     /// as typed because no numbers are left (<see cref="DecisionNumbersRanOutText"/>), questions that are decisions again
@@ -1735,10 +1800,11 @@ internal sealed class DesktopActions
     /// <c>null</c> for <see cref="DecisionAnswer.NoLongerNeeded"/>. Changes only the question's paragraph and numbers no
     /// other marker; the previous bytes are kept as a version. When the file is not as the page read it, nothing is
     /// written (Refused/<see cref="ActionReason.Changed"/>); any other refusal is <see cref="ActionReason.Invalid"/>.
+    /// Job 1136: it is refused too while Verdict has the question (<see cref="VerdictStanding.Blocks"/>).
     /// When done, the result holds the note as saved and its name as text.
     /// </summary>
     public Task<ActionResult> DecideQuestion(EditableNote opened, string prefix, int number, int? option, string reason) =>
-        Run(() => AnswerNow(opened, DecisionAnswer.Decide(opened.Text, prefix, number, option, reason), true));
+        Run(() => AnswerNow(opened, prefix, number, DecisionAnswer.Decide(opened.Text, prefix, number, option, reason), true));
 
     /// <summary>
     /// Job 1125: adds an option to that open question (<see cref="DecisionAnswer.AddOption"/>; <paramref name="pros"/>
@@ -1746,7 +1812,18 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> AddQuestionOption(
         EditableNote opened, string prefix, int number, string title, string pros, string cons, string reason) =>
-        Run(() => AnswerNow(opened, DecisionAnswer.AddOption(opened.Text, prefix, number, title, pros, cons, reason), false));
+        Run(() => AnswerNow(
+            opened, prefix, number, DecisionAnswer.AddOption(opened.Text, prefix, number, title, pros, cons, reason), false));
+
+    /// <summary>
+    /// Job 1136 (docs/verdict.md): sends the open question <paramref name="prefix"/>-<paramref name="number"/> of the
+    /// note as the page read it to the app Verdict, as one file in its intake folder
+    /// (<see cref="VerdictIntake.SendToVerdict"/>). The note is read again first, and nothing is written when it changed,
+    /// is gone, sealed, <c>#private</c> or under a private note, when the question is no longer open or doesn't fit
+    /// Verdict's limits, or when Verdict already has it. Each refusal has its own fixed text. The note is never changed.
+    /// </summary>
+    public Task<ActionResult> SendQuestion(EditableNote opened, string prefix, int number) =>
+        Run(() => SendQuestionNow(opened, prefix, number));
 
     /// <summary>
     /// Saves <paramref name="text"/> over the note <paramref name="opened"/> came from through
@@ -5427,7 +5504,8 @@ internal sealed class DesktopActions
     }
 
     // Job 1125: writes the edit of a question into its note, or gives the refusal's text. Never throws.
-    private ActionResult AnswerNow(EditableNote opened, (DecisionAnswerKind Kind, TextEdit? Edit) answer, bool decided)
+    private ActionResult AnswerNow(
+        EditableNote opened, string prefix, int number, (DecisionAnswerKind Kind, TextEdit? Edit) answer, bool decided)
     {
         if (IsSealedPath(opened.Path))
         {
@@ -5453,6 +5531,12 @@ internal sealed class DesktopActions
         if (System.Text.Encoding.UTF8.GetByteCount(text) > MaxNoteBytes)
         {
             return Refused(ActionReason.Invalid, TooLargeText(opened.Name));
+        }
+
+        // Job 1136: Verdict may have got the question, or opened it, since the page was read.
+        if (decided && state.VerdictStandingOf(DecisionParser.Label(prefix, number)) is { Blocks: true } standing)
+        {
+            return Refused(ActionReason.Invalid, $"{DesktopText.VerdictBlockedText(standing)} Nothing was written.");
         }
 
         try
@@ -5483,6 +5567,92 @@ internal sealed class DesktopActions
         {
             return Failed(ActionReason.WriteFailed, NoteWriteFailedText(opened.Name));
         }
+    }
+
+    // Job 1136: every check is made here, on the note as it is on disk now, whatever the page showed.
+    private ActionResult SendQuestionNow(EditableNote opened, string prefix, int number)
+    {
+        if (state.VerdictFolder is not string verdict)
+        {
+            return Refused(ActionReason.Invalid, VerdictNotSetUpText);
+        }
+
+        if (IsSealedPath(opened.Path))
+        {
+            return Refused(ActionReason.Invalid, VerdictSealedNoteText);
+        }
+
+        IReadOnlyList<NoteInfo> listed;
+        IReadOnlyList<NoteInfo> hidden;
+        EditableNote note;
+        try
+        {
+            listed = notes.List();
+            hidden = notes.ListSensitive();
+            if (listed.FirstOrDefault(n => n.Name == opened.Name && n.Path == opened.Path) is not { } found)
+            {
+                return hidden.Any(n => n.Name == opened.Name)
+                    ? Refused(ActionReason.Invalid, VerdictSealedNoteText)
+                    : Refused(ActionReason.Missing, VerdictNoteGoneText);
+            }
+
+            note = notes.ReadForEdit(found);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.Unreadable, VerdictNoteUnreadableText);
+        }
+
+        // A note above it that can't be read counts as private.
+        Func<string, bool> tagged = PrivateText.TaggedInStore(notes, listed);
+        if (PrivateText.IsPrivateNote(note.Text) || PrivateText.IsPrivateName(note.Name, tagged))
+        {
+            return Refused(ActionReason.Invalid, VerdictPrivateNoteText);
+        }
+
+        if (note.Version != opened.Version)
+        {
+            return Refused(ActionReason.Changed, VerdictNoteChangedText);
+        }
+
+        if (DecisionAnswer.Find(note.Text, prefix, number) is not { } question)
+        {
+            return Refused(ActionReason.Invalid, VerdictQuestionNotOpenText);
+        }
+
+        // Links to sealed notes are hidden like those to #private ones: their names don't leave Context either.
+        HashSet<string> closed = hidden.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+        NameLookup names = new(listed.Select(n => n.Name).Concat(closed));
+        string Links(string text) => PrivateText.ReplaceLinks(
+            text, names, name => closed.Contains(name) || PrivateText.IsPrivateName(name, tagged));
+
+        string key = DecisionParser.Label(prefix, number);
+        (VerdictFit fit, byte[]? bytes) = VerdictIntake.Build(
+            question.Asked, MeetingNote.ShownTitle(note.Name), key, question.Options, Links);
+        if (bytes is null)
+        {
+            return Refused(ActionReason.Invalid, fit switch
+            {
+                VerdictFit.Cut => VerdictCutText,
+                VerdictFit.BlankQuestion => VerdictBlankQuestionText,
+                VerdictFit.BlankOption => VerdictBlankOptionText,
+                VerdictFit.TooManyOptions => VerdictTooManyOptionsText,
+                VerdictFit.TooManyPoints => VerdictTooManyPointsText,
+                VerdictFit.PointTooLong => VerdictPointTooLongText,
+                VerdictFit.TooLarge => VerdictTooLargeText,
+                _ => VerdictBadNoteText,
+            });
+        }
+
+        return VerdictIntake.SendToVerdict(verdict, state.VerdictSends, key, bytes, state.UtcNow) switch
+        {
+            VerdictSendKind.Sent => new ActionResult(ActionKind.Done, ActionReason.None, VerdictSentText),
+            VerdictSendKind.NotSetUp => Refused(ActionReason.Missing, VerdictNotSetUpText),
+            VerdictSendKind.UnsafeFolder => Refused(ActionReason.Invalid, VerdictUnsafeFolderText),
+            VerdictSendKind.AlreadyThere => Refused(ActionReason.Exists, VerdictAlreadyThereText),
+            VerdictSendKind.RecordUnreadable => Failed(ActionReason.Unreadable, VerdictRecordUnreadableText),
+            _ => Failed(ActionReason.WriteFailed, VerdictWriteFailedText),
+        };
     }
 
     private ActionResult SaveNoteNow(EditableNote opened, string text, bool auto = false, (string Id, byte[] Bytes)? restore = null)

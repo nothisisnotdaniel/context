@@ -16,6 +16,39 @@ internal static class DesktopText
     public static string OneLine(string raw) => SafeText.Clean(raw).Replace('\n', ' ');
 
     /// <summary>
+    /// How a question stands in Verdict (job 1136), the same on its page and in its row; empty when it was never sent.
+    /// Only fixed words, numbers and the deadline's day in <paramref name="zone"/>.
+    /// </summary>
+    public static string VerdictStatusText(VerdictStanding standing, TimeZoneInfo zone) => standing.Kind switch
+    {
+        VerdictStandingKind.Waiting => "Sent, waiting for Verdict",
+        VerdictStandingKind.Draft => "Draft in Verdict, not sent to anyone yet",
+        VerdictStandingKind.Open => FormattableString.Invariant(
+            $"Open in Verdict: {standing.Given} of {standing.Needed} verdicts{DueText(standing.Due, zone)}"),
+        VerdictStandingKind.Decided => "Decided in Verdict",
+        VerdictStandingKind.Undecided => "Undecided in Verdict: the deadline passed without a decision",
+        VerdictStandingKind.Withdrawn => "Withdrawn in Verdict",
+        VerdictStandingKind.Discarded => "Discarded in Verdict: the draft was never sent",
+        VerdictStandingKind.NoStatus => "No status from Verdict. Check its drafts before sending again.",
+        _ => string.Empty,
+    };
+
+    private static string DueText(DateTimeOffset? due, TimeZoneInfo zone) => due is { } day
+        ? ", due " + TimeZoneInfo.ConvertTime(day, zone).ToString(DateFormat, CultureInfo.InvariantCulture)
+        : ", no due date";
+
+    /// <summary>
+    /// What to do in Verdict before a question can be decided in Context (job 1136); empty when nothing blocks it.
+    /// </summary>
+    public static string VerdictBlockedText(VerdictStanding standing) => standing.Kind switch
+    {
+        VerdictStandingKind.Waiting => "Verdict has this question. Open Verdict to see it there.",
+        VerdictStandingKind.Draft => "Verdict has this question as a draft. Discard the draft in Verdict to decide it here.",
+        VerdictStandingKind.Open => "This question is open in Verdict. Withdraw it in Verdict first to decide it here.",
+        _ => string.Empty,
+    };
+
+    /// <summary>
     /// A note's name for the note editor (job 235): <see cref="OneLine"/>, which already shows every bidi embedding,
     /// override or isolate control (U+202A to U+202E, U+2066 to U+2069, all Format characters) as one
     /// <see cref="SafeText.Placeholder"/>; the bidi check here stays as a second guard, so a name can't reorder the text

@@ -51,6 +51,9 @@ internal sealed record QuestionView
     /// <summary>The question's number.</summary>
     public int Number { get; }
 
+    /// <summary>How it stands in Verdict (job 1136), or <c>null</c> when this app has no Verdict folder.</summary>
+    public VerdictStanding? Standing { get; init; }
+
     /// <summary>The marker's token (<c>ab12-1234</c>), which the editor jumps to.</summary>
     public string Token => DecisionParser.Label(Prefix, Number);
 }
