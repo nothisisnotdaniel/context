@@ -4167,7 +4167,8 @@ public sealed class DesktopSourceTests
             [.. states, "PageState", "PageSlot", "KeepState", "RestoreState"],
             name => Assert.DoesNotMatch($@"\b{name}\b", settings));
         string[] uncounted = Directory.GetFiles(Path.Combine(root, "src", "Context.Desktop"), "*.razor")
-            .Where(f => File.ReadAllText(f) is { } text && text.Contains("role=\"dialog\"", StringComparison.Ordinal)
+            .Where(f => File.ReadAllText(f) is { } text
+                && (text.Contains("role=\"dialog\"", StringComparison.Ordinal) || text.Contains("role=\"alertdialog\"", StringComparison.Ordinal))
                 && !text.Contains("<DialogMark />", StringComparison.Ordinal))
             .Select(f => Path.GetFileName(f)!)
             .Order(StringComparer.Ordinal)

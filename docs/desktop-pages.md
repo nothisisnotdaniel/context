@@ -360,15 +360,17 @@ same read-only (its one `Actions.` call is `SendQuestion`, job 1136), reload and
 Opening a note, `Today` or another page closes it; a new start always begins with it closed (nothing of it is saved).
 Asked again while shown it only changes the tag. `Close` is a Back step (job 1150, *Back and Forward* below), so Forward
 reaches the view again; with no earlier entry no note is open afterwards (`No note open.`), or the note under it shows.
-`Main`'s `RequestOpen(name, heading, decision)` keeps `pendingDecision` through the unsaved-changes dialog and gives the new editor `Decision` (the open note itself jumps through `JumpToDecisionAsync`).
+`Main`'s `RequestOpen(name, heading, decision)` keeps `pendingDecision` through the unsaved-changes dialog and gives
+the new editor `Decision` (the open note itself jumps through `JumpToDecisionAsync`).
 `DecisionPanel` (job 1125, `Page.Decide` with the label in `Main`'s `questionShown`) is the page of one open question.
 The label and the headline of a numbered question on the Decisions page open it (`OnOpenQuestion`,
 `Main.ShowQuestion`); an unnumbered question still opens its note. Unsaved text is saved first (`HeadingsHeld`), and
 when that fails the page doesn't open and the red line shows. `Close` and a decision (`BackToDecisions`) go back to the
 Decisions page with its tag, as a Back step when that is the entry before, and `Show in note` opens the note at the
-question. The screen itself is Verdict's `DecisionScreen` from the package `Verdict.DecisionUi` (record 750; its `decision.css` is linked before `app.css`, which
-sets every colour token of it on `.decision-screen` from Context's theme variables and lets the question and the option
-titles wrap, which the package cuts to one line, with the choice circle at the first line); Context copies none of it.
+question. The screen itself is Verdict's `DecisionScreen` from the package `Verdict.DecisionUi` (record 750; its
+`decision.css` is linked before `app.css`, which sets every colour token of it on `.decision-screen` from Context's
+theme variables and lets the question and the option titles wrap, which the package cuts to one line, with the choice
+circle at the first line); Context copies none of it.
 The host passes every note text through `OneLine` first, since the package cleans more weakly; an option's `Id` is its
 position, and what is written comes from the note's raw text. The page reads the question with
 `DesktopState.OpenQuestion` (never throws; `QuestionView`): grey `Loading…`, `This question is no longer open.` or red
@@ -781,12 +783,16 @@ the same (else `The question changed. This is how it is now; choose again.`); Tr
 there; an appointment the typed note title; the mail digest its rows, without reading mail; the Journal its oldest day.
 The rows themselves are read again. Settings keeps nothing, so no key or token typed there stays. A new page with typed
 text needs a `PageState` of its own; it holds no note text, clips texts to their field, and is never written to disk.
+A question's fields have no limit of their own, so a text there over 10,000 characters comes back cut.
+The mail digest's `MailState` is the object its page works on: a page shown again while a read or an Accept still runs
+shows it running, with the buttons disabled, and renders its result.
 **Scroll places:** an entry has the scroll top of its pane's region (`main.current-region` or the pane), read by
 `KeepPlace` before anything replaces it. `PageComponent` reports `OnShown` once, after the render that shows its first
 load, and `Main` then sets the place once; a page left before that is not scrolled. A note that a page covered gets its
 place back too, also when its editor mounts again (`NoteEditor.ScrollTop`); a note replaced by a note opens at the top.
-**Dialogs:** nothing steps while a dialog is open. `ConfirmDialog` and every other dialog render `DialogMark`, which
-counts itself in `OpenDialogs` until it is disposed; a new dialog component needs one.
+**Dialogs:** nothing steps while a dialog is open, also one that opens while the step still waits. `ConfirmDialog` and
+every other dialog render `DialogMark`, which counts itself in `OpenDialogs` until it is disposed; a new dialog
+component needs one.
 The layout div's `@onmouseup` maps `MouseEventArgs.Button` 3 to Back and 4 to Forward (other buttons render
 nothing); none of them acts while an action runs or the discard, delete or another dialog, the palette or the quick
 switcher is shown. Its `@onmouseup:preventDefault` is set for every button, since Blazor can't prevent per button; a

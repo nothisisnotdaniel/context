@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Components;
 
 namespace Context;
 
@@ -216,18 +217,40 @@ internal sealed class AppointmentState : PageState
     public string Title { get; }
 }
 
-/// <summary>The mail digest's rows as last read, so a step reads no mail; without those accepted or dismissed.</summary>
+/// <summary>
+/// The mail digest's rows as last read, so a step reads no mail; without those accepted or dismissed. The page works on
+/// this object itself, so a page shown again while a read or an Accept still runs sees it run and gets its result.
+/// </summary>
 internal sealed class MailState : PageState
 {
-    public MailState(OutlookStatus? status, IEnumerable<MailSuggestion> suggestions)
+    /// <summary>A read or an Accept ended after its page was left; the page shown now renders again.</summary>
+    public event Action? Ended;
+
+    public OutlookStatus? Status { get; set; }
+
+    public List<MailRow> Rows { get; set; } = [];
+
+    public bool Reading { get; set; }
+
+    public bool Running { get; set; }
+
+    public void End() => Ended?.Invoke();
+}
+
+/// <summary>One shown suggestion of the mail digest and its Accept button.</summary>
+internal sealed class MailRow
+{
+    public MailRow(MailSuggestion suggestion)
     {
-        Status = status;
-        Suggestions = suggestions.ToList();
+        Suggestion = suggestion;
     }
 
-    public OutlookStatus? Status { get; }
+    public MailSuggestion Suggestion { get; }
 
-    public IReadOnlyList<MailSuggestion> Suggestions { get; }
+    public ElementReference AcceptButton { get; set; }
+
+    /// <summary>The type name only, as for <see cref="PageState"/>.</summary>
+    public override string ToString() => nameof(MailRow);
 }
 
 /// <summary>How far back the Journal was loaded.</summary>

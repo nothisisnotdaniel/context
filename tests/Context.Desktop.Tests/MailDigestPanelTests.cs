@@ -68,7 +68,7 @@ public sealed class MailDigestPanelTests : IDisposable
     private static string[] AcceptIds(IRenderedComponent<Main> cut)
     {
         int count = cut.FindAll(".digest-row button.digest-accept").Count;
-        return [.. Enumerable.Range(0, count).Select(i => ElementRefs.Id<MailDigestPanel, Main>(cut, $"rows[{i}].AcceptButton"))];
+        return [.. Enumerable.Range(0, count).Select(i => ElementRefs.Id<MailDigestPanel, Main>(cut, $"mail.Rows[{i}].AcceptButton"))];
     }
 
     private int FocusCalls() =>

@@ -797,11 +797,11 @@ else
     internal static string BriefingReadyText(string name) =>
         $"Today's briefing is ready: {DesktopText.OneLine(name)}. Type /briefing to open it.";
 
-    /// <summary>Applies the theme to the page (job 341); this component mounts no editor through it.</summary>
     /// <summary>The open dialogs, also those a page or panel owns: Back and Forward wait for them (job 1150).</summary>
     [Inject]
     internal OpenDialogs Dialogs { get; set; } = null!;
 
+    /// <summary>Applies the theme to the page (job 341); this component mounts no editor through it.</summary>
     [Inject]
     internal EditorInterop ThemeInterop { get; set; } = null!;
 
@@ -1538,7 +1538,6 @@ else
 
         if (page is not (Page.Decisions or Page.Decide))
         {
-            OpenPage(Page.Decide);
             decisionsShown = null;
         }
 
@@ -3019,7 +3018,7 @@ else
         if (ShownBeside(entry.Shown))
         {
             await KeepPlace(otherView);
-            if (!disposed && ReferenceEquals(from, view) && ShownBeside(entry.Shown))
+            if (!disposed && ReferenceEquals(from, view) && !Dialogs.Any && ShownBeside(entry.Shown))
             {
                 await StepBeside(entry);
             }
@@ -3031,8 +3030,13 @@ else
         {
             if (await KeptUnsaved())
             {
-                AskToDiscard();
-                pendingStep = target;
+                // A dialog opened during the save stays on its own; the step is dropped.
+                if (!Dialogs.Any)
+                {
+                    AskToDiscard();
+                    pendingStep = target;
+                }
+
                 return;
             }
         }
@@ -3041,7 +3045,8 @@ else
             await KeepPlace(from);
         }
 
-        if (!disposed && ReferenceEquals(from, view) && !StepBlocked)
+        // A dialog can have opened while the place was read or the note saved.
+        if (!disposed && ReferenceEquals(from, view) && !StepBlocked && !Dialogs.Any)
         {
             ShowStatus(string.Empty, string.Empty);
             ShowStep(target);
@@ -5777,7 +5782,6 @@ else
     }
 
     // Runs a page's own click in its pane, which becomes the active one first.
-
     private Task In(PaneView pane, Func<Task> action) => Enter(pane) ? action() : Task.CompletedTask;
 
     private bool Enter(PaneView pane)

@@ -361,6 +361,98 @@ public sealed class PageHistoryTests : IDisposable
         Assert.Equal(calls, data.Outlook.MailCalls);
     }
 
+    // AC-6: back on the digest while a read or an Accept still runs, the page shows it running and gets its result, so
+    // no read is lost and no row is accepted twice.
+    [Fact]
+    public async Task MailDigest_LeftWhileRunning_GetsTheResult()
+    {
+        SettingsStore store = new SettingsStore(data.Root);
+        store.SaveOutlook(true);
+        store.SaveMailDigest(true);
+        data.OutlookTimeout = TimeSpan.FromMinutes(5);
+        DateTime received = data.UtcNow.AddDays(-1);
+        data.Outlook.Mails.Add(new MailMessage("One", "Anna", received, "IPM.Note", "Please send it."));
+        data.Outlook.Mails.Add(new MailMessage("Two", "Bob", received.AddHours(-1), "IPM.Note", "Please call me."));
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha");
+        await data.State!.OutlookSettled().WaitAsync(Wait);
+        await OpenPageAsync(cut, "/digest");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("button.read-mail:not([disabled])")), Wait);
+
+        data.Outlook.Block();
+        Task read = ClickAsync(cut, "button.read-mail");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".mail-digest-reading")), Wait);
+        await OpenNote(cut, js, "Beta");
+        await StepAsync(cut, Back, -1, ".mail-digest-panel");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".mail-digest-reading")), Wait);
+        data.Outlook.Release();
+        await read.WaitAsync(Wait);
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".digest-row").Count), Wait);
+        Assert.Equal(1, data.Outlook.MailCalls);
+
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        int writes = 0;
+        data.Actions!.BeforeWrite = () =>
+        {
+            Interlocked.Increment(ref writes);
+            Assert.True(release.Wait(Wait));
+        };
+        Task accept = ClickAsync(cut, "button.digest-accept");
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("button.digest-accept[disabled]").Count), Wait);
+        await StepAsync(cut, Forward, -1, "Beta");
+        await StepAsync(cut, Back, -1, ".mail-digest-panel");
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("button.digest-accept[disabled]").Count), Wait);
+        release.Set();
+        await accept.WaitAsync(Wait);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("button.digest-accept:not([disabled])")), Wait);
+        Assert.Equal(1, Volatile.Read(ref writes));
+    }
+
+    // AC-16: a dialog opened while a step still reads the scroll place stops the step, also one to the other pane.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DialogOpenedDuringAStep_StopsIt(bool beside)
+    {
+        WriteEverything();
+        data.AddTodo("call Anna", DesktopFixture.Today);
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha");
+        int pane = -1;
+        if (beside)
+        {
+            await SplitAsync(cut, js, "Beta");
+            await OpenPageAsync(cut, "/glossary");
+            await ShowsAsync(cut, 1, ".glossary-panel");
+        }
+
+        await OpenPageAsync(cut, "button.todos-open");
+        if (beside)
+        {
+            pane = 1;
+            await ShowsAsync(cut, 1, ".all-todos-panel");
+            await ActivateAsync(cut, 0);
+            await OpenPageAsync(cut, "/glossary");
+            await ShowsAsync(cut, 0, ".glossary-panel");
+            await ActivateAsync(cut, 1);
+        }
+
+        await ShowsAsync(cut, pane, ".all-todos-panel");
+        JSRuntimeInvocationHandler<double> place = data.Bunit.JSInterop.Setup<double>("ContextEditor.regionScrollTop", _ => true);
+        Task step = ClickAsync(cut, () => InPane(cut, Back));
+        cut.WaitForAssertion(() => Assert.NotEmpty(place.Invocations), Wait);
+        await ClickAsync(cut, () => cut.FindAll(".all-todos-panel li.todo .text").Single(e => e.TextContent.Contains("call Anna", StringComparison.Ordinal)));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("input.todo-dialog-edit")), Wait);
+        place.SetResult(Place);
+        await step.WaitAsync(Wait);
+        await SettledAsync(cut);
+
+        Assert.Single(cut.FindAll("input.todo-dialog-edit"));
+        Assert.Single(cut.FindAll(".all-todos-panel"));
+        if (beside)
+        {
+            Assert.Equal("true", Panes(cut)[1].GetAttribute("aria-current"));
+        }
+    }
+
     // AC-14: Settings comes back as freshly opened: nothing typed there is in a field, and no trail entry has a state.
     [Fact]
     public async Task Settings_ForgetsWhatWasTyped()
