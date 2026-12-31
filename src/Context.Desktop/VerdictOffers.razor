@@ -9,7 +9,7 @@
 {
     <section class="verdict-offers" aria-label="From Verdict">
         <h3>From Verdict</h3>
-        @if (problem is { } text)
+        @if (problem is { } text && text != Notice)
         {
             <p class="red verdict-offer-problem" role="alert">@text</p>
         }
@@ -43,7 +43,7 @@
                             {
                                 <button type="button" class="verdict-take" aria-label="Bring into note: @question" disabled="@busy" @onclick="() => Ask(offer)">Bring into note…</button>
                             }
-                            <button type="button" class="verdict-dismiss" aria-label="Dismiss: @question" disabled="@busy" @onclick="() => Dismiss(offer)">Dismiss</button>
+                            <button type="button" class="verdict-dismiss" aria-label="Dismiss: @question" title="Not offered again. A later decision from Verdict still is." disabled="@busy" @onclick="() => Dismiss(offer)">Dismiss</button>
                         </div>
                     </li>
                 }
@@ -58,7 +58,7 @@
 @if (asked is { } preview)
 {
     <ConfirmDialog Question="@DialogQuestion(preview)" ConfirmLabel="Write into note" Busy="@busy" OnConfirm="Take" OnCancel="CloseDialog">
-        <p class="verdict-paragraph" tabindex="0" aria-label="Text to write">@DesktopText.OneLine(preview.Edit.Paragraph)</p>
+        <div class="verdict-paragraph" role="group" tabindex="0" aria-label="Text to write">@DesktopText.OneLine(preview.Edit.Paragraph)</div>
         @if (preview.Opened is null)
         {
             <p class="grey verdict-new-note">The note is new and gets its title too.</p>

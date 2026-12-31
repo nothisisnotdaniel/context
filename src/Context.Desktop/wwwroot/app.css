@@ -1715,6 +1715,7 @@ input[type="password"]:disabled {
     overflow-wrap: anywhere;
     overflow-y: auto;
     padding: 8px 12px;
+    white-space: pre-wrap;
 }
 
 .dialog .verdict-paragraph:focus-visible {

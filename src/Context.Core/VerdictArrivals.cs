@@ -30,11 +30,6 @@ internal sealed record VerdictPlace
 {
     private readonly Lazy<string> paragraph;
 
-    public VerdictPlace(string note, string markdown, ParsedDecision marker)
-        : this(note, markdown, marker, new Lazy<List<(int Start, string Line)>>(() => DecisionParser.Lines(markdown)))
-    {
-    }
-
     private VerdictPlace(string note, string markdown, ParsedDecision marker, Lazy<List<(int Start, string Line)>> lines)
     {
         Note = note;

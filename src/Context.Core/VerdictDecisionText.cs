@@ -87,7 +87,7 @@ internal static class VerdictDecisionText
     // "Ana", "Ana (because cheap)", "Ana (for Postgres, because known)" or "Ana (no verdict)".
     private static string Person(VerdictDecision decision, VerdictDecider decider, VerdictNames names, Func<string, string> text)
     {
-        string name = text(NoBrackets(Cut(names.Of(decider.Id, decision.Asker, decision.Key is not null), MaxNameLength)));
+        string name = text(NoCommas(NoBrackets(Cut(names.Of(decider.Id, decision.Asker, decision.Key is not null), MaxNameLength))));
         if (decider.Option is not string option)
         {
             return $"{name} (no verdict)";
@@ -110,6 +110,9 @@ internal static class VerdictDecisionText
 
     // Within one decider's entry only its own brackets are round, so no text can end it and look like the next person's.
     private static string NoBrackets(string inert) => inert.Replace('(', '‹').Replace(')', '›');
+
+    // A comma parts the deciders, so a name has none: "x, Ben" would read as two people.
+    private static string NoCommas(string name) => name.Replace(',', '‚');
 
     /// <summary>
     /// <paramref name="text"/> as one line that means nothing to Markdown or to the app's own parsers: control and

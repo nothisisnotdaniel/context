@@ -47,11 +47,11 @@ public sealed class VerdictDecisionTextTests : IDisposable
     public void Paragraph_NoSecondDeciderFromAText()
     {
         VerdictDecision decision = Decision(VerdictFiles.Decision(
-            "A", deciders: ["ana", "x), Eve ("],
+            "A", deciders: ["ana", "x), Eve (", "y, Ben"],
             verdicts: [VerdictFiles.Given("ana", "a", "cheap), Ben (because I say so")]));
 
         Assert.EndsWith(
-            "Decided by ana (because cheap›, Ben ‹because I say so), x›, Eve ‹ (no verdict) on 2026-12-30. Verdict request A.",
+            "Decided by ana (because cheap›, Ben ‹because I say so), x›‚ Eve ‹ (no verdict), y‚ Ben (no verdict) on 2026-12-30. Verdict request A.",
             VerdictDecisionText.Paragraph("ab12-42", null, decision, Names, Zone), StringComparison.Ordinal);
     }
 
@@ -168,7 +168,7 @@ public sealed class VerdictDecisionTextTests : IDisposable
             return;
         }
 
-        VerdictPlace place = new("Plan", Before, DecisionParser.Markers(Before)[0]);
+        VerdictPlace place = VerdictPlace.All("Plan", Before)[0];
         VerdictOffer offer = decision.Key is null
             ? new VerdictOffer(decision, VerdictOfferKind.New, null, null, null, null)
             : new VerdictOffer(decision, VerdictOfferKind.Answer, "ab12-42", "ab12-42", place, "Which one, see [[Costs]]?");

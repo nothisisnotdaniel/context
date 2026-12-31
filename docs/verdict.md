@@ -127,7 +127,7 @@ known) on 2026-12-30. Verdict request Zk3x_9aQ, round 2.` The question of a note
 that comes from Verdict goes through `VerdictDecisionText.Inert`: control and invisible characters are replaced, and
 characters that could start a tag, person, link, marker, attribute, URL, HTML or formatting become ones that look alike
 (`＃`, `＠`, `(`). Round brackets in a name, an option or a reason become `‹` and `›`, so that none of them can look like
-the next decider. As a second guard `CreatesNothing` compares what the app's parsers find in the edited note with what
+the next decider; a comma in a name becomes `‚`, since commas part the deciders. As a second guard `CreatesNothing` compares what the app's parsers find in the edited note with what
 they find when each text is a plain word; a difference refuses the write. An answer and a question that started in
 Verdict are cut at 500 characters, a reason at 200 and a name at 100, each with `…`; after 20 deciders comes
 `and <n> more`.
