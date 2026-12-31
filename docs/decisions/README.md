@@ -26,7 +26,7 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [749](749-decisions-are-not-reopened-in-context.md) | A decision is not turned back into a question in Context | done | #685 |
 | [750](750-decision-screen-comes-from-verdict.md) | The decision screen is Verdict's shared component | done | #685 |
 | [751](751-private-questions-never-go-to-verdict.md) | Questions from sealed and #private notes are never sent to Verdict | done | #685 |
-| [752](752-verdict-decisions-wait-for-a-click.md) | A decision from Verdict changes a note only after a click | accepted | #685 |
+| [752](752-verdict-decisions-wait-for-a-click.md) | A decision from Verdict changes a note only after a click | done | #685 |
 | [753](753-split-view-pages-in-panes.md) | Split view: a page opens in one pane, Cmd+click means the other pane | accepted | #731 |
 | [754](754-back-and-forward-include-pages.md) | Back and Forward include pages | accepted | #885 |
 | [755](755-pages-come-back-after-a-restart.md) | Pages come back after a restart, without search text or filters | accepted | #886 |

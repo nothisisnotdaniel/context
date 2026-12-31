@@ -7,7 +7,8 @@
    every note text goes through OneLine first; an option's Id is its position, and what is written comes from the note's
    raw text. It reloads whenever the state changes: the choice and what was typed stay while the question and its options
    are the same; when they changed the choice goes. Job 1136: the question can be sent to the app Verdict (VerdictLine);
-   while Verdict has it, it can't be decided here, only options can still be added. Main leaves the page after a decision
+   while Verdict has it, it can't be decided here, only options can still be added. Job 1138: its decision from Verdict
+   can be brought into the note here too (VerdictOffers). Main leaves the page after a decision
    (OnDecided) and shows the open note again after every write (OnWritten). *@
 
 <section class="page decision-panel" aria-label="@Label">
@@ -40,6 +41,7 @@
                                  Label="@Label" Sending="@writing"
                                  Refusal="@sendMessage" OnSend="SendToVerdict" />
                 }
+                <VerdictOffers Key="@view.Token" OnTaken="OnDecided" OnProblem="OfferRefused" />
             </BelowQuestion>
             <BeforeOptions>
                 @if (changed)
@@ -75,6 +77,10 @@
         @if ((addMessage ?? decideMessage ?? sendMessage) is string message)
         {
             <p class="red" role="alert">@message</p>
+        }
+        @if (offerMessage is string refusal)
+        {
+            <p class="red" role="alert">@refusal</p>
         }
         @if (Typed.Count > 0)
         {
@@ -122,6 +128,10 @@
     private string? addMessage;
     private string? decideMessage;
     private string? sendMessage;
+
+    // Job 1138: why VerdictOffers wrote nothing. It shows that itself; here it shows once the question is gone, and
+    // VerdictOffers with it.
+    private string? offerMessage;
     private bool changed;
 
     // While a write runs, a reload would compare with the question from before it: it waits for the write's end.
@@ -221,8 +231,16 @@
             asked = now;
         }
 
+        if (result.Kind == QuestionViewKind.Open && view is { Kind: not QuestionViewKind.Open })
+        {
+            // The question is back, with a new VerdictOffers that has nothing to tell.
+            offerMessage = null;
+        }
+
         view = result;
     }
+
+    private void OfferRefused(string? text) => offerMessage = text;
 
     private void Choose(string id)
     {

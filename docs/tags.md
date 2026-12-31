@@ -353,8 +353,8 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     `- <title>`, `  - + <pro>`, `  - - <con>` and, for a typed reason, the plain sub-item `  - Reason: <reason>` below
     the last option, with that list's marker and indent, or starts a list right after the question. The limits above
     apply to what is typed (a reason too), and the edited text is read again: unless it holds exactly the old options
-    plus the new one, and every other marker as before, nothing is written. **Sent to Verdict** (job 1136): see
-    [verdict.md](verdict.md).
+    plus the new one, and every other marker as before, nothing is written. **Sent to Verdict** (job 1136) and
+    **decided in Verdict** (job 1138, written as one `!d` line after a click): see [verdict.md](verdict.md).
     **Numbers that outlive the index** (`decision-numbers.json` in the data folder):
     `{"prefix","high","used","decided"}`, the counter, the numbers in use above it and the decided numbers per prefix,
     at most 8 MiB. It is written before the note, under one `TagIndex.InLedger` transaction (`DecisionLedger`) with

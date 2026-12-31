@@ -1,0 +1,335 @@
+@inherits StateComponent
+@* Job 1138 (docs/verdict.md): the decisions that came back from the app Verdict, on the Decisions page all of them and on
+   a question's page only its own (Key). It shows nothing until there is something to show, and reads again whenever the
+   state changes, which a new file in Verdict's folder starts too. "Bring into note…" asks first, with the note and the
+   exact paragraph, and only the dialog's button changes a note; Dismiss changes only Context's own record. A refusal
+   stays until the offers shown change or something else is asked; after the dialog and after Dismiss the focus goes back
+   to the offer's button, or on to the next offer. All texts of Verdict are shown inert, as they would be written
+   (VerdictDecisionText), and encoded. *@
+
+@if (HasSection)
+{
+    <section class="verdict-offers" aria-label="From Verdict">
+        <h3 class="verdict-offers-heading" tabindex="-1" @ref="heading">From Verdict</h3>
+        @if (problem is { } text && text != Notice)
+        {
+            <p class="red verdict-offer-problem" role="alert">@text</p>
+        }
+        @if (Notice.Length > 0)
+        {
+            <p class="@(inbox is { RecordUnreadable: true } or { Unreadable: true } ? "red" : "grey") verdict-notice" role="status">@Notice</p>
+        }
+        @if (Shown.Count > 0)
+        {
+            <ul>
+                @foreach (VerdictOffer offer in Shown.Take(DecisionsPanel.MaxRows))
+                {
+                    string question = Question(offer);
+                    string reason = DesktopText.VerdictOfferProblem(offer);
+                    string hash = offer.Decision.Hash;
+                    <li @key="hash" tabindex="-1" @ref="rows[hash]">
+                        <p class="verdict-offer-question">@if (offer.Key is string key)
+                            {
+                                <span class="grey">Question @DesktopText.OneLine(key): </span>
+                            }@question</p>
+                        <p class="verdict-offer-answer">@DesktopText.OneLine(VerdictDecisionText.Answer(offer.Decision))</p>
+                        @if (offer.Kind == VerdictOfferKind.Replace)
+                        {
+                            <p class="grey verdict-offer-replaces">Replaces the decision taken earlier.</p>
+                        }
+                        @if (reason.Length > 0)
+                        {
+                            <p class="yellow verdict-offer-reason">@reason</p>
+                        }
+                        <div class="verdict-offer-buttons">
+                            @if (offer.CanTake)
+                            {
+                                <button type="button" class="verdict-take" aria-label="Bring into note: @question" disabled="@busy" @ref="takeButtons[hash]" @onclick="() => Ask(offer)">Bring into note…</button>
+                            }
+                            <button type="button" class="verdict-dismiss" aria-label="Dismiss: @question" title="Not offered again. A later decision from Verdict still is." disabled="@busy" @ref="dismissButtons[hash]" @onclick="() => Dismiss(offer)">Dismiss</button>
+                        </div>
+                    </li>
+                }
+            </ul>
+            @if (Shown.Count > DecisionsPanel.MaxRows)
+            {
+                <p class="grey more">@($"{CurrentView.Outside} {Shown.Count - DecisionsPanel.MaxRows} more")</p>
+            }
+        }
+    </section>
+}
+else if (acted)
+{
+    @* Takes the focus once the last offer is gone; without it a keyboard user starts again at the top of the page. *@
+    <p class="visually-hidden verdict-offers-end" tabindex="-1" @ref="end">No more decisions from Verdict.</p>
+}
+@if (asked is { } preview)
+{
+    <ConfirmDialog Question="@DialogQuestion(preview)" ConfirmLabel="Write into note" Busy="@busy" OnConfirm="WriteConfirmed" OnCancel="CloseDialog">
+        <div class="verdict-paragraph" role="group" tabindex="0" aria-label="Text to write">@DesktopText.OneLine(preview.Edit.Paragraph)</div>
+        @if (preview.Opened is null)
+        {
+            <p class="grey verdict-new-note">The note is new and gets its title too.</p>
+        }
+        @if (preview.Edit.Edits.Count > 1)
+        {
+            <p class="grey verdict-folder-line">The note also gets its decision-folder line, as with every first number.</p>
+        }
+    </ConfirmDialog>
+}
+
+@code {
+    private VerdictInbox? inbox;
+    private VerdictPreview? asked;
+    private string? problem;
+    private bool busy;
+    private int request;
+
+    // The request whose result is shown; another one is still under way while it isn't the last.
+    private int applied;
+
+    // The offers the problem was told over, or null until the read right after it is there.
+    private List<(string Hash, VerdictOfferKind Kind, string? Token, string? Note, string? Paragraph)>? toldOver;
+
+    // Where the focus goes once the page is up to date: back to a button of this offer, or on from it.
+    private FocusMove? move;
+    private bool acted;
+    private ElementReference heading;
+    private ElementReference end;
+    private readonly Dictionary<string, ElementReference> rows = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ElementReference> takeButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ElementReference> dismissButtons = new(StringComparer.Ordinal);
+
+    /// <summary>True once the first read is there, also when it brought nothing to show.</summary>
+    internal bool Loaded { get; private set; }
+
+    /// <summary>The marker token of the one question to show (<c>ab12-1234</c>), or <c>null</c> for all decisions.</summary>
+    [Parameter]
+    public string? Key { get; set; }
+
+    /// <summary>Called with the note's name after a decision was written into it.</summary>
+    [Parameter]
+    public EventCallback<string> OnTaken { get; set; }
+
+    /// <summary>
+    /// Called with why nothing was done, and with <c>null</c> when that goes, so that the page can still show it when it
+    /// no longer has this part.
+    /// </summary>
+    [Parameter]
+    public EventCallback<string?> OnProblem { get; set; }
+
+    private bool HasSection => problem is not null || Shown.Count > 0 || Notice.Length > 0;
+
+    private List<VerdictOffer> Shown =>
+        inbox?.Offers.Where(o => Key is null || o.Key == Key || o.Token == Key).ToList() ?? [];
+
+    // The files that can't be used belong to no question, so they show on the Decisions page only.
+    private string Notice => inbox switch
+    {
+        { RecordUnreadable: true } => DesktopActions.VerdictTakenUnreadableText,
+        { Unreadable: true } => DesktopText.VerdictDecisionsUnreadableText,
+        { } read when Key is null => DesktopText.VerdictRefusedText(read.Refused),
+        _ => string.Empty,
+    };
+
+    private static string Question(VerdictOffer offer) => DesktopText.OneLine(VerdictDecisionText.Question(offer.Decision));
+
+    private static string DialogQuestion(VerdictPreview preview) => preview.Offer.Kind switch
+    {
+        VerdictOfferKind.New => $"Add this decision to {preview.Note}?",
+        VerdictOfferKind.Replace => $"Replace the decision in {preview.Note} with this?",
+        _ => $"Decide the question in {preview.Note} with this?",
+    };
+
+    protected override Task OnInitializedAsync() => Load();
+
+    protected override async Task OnStateChangedAsync()
+    {
+        await Load();
+        RenderLoaded();
+    }
+
+    // An older request's result is dropped.
+    private async Task Load()
+    {
+        int mine = ++request;
+        VerdictInbox? read = await State.VerdictDecisions();
+        if (mine == request && !Disposed)
+        {
+            inbox = read;
+            applied = mine;
+            Loaded = true;
+            await ClearOldProblem();
+        }
+    }
+
+    // A refusal goes when the offers are no longer the ones it was told over. The change that caused it often starts a
+    // read of its own right after; that one brings the same offers, so the refusal stays. A failed read says nothing.
+    private async Task ClearOldProblem()
+    {
+        if (problem is null || inbox is { Unreadable: true })
+        {
+            return;
+        }
+
+        List<(string Hash, VerdictOfferKind Kind, string? Token, string? Note, string? Paragraph)> now = Shown
+            .Select(o => (o.Decision.Hash, o.Kind, o.Token, o.Place?.Note, o.Place?.Paragraph))
+            .ToList();
+        if (toldOver is null)
+        {
+            toldOver = now;
+        }
+        else if (!toldOver.SequenceEqual(now))
+        {
+            await SetProblem(null);
+        }
+    }
+
+    private Task SetProblem(string? text)
+    {
+        if (text is null && problem is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        problem = text;
+        toldOver = null;
+        return OnProblem.InvokeAsync(text);
+    }
+
+    private async Task Ask(VerdictOffer offer)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        move = null;
+        await SetProblem(null);
+        (ActionResult result, VerdictPreview? preview) = await Actions.PrepareVerdictDecision(offer);
+        busy = false;
+        asked = preview;
+        await Tell(result);
+        if (preview is null)
+        {
+            acted = true;
+            move = Moved(offer, takeButtons);
+        }
+    }
+
+    private void CloseDialog()
+    {
+        if (asked is { } preview)
+        {
+            asked = null;
+            acted = true;
+            move = Moved(preview.Offer, takeButtons);
+        }
+    }
+
+    private async Task WriteConfirmed(Confirmation confirmed)
+    {
+        if (busy || asked is not { } preview)
+        {
+            return;
+        }
+
+        busy = true;
+        FocusMove back = Moved(preview.Offer, takeButtons);
+        ActionResult result = await Actions.TakeVerdictDecision(preview, confirmed);
+        busy = false;
+        asked = null;
+        await Tell(result);
+        if (result.Kind == ActionKind.Done)
+        {
+            Bar.Show($"The decision is in {DesktopText.OneLine(result.Text)}.", "accent");
+            await OnTaken.InvokeAsync(result.Text);
+            if (!Disposed)
+            {
+                await Load();
+            }
+        }
+
+        acted = true;
+        move = back;
+    }
+
+    private async Task Dismiss(VerdictOffer offer)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        move = null;
+        FocusMove back = Moved(offer, dismissButtons);
+        await SetProblem(null);
+        ActionResult result = await Actions.DismissVerdictDecision(offer);
+        busy = false;
+        await Tell(result);
+        if (result.Kind == ActionKind.Done && !Disposed)
+        {
+            await Load();
+        }
+
+        acted = true;
+        move = back;
+    }
+
+    // Shows why nothing was done, over what is there now.
+    private async Task Tell(ActionResult result)
+    {
+        if (result.Kind == ActionKind.Done)
+        {
+            return;
+        }
+
+        await SetProblem(DesktopText.OneLine(result.Text));
+        if (!Disposed)
+        {
+            await Load();
+        }
+    }
+
+    // Back to the button of the offer; when it is gone, to the offer itself, then the ones after it, then those before.
+    private FocusMove Moved(VerdictOffer offer, Dictionary<string, ElementReference> buttons)
+    {
+        List<string> hashes = Shown.Select(o => o.Decision.Hash).ToList();
+        int at = hashes.IndexOf(offer.Decision.Hash);
+        return new FocusMove(
+            offer.Decision.Hash,
+            buttons,
+            [offer.Decision.Hash, .. hashes.Skip(at + 1), .. hashes.Take(Math.Max(at, 0)).Reverse()]);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (move is not { } to || busy || asked is not null || applied != request)
+        {
+            return;
+        }
+
+        move = null;
+        List<VerdictOffer> shown = Shown.Take(DecisionsPanel.MaxRows).ToList();
+        VerdictOffer? same = shown.Find(o => o.Decision.Hash == to.Hash);
+        string? row = to.Rows.Find(h => shown.Exists(o => o.Decision.Hash == h));
+        ElementReference target = same is not null && (same.CanTake || to.Buttons != takeButtons) ? to.Buttons[to.Hash]
+            : row is not null ? rows[row]
+            : HasSection ? heading
+            : end;
+        try
+        {
+            await target.FocusAsync();
+        }
+        catch (Exception e) when (e is Microsoft.JSInterop.JSException or Microsoft.JSInterop.JSDisconnectedException
+            or TaskCanceledException or InvalidOperationException)
+        {
+            // The element left the page meanwhile; there is nothing to focus.
+        }
+    }
+
+    // The offer that was asked about, the buttons one of which opened it, and the offers in the order to try.
+    private sealed record FocusMove(string Hash, Dictionary<string, ElementReference> Buttons, List<string> Rows);
+}

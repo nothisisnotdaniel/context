@@ -12,11 +12,12 @@ namespace Context.Tests;
 // dispatcher, where the field is written.
 internal static class ElementRefs
 {
-    private static readonly Regex Segment = new(@"^(\w+)(?:\[(\^?)(\d+)\])?$", RegexOptions.CultureInvariant);
+    private static readonly Regex Segment = new(@"^(\w+)(?:\[(\^?)(\d+)\]|\['([^'.]+)'\])?$", RegexOptions.CultureInvariant);
 
     /// <summary>The id of the element reference at <paramref name="path"/> in the first <typeparamref name="TComponent"/>
     /// under <paramref name="cut"/> (or <paramref name="cut"/> itself): a private field (<c>"cancelButton"</c>), an item of
-    /// an array or list field (<c>"items[0]"</c>, <c>"items[^1]"</c>), or a member of such an item
+    /// an array or list field (<c>"items[0]"</c>, <c>"items[^1]"</c>) or a dictionary field with text keys
+    /// (<c>"rows['key']"</c>), or a member of such an item
     /// (<c>"rows[1].AcceptButton"</c>). Fails when the path names nothing or the id is empty.</summary>
     public static string Id<TComponent, TRoot>(IRenderedComponent<TRoot> cut, string path)
         where TComponent : IComponent
@@ -49,6 +50,10 @@ internal static class ElementRefs
                 IList list = Assert.IsAssignableFrom<IList>(value);
                 int at = int.Parse(m.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
                 value = list[m.Groups[2].Value == "^" ? list.Count - at : at];
+            }
+            else if (m.Groups[4].Success)
+            {
+                value = Assert.IsAssignableFrom<IDictionary>(value)[m.Groups[4].Value];
             }
         }
 
