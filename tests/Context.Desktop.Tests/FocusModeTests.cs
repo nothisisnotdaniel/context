@@ -215,6 +215,33 @@ public sealed class FocusModeTests : IDisposable
         Assert.True(cut.Find(".layout").ClassList.Contains("focus"));
     }
 
+    // 1130 AC-5: an Escape on the closed More actions pill leaves focus mode on too, and the search and palette keys work
+    // from there; an Escape in the editor afterwards still ends focus mode.
+    [Fact]
+    public async Task Escape_OnTheMoreActionsPill_KeepsFocusMode_KeysStillWork()
+    {
+        IRenderedComponent<Main> cut = await OpenPlan(new EditorJs(data.Bunit));
+        await RunPalette(cut, "/focus");
+        WaitFocus(cut, true);
+
+        await StaleClick.KeyDownAsync(cut, "button.page-menu-open", new KeyboardEventArgs { Key = "Escape" });
+        Assert.True(cut.Find(".layout").ClassList.Contains("focus"));
+
+        await StaleClick.KeyDownAsync(cut, "button.page-menu-open", new KeyboardEventArgs { Key = "k", CtrlKey = true });
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".palette-input")), Wait);
+        await StaleClick.KeyDownAsync(cut, ".palette-input", new KeyboardEventArgs { Key = "Escape" });
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".palette-input")), Wait);
+
+        await StaleClick.KeyDownAsync(cut, "button.page-menu-open", new KeyboardEventArgs { Key = "u", CtrlKey = true, ShiftKey = true });
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".search-pop input")), Wait);
+        await StaleClick.KeyDownAsync(cut, ".search-pop input", new KeyboardEventArgs { Key = "Escape" });
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".search-pop")), Wait);
+        Assert.True(cut.Find(".layout").ClassList.Contains("focus"));
+
+        await StaleClick.KeyDownAsync(cut, ".note-editor", new KeyboardEventArgs { Key = "Escape" });
+        WaitFocus(cut, false);
+    }
+
     // AC-6, AC-11: off again, every region and panel is back with the same sidebar layout; nothing under the data
     // folder (settings.json included) was written by on and off.
     [Fact]

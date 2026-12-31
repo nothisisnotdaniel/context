@@ -95,7 +95,7 @@ public sealed class UnboundedWaitSourceTests
     [Fact]
     public void JsCalls_AreReadOnlyOnTheDispatcher()
     {
-        string[] readers = ["DesktopFixture.cs", "ProSettingsTests.cs", "TopBarTests.cs"];
+        string[] readers = ["DesktopFixture.cs", "PageMenuTests.cs", "ProSettingsTests.cs", "TopBarTests.cs"];
         string[] found = Discover()
             .Where(f => File.ReadAllText(Path.Combine(RepoFiles.Root(), f)).Contains(Invocations, StringComparison.Ordinal))
             .Select(f => Path.GetFileName(f))

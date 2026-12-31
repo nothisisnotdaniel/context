@@ -599,7 +599,7 @@ Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, on
 
 ## Top bar
 
-**Split view (job 806):** `button.split-open` (`Split view`) sits after Pick a day and before More actions while a
+**Split view (job 806):** `button.split-open` (`Split view`) sits last in the top bar, after Pick a day, while a
 note is open, no page is shown and the view is not split; see [split-view.md](split-view.md).
 
 **Fixed top bar (job 607, job 695):** `.top-bar` is a row on the frame above the main and right cards, in every
@@ -623,10 +623,10 @@ lines). `.note-editor` is `position: relative` too, because the editor's pickers
 but not its scroll, so that box has to scroll with the note. Neither gets a `z-index`, so the top bar's popovers stay
 above them. The middle region cuts off what is past its side edges, so the three pickers (decision, todo move, note
 link) stay inside it: `view.js`'s `placePicker` limits their width to the region's and takes their `left` from
-`pickerLeft` (`region.js`), the caret's place or as far left of it as the picker needs. A popover of the top bar needs
-a height limit of its own, because nothing below the window's edge can be scrolled to: `.page-menu` (More actions) and
-`ul.search-pop-hits` end above the status bar in the smallest window (480x360, also with the Windows caption height)
-and scroll by themselves.
+`pickerLeft` (`region.js`), the caret's place or as far left of it as the picker needs. A popover needs a height limit
+of its own, because nothing below the window's edge can be scrolled to: the top bar's `ul.search-pop-hits` and the note
+header's `.page-menu` (More actions, job 1130, placed by `pagemenu.js`) end above the status bar in the smallest window
+(480x360, also with the Windows caption height) and scroll by themselves.
 
 **Windows title bar (job 583):** on Windows the page reaches into the title bar and only the system's caption
 buttons (minimise, maximise, close) stay, in Windows' tall title bar (48 DIPs) so their middle lines up with the
@@ -665,7 +665,7 @@ translateX(-50%)`).
 `.layout` child right before `main.current-region`, see above; not with `Can't read the data folder.`):
 `.top-bar-start` (Back and Forward since job 582, below), the search pill (job 695, above) and `.top-bar-buttons`
 with icon buttons in the order Today, Journal (job 703), On this day (job 1005, only with matches), Capture, Pick a
-day, More actions (job 241)
+day (More actions left the bar in job 1130, see [More actions menu](#more-actions-menu))
 `button.today-open` (`Today`), `button.journal-page-open` (`Journal`, job 703: stacked pages; `OnJournal`, which
 `Main` binds to `ShowJournal`, the palette's `/journal`; no CSS rule of its own),
 `button.on-this-day-open` (`On this day`, job 1005: shown only when `HasOnThisDay`, which `Main` sets from
@@ -763,11 +763,15 @@ buttons from reloading the page.
 
 ## More actions menu
 
-**More actions menu (job 200):** the last top-bar button `button.page-menu-open` (three dots, `aria-label`/`title`
-`More actions`, `aria-haspopup="menu"`, `aria-expanded`) opens `div.page-menu[role=menu]` with a
-`.page-menu-backdrop`; it is one of the three mutually exclusive popovers. `TopBar` gets `[Parameter]
-IReadOnlyList<PageAction> PageActions` (empty: no button), `PageActionsDisabled` (`running` or an open
-Rename/New subpage/Move form) and `EventCallback<string> OnPageAction`. `PageAction(id, label, checked)` is a
+**More actions menu (job 200, a pill in the note's header since job 1130):** `button.page-menu-open` (three dots,
+`aria-label`/`title` `More actions`, `aria-haspopup="menu"`, `aria-expanded`) is the last pill of the header's
+top-right group, after `Inline code` and `Code block`. It opens `div.page-menu[role=menu]` with a
+`.page-menu-backdrop`. `PageMenu` renders both in `div.page-actions`, which `NoteEditor` puts last in
+`div.editor-bar`, whatever the editor's state (still loading, failed, a note that can't be read or unlocked). `Main`
+gives `PageActions` (empty: no pill), `PageActionsDisabled` (`running` or an open Rename/New subpage/Move form) and
+`OnPageAction` to the single editor, or to the active pane's editor only. The menu and the top bar's Search, Capture
+and Pick a day close each other (`TopBar.OnPopover`, `TopBar.ClosePopovers()`, `NoteEditor.OnMenuOpen`,
+`NoteEditor.CloseMenu()`). `PageAction(id, label, checked)` is a
 public record (a parameter type must be public); its id is the item's class, `checked` non-null makes a
 `menuitemcheckbox` with `aria-checked`. `Main.PageActionsFor(snapshot)` builds the list: none while a page
 (Triage, People, Tags, Settings, Appointment) is shown and with no note open; `end-day` then `standup` first on today's daily note (`DailyNote.NameFor(Snapshot.Today)`); for a plain note `rename`,
@@ -777,6 +781,15 @@ supported); for a sensitive note `rename`, `delete`, `history`, `clean-escapes`,
 `make-plain`, `lock`. `Main.RunPageAction(id)` (the bound handler)
 runs the chosen one. Keys in the menu (default prevented): opening focuses the first item, ArrowDown/ArrowUp
 move and wrap, Return or Space runs the focused item, Esc or Tab closes the menu and focuses the … button.
+
+**Placement (job 1130):** `.page-menu` is `position: fixed` and hidden until `wwwroot/pagemenu.js`
+(`ContextPageMenu.place`, called through `EditorInterop.PlacePageMenu`) sets its place with `element.style`: under
+the pill, right edges aligned, at least 8px from the window's left, right and top edges and ending above the status
+bar, where it scrolls by itself. With less than 160px below the pill it moves up until it has 160px. A window resize,
+a scroll or a size change of `.editor-bar` (the sidebars fold after a resize) places it again; closing or disposing
+the menu calls `release`. `.editor-bar:has(.page-menu)` gets `z-index: 6` while the menu is open, so its backdrop also
+covers the top bar and the sidebars. In a narrow header the title shrinks first, then `.format-bar`; the pill is
+`flex: none`, so it is never cut.
 
 ## Quick capture
 

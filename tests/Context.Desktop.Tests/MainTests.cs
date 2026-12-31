@@ -1901,7 +1901,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".move-parent")), Wait);
         Assert.True(File.Exists(Path.Combine(data.Root, "Meetings", "Meeting 1.md")));
-        AssertFocused<TopBar>(cut, "menuButton");
+        AssertFocused<PageMenu>(cut, "menuButton");
     }
 
     // 617 AC-8: a NoteChangedException from the store's re-check shows NoteChangedText as a red line; the field stays.
@@ -2318,7 +2318,7 @@ public sealed class MainTests : IDisposable
         Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));
         Assert.Empty(cut.FindAll(".subpage-title"));
         // 617 AC-9: the focus goes back to the More actions button.
-        AssertFocused<TopBar>(cut, "menuButton");
+        AssertFocused<PageMenu>(cut, "menuButton");
         cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".notes-region button.name"), b => b.GetAttribute("title") == "Meetings/Meeting 2"), Wait);
     }
 
@@ -2336,7 +2336,7 @@ public sealed class MainTests : IDisposable
         await ChooseAsync(cut, "new-subpage");
         AssertFocused<Main>(cut, "subpageField");
         await StaleClick.InputAsync(cut, ".subpage-title", new ChangeEventArgs { Value = "meeting 1" });
-        int menuFocus = FocusCount<TopBar>(cut, "menuButton");
+        int menuFocus = FocusCount<PageMenu>(cut, "menuButton");
 
         await StaleClick.KeyDownAsync(cut, ".note-toolbar .subpage-title", new KeyboardEventArgs { Key = "Enter" });
 
@@ -2345,7 +2345,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal("meeting 1", cut.Find(".subpage-title").GetAttribute("value"));
         // 617 AC-9: a refusal keeps the field and does not move the focus to the menu button.
         await cut.InvokeAsync(() => { });
-        Assert.Equal(menuFocus, FocusCount<TopBar>(cut, "menuButton"));
+        Assert.Equal(menuFocus, FocusCount<PageMenu>(cut, "menuButton"));
 
         if (esc)
         {
@@ -2360,7 +2360,7 @@ public sealed class MainTests : IDisposable
         Assert.Empty(cut.FindAll(".note-toolbar"));
         Assert.False(cut.Find("button.page-menu-open").HasAttribute("disabled"));
         // 617 AC-9: Esc or Cancel gives the focus back to the More actions button.
-        AssertFocused<TopBar>(cut, "menuButton");
+        AssertFocused<PageMenu>(cut, "menuButton");
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
     }
 
@@ -2417,7 +2417,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Moved to Archive/Meeting 1", cut.Find(".main-status").TextContent);
         Assert.Empty(cut.FindAll(".move-parent"));
         // 617 AC-9: the focus goes back to the More actions button.
-        AssertFocused<TopBar>(cut, "menuButton");
+        AssertFocused<PageMenu>(cut, "menuButton");
     }
 
     // 152 AC-16: an empty field moves to the top level; a top-level note's field starts empty.
@@ -2471,7 +2471,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Archive", cut.Find(".note-title").TextContent);
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
         // 617 AC-9: Esc or Cancel gives the focus back to the More actions button.
-        AssertFocused<TopBar>(cut, "menuButton");
+        AssertFocused<PageMenu>(cut, "menuButton");
     }
 
     // 152 AC-16: Rename of a subpage prefills its title and reopens it under the new full name.
@@ -3338,7 +3338,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal("false", cut.Find(".page-menu button.pin").GetAttribute("aria-checked"));
     }
 
-    // 200: opens the top bar's More actions menu.
+    // 200: opens the shown note's More actions menu (1130: from the pill in the note's title bar).
     internal static async Task OpenMenuAsync(IRenderedComponent<Main> cut)
     {
         await StaleClick.ClickAsync(cut, "button.page-menu-open");
@@ -3454,6 +3454,105 @@ public sealed class MainTests : IDisposable
         string[] ids = cut.FindAll(".page-menu button").Select(b => b.ClassName ?? string.Empty).ToArray();
         await StaleClick.ClickAsync(cut, ".page-menu-backdrop");
         return ids;
+    }
+
+    // 1130 AC-4: the page has one More actions pill, last in the note's title bar (right after the formatting toolbar when
+    // that shows), and the top bar holds nothing of the menu.
+    internal static void AssertPill(IRenderedComponent<Main> cut)
+    {
+        IElement pill = Assert.Single(cut.FindAll("button.page-menu-open"));
+        IElement? bar = pill.Closest(".editor-bar");
+        Assert.NotNull(bar);
+        Assert.Same(bar.LastElementChild, pill.ParentElement);
+        Assert.Equal("page-actions", pill.ParentElement!.ClassName);
+        if (bar.QuerySelector(".format-bar") is { } format)
+        {
+            Assert.Same(format, pill.ParentElement.PreviousElementSibling);
+        }
+
+        Assert.Equal("button", pill.GetAttribute("type"));
+        Assert.False(pill.HasAttribute("tabindex"));
+        Assert.Equal("More actions", pill.GetAttribute("aria-label"));
+        Assert.Equal("More actions", pill.GetAttribute("title"));
+        Assert.Equal("menu", pill.GetAttribute("aria-haspopup"));
+        Assert.Equal("false", pill.GetAttribute("aria-expanded"));
+        Assert.Empty(cut.FindAll(".top-bar [class*=page-menu]"));
+    }
+
+    // 1130 AC-1, AC-2, AC-4, AC-6: the pill is there on a plain note, today's daily note, a person page and a sensitive
+    // note, each with the items it had in the top bar; with no note open or on a page there is none.
+    [Fact]
+    public async Task MoreActions_PillInTheNoteHeader_OnEveryKindOfNote()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("Plan", "# Plan\n");
+        data.WriteNote("people", "# people\n");
+        data.WriteFile(Path.Combine("people", "Anna.md"), "# Anna\n");
+        data.WriteSensitive("Secret", "text\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        Assert.Empty(cut.FindAll("[class*=page-menu]"));
+
+        string[] plain =
+        [
+            "rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "suggest-todos", "new-subpage", "move",
+            "outline-note", "open-external", "export", "share", "mark-sensitive",
+        ];
+        await Open(cut, js, "Plan");
+        Assert.NotEmpty(cut.FindAll(".editor-bar .format-bar"));
+        AssertPill(cut);
+        Assert.Equal(plain, await MenuIdsAsync(cut));
+
+        await Open(cut, js, "people/Anna");
+        AssertPill(cut);
+        string[] person = await MenuIdsAsync(cut);
+        Assert.Equal(plain.Where(id => id is not ("new-subpage" or "move")).ToArray(), person);
+
+        await Open(cut, js, "Secret");
+        AssertPill(cut);
+        string[] sensitive = await MenuIdsAsync(cut);
+        Assert.Equal([.. plain[..8], "make-plain", "lock"], sensitive);
+
+        await TodayAndOpen(cut, js);
+        AssertPill(cut);
+        string[] today = await MenuIdsAsync(cut);
+        Assert.Equal(["end-day", "standup", .. plain], today);
+
+        await StaleClick.ClickAsync(cut, "button.settings-open");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".settings-panel")), Wait);
+        Assert.Empty(cut.FindAll("[class*=page-menu]"));
+    }
+
+    // 1130 AC-9: at most one of More actions, Search, Capture and Pick a day is open, whichever opens after which; the
+    // search key closes the menu too.
+    [Fact]
+    public async Task MoreActions_AndTheTopBarsPopovers_CloseEachOther()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        foreach ((string button, string popover) in new[]
+        {
+            ("button.search-open", ".search-pop"), ("button.capture-open", ".capture-pop"), ("button.day-pick-open", ".day-pick"),
+        })
+        {
+            await OpenMenuAsync(cut);
+            await StaleClick.ClickAsync(cut, button);
+            Assert.Single(cut.FindAll(popover));
+            Assert.Empty(cut.FindAll(".page-menu, .page-menu-backdrop"));
+            Assert.Equal("false", cut.Find("button.page-menu-open").GetAttribute("aria-expanded"));
+
+            await OpenMenuAsync(cut);
+            Assert.Empty(cut.FindAll(".search-pop, .capture-pop, .day-pick"));
+            Assert.Equal("false", cut.Find(button).GetAttribute("aria-expanded"));
+            await StaleClick.ClickAsync(cut, ".page-menu-backdrop");
+        }
+
+        await OpenMenuAsync(cut);
+        await StaleClick.KeyDownAsync(cut, ".page-menu", new KeyboardEventArgs { Key = "u", CtrlKey = true, ShiftKey = true });
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".search-pop")), Wait);
+        Assert.Empty(cut.FindAll(".page-menu"));
     }
 
     // 198 AC-1, 695 AC-1: the layout has exactly one top bar, as its own child right before the main region (on the

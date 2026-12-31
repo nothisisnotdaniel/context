@@ -130,6 +130,26 @@ internal sealed class EditorInterop
         }
     }
 
+    /// <summary>
+    /// Job 1130: puts the open More actions <paramref name="menu"/> under its <paramref name="button"/>, inside the
+    /// window, and keeps it there on resize and scroll (<c>wwwroot/pagemenu.js</c>).
+    /// </summary>
+    public ValueTask PlacePageMenu(ElementReference button, ElementReference menu) =>
+        js.InvokeVoidAsync("ContextPageMenu.place", button, menu, menu.Id);
+
+    /// <summary>Job 1130: removes the window listeners <see cref="PlacePageMenu"/> added for <paramref name="menu"/>.</summary>
+    public async ValueTask ReleasePageMenu(ElementReference menu)
+    {
+        try
+        {
+            await js.InvokeVoidAsync("ContextPageMenu.release", menu.Id);
+        }
+        catch (Exception e) when (e is JSDisconnectedException or JSException or TaskCanceledException or InvalidOperationException)
+        {
+            // The window may already have closed.
+        }
+    }
+
     public EditorInterop(IJSRuntime js)
     {
         this.js = js;

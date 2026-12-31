@@ -34,8 +34,8 @@
                      aria-controls="@LeftRegionId" aria-valuenow="@sidebars.LeftWidth" aria-valuemin="@SidebarLayout.LeftMin" aria-valuemax="@SidebarLayout.LeftMax"
                      @onpointerdown="e => StartResize(SidebarSide.Left, e)" @onkeydown="e => ResizerKey(SidebarSide.Left, e)"></div>
             }
-            <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnJournal="ShowJournal" HasOnThisDay="@(snapshot.OnThisDay.Notes.Count > 0)" OnOnThisDay="ShowOnThisDayBanner" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
-                    PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction"
+            <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnJournal="ShowJournal" HasOnThisDay="@(snapshot.OnThisDay.Notes.Count > 0)" OnOnThisDay="ShowOnThisDayBanner" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch"
+                    OnPopover="ClosePageMenu"
                     CanGoBack="@CanGoBack" CanGoForward="@(trail.ForwardTarget(NoteExists) is not null)"
                     OnBack="GoBack" OnForward="GoForward" SearchKeyHint="@keyBindings.Of(KeyAction.Search).Text(State.IsMac)"
                     CanSplit="@CanSplit" OnSplit="OpenSplitPicker" />
@@ -151,6 +151,7 @@
                     {
                         @* Job 659: focus mode shows only the editor, its rename/subpage/move field and the alert lines. *@
                         bool focused = Focused;
+                        IReadOnlyList<PageAction> pageActions = PageActionsFor(snapshot);
                         @* Job 806: the panels above and below the editor, once: with the single editor, or in the active pane
                            only. A template adds no element of its own. *@
                         RenderFragment above = @<text>
@@ -278,7 +279,8 @@
                                                 Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
                                                 OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                                 OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
-                                                OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded" />
+                                                OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded"
+                                                PageActions="@(active ? pageActions : [])" PageActionsDisabled="PageActionsDisabled" OnPageAction="RunPageAction" OnMenuOpen="CloseTopBarPopovers" />
                                     }
                                     else
                                     {
@@ -286,7 +288,8 @@
                                                 Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
                                                 OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                                 OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
-                                                OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded" />
+                                                OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded"
+                                                PageActions="@(active ? pageActions : [])" PageActionsDisabled="PageActionsDisabled" OnPageAction="RunPageAction" OnMenuOpen="CloseTopBarPopovers" />
                                     }
                                     @if (active)
                                     {
@@ -308,7 +311,8 @@
                             <NoteEditor @key="(name, openSensitive, journalNote)" @ref="editor" Name="@name" Sensitive="openSensitive" JournalLink="journalNote"
                                         OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" Line="@openLine" ScrollTop="@openScrollTop" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                         OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
-                                        OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded" />
+                                        OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded"
+                                        PageActions="pageActions" PageActionsDisabled="PageActionsDisabled" OnPageAction="RunPageAction" OnMenuOpen="CloseTopBarPopovers" />
                             @below
                         }
                     }
@@ -606,6 +610,7 @@ else
     private bool focusLayout;
     // Job 803: a quick switcher pick of the note already open; its editor takes the focus once the switcher is gone.
     private bool focusEditor;
+    private bool focusMenu;
     private bool running;
     // The id of Main's own latest message in the status bar (job 455), so clearing it never clears a panel's.
     private long statusId;
@@ -1097,6 +1102,19 @@ else
             {
                 await editor.FocusAsync();
             }
+        }
+
+        // Job 617, job 1130: the New subpage or Move field closed: the shown note's More actions pill takes the focus once
+        // it is enabled, after a discard question too. A page or no note has no pill, which ends the request.
+        if (focusMenu && (openName is null || page != Page.None))
+        {
+            focusMenu = false;
+        }
+
+        if (focusMenu && !PageActionsDisabled && !discarding && editor is { } shownEditor)
+        {
+            focusMenu = false;
+            shownEditor.FocusMenuButton();
         }
 
         if (focusField && (subpaging || moving))
@@ -1975,6 +1993,7 @@ else
             return;
         }
 
+        ClosePageMenu();
         string selected = string.Empty;
         if (editor is { } shown && openName is not null && page == Page.None)
         {
@@ -4187,9 +4206,18 @@ else
         }
     }
 
-    // Job 617: once the New subpage or Move field closes, the focus goes back to the More actions button that opened
-    // it (TopBar focuses it after the render that enables it again).
-    private void FocusMenuButton() => topBar?.FocusMenuButton();
+    // Job 617: once the New subpage or Move field closes, the focus goes to the shown note's More actions pill, after
+    // the render that enables it (OnAfterRenderAsync). Job 1130: the pill is part of the note's editor, so a caller that
+    // opens a note asks only once that note is the open one; else the old editor's pill would take the focus.
+    private void FocusMenuButton() => focusMenu = true;
+
+    // The note's More actions pill is disabled while an action runs or one of its forms is open.
+    private bool PageActionsDisabled => running || renaming || subpaging || moving;
+
+    // Job 1130: More actions sits in the note's title bar and the other popovers in the top bar; at most one is open.
+    private void ClosePageMenu() => editor?.CloseMenu();
+
+    private void CloseTopBarPopovers() => topBar?.ClosePopovers();
 
     // Enter in the title field or Create subpage; Esc cancels. The new page opens through RequestOpen, so a dirty
     // editor asks first.
@@ -4224,8 +4252,8 @@ else
         }
 
         subpaging = false;
-        FocusMenuButton();
         await RequestOpen(made.Text);
+        FocusMenuButton();
         ShowStatus($"Created {DesktopText.OneLine(made.Text)}", "accent");
     }
 
@@ -4269,14 +4297,16 @@ else
         }
 
         moving = false;
-        FocusMenuButton();
         if (moved.Reason == ActionReason.Unchanged)
         {
+            FocusMenuButton();
             ShowStatus(string.Empty, string.Empty);
             return;
         }
 
-        if (await ShowRelocated(moved, origin))
+        bool shown = await ShowRelocated(moved, origin);
+        FocusMenuButton();
+        if (shown)
         {
             ShowStatus($"Moved to {DesktopText.OneLine(moved.Text)}" + PinnedNotSavedSuffix(moved),
                 moved.PinnedNotSaved ? "red" : "accent");
@@ -5459,7 +5489,7 @@ else
         }
     }
 
-    // The shown page's actions for the top bar's More actions menu: a plain or sensitive note's, with End the day
+    // The shown page's actions for the note's More actions menu: a plain or sensitive note's, with End the day
     // and Standup first on today's daily note; none with no note open or on a page (Triage, People, Tags, Settings, an appointment).
     private IReadOnlyList<PageAction> PageActionsFor(DesktopSnapshot snapshot)
     {

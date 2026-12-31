@@ -32,7 +32,7 @@ removes the line like `TriageToTodo`; a name `NormalizeTyped` refuses or that do
 `TodoPanel` has an entry row (`DesktopActions.AddTodo`). `NotesPanel` has a new-note entry row (text field + `New
 note`; Enter or the button calls `CreateNote`; on Done the field clears, the note opens through `Main`'s `RequestOpen`
 (a dirty editor asks first) and a `role="status"` line shows `Created <name>` (accent), else the red text). While a
-note is open its actions are in the top bar's More actions menu (also when the note can't be read; job 200), and
+note is open its actions are in its header's More actions menu (also when the note can't be read; job 200), and
 `.note-toolbar` above it exists only while a form is open: `Rename` swaps in a prefilled name
 field (Enter or `Save name` renames and reopens the note under the new name; Esc or `Cancel` closes the form;
 a dirty editor is refused with red `Save <name> first.`), `Delete` asks `Delete <name>? This can't be undone.`
@@ -132,7 +132,7 @@ The plain-note menu also has `New subpage` (field `Subpage title`, `Create subpa
 with the parent, empty = top level, `Move here` / `Cancel`; Done reopens the note and shows `Moved to <name>`);
 both, like Rename, refuse a dirty editor with `Save <name> first.`. When either field closes (Cancel, Esc, a Done
 Create subpage, a Done Move, also Unchanged), the focus goes back to the More actions button
-(`button.page-menu-open`, `TopBar.FocusMenuButton()`, focused once it is enabled again; job 617); a refused or
+(`button.page-menu-open`, `NoteEditor.FocusMenuButton()`, focused once it is enabled again; job 617); a refused or
 failed action keeps the field and its focus. When the store's re-check finds the note or a folder on the way changed
 (`NoteChangedException`), Move, Rename, Delete and Create subpage fail with the red line `NoteChangedText`:
 `<name> changed on disk while Context was changing it. Check it and try again.` Rename prefills `Title`, Export suggests
@@ -995,5 +995,5 @@ when it can't be replaced where it is, else `Updates itself from the develop|sta
 `No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when failed); it re-renders on
 `UpdateStatus.Changed` and has no button and no dialog. `wwwroot/index.html` (CSP meta tag,
 `img-src 'self' blob: data:` (`blob:` for attachment images, `data:` for Mermaid diagrams, job 912), `frame-src 'self'`
-for the Mermaid frame (job 263), only `journal.js`, `keys.js` (job 948), `editor/editor.js`, `titlebar/titlebar.js` and
-`_framework/blazor.webview.js`, in that order), `wwwroot/app.css` and `wwwroot/editor/editor.css`.
+for the Mermaid frame (job 263), only `journal.js`, `keys.js` (job 948), `pagemenu.js` (job 1130), `editor/editor.js`,
+`titlebar/titlebar.js` and `_framework/blazor.webview.js`, in that order), `wwwroot/app.css` and `wwwroot/editor/editor.css`.

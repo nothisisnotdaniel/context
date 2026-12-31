@@ -1,0 +1,232 @@
+@* The shown note's More actions (job 200, job 1130: a pill at the end of the note's title bar, beside the formatting
+   pills; it was the top bar's last button before). Three dots open the page's actions as a menu; the chosen item's id
+   goes to the parent, which runs it. With no actions nothing is rendered. The menu's place in the window is set by
+   pagemenu.js through EditorInterop: under the pill, inside the window, also after a resize or a scroll. Keys inside
+   the menu and on the pill still bubble, for the app's own keys on .layout; OnEscape tells the note editor around it
+   that an Escape was used here, so it doesn't end focus mode. *@
+@implements IAsyncDisposable
+
+@if (PageActions.Count > 0)
+{
+    <div class="page-actions" @onkeydown="Key">
+        <button type="button" class="page-menu-open" aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded="@(MenuShown ? "true" : "false")"
+                disabled="@PageActionsDisabled" @ref="menuButton" @onclick="ToggleMenu"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="none" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+        @if (MenuShown)
+        {
+            <div class="page-menu-backdrop" @onclick="Close"></div>
+            <div class="page-menu" role="menu" aria-label="More actions" @ref="menu" @onkeydown="MenuKey" @onkeydown:preventDefault="true">
+                @for (int i = 0; i < PageActions.Count; i++)
+                {
+                    int index = i;
+                    PageAction action = PageActions[index];
+                    @if (action.Checked is { } on)
+                    {
+                        <button type="button" class="@action.Id" role="menuitemcheckbox" aria-checked="@(on ? "true" : "false")" title="@action.Title" tabindex="-1"
+                                @ref="items[index]" @onfocus="() => focused = index" @onclick="() => Choose(action.Id)">@action.Label</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="@action.Id" role="menuitem" title="@action.Title" tabindex="-1"
+                                @ref="items[index]" @onfocus="() => focused = index" @onclick="() => Choose(action.Id)">@action.Label</button>
+                    }
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private bool disposed;
+    private bool menuOpen;
+    private int focusItem = -1;
+    private int focused = -1;
+    private bool focusMenuButton;
+    private ElementReference menuButton;
+    private ElementReference menu;
+    private ElementReference[] items = [];
+
+    // The open menu pagemenu.js keeps in place, until ReleasePageMenu; null while none is.
+    private ElementReference? placed;
+
+    [Inject]
+    internal EditorInterop Bridge { get; set; } = null!;
+
+    /// <summary>The shown page's actions, in menu order; empty renders nothing.</summary>
+    [Parameter]
+    public IReadOnlyList<PageAction> PageActions { get; set; } = [];
+
+    /// <summary>True while an action runs or a form is open: the More actions button is disabled.</summary>
+    [Parameter]
+    public bool PageActionsDisabled { get; set; }
+
+    /// <summary>Called with the chosen menu item's id.</summary>
+    [Parameter]
+    public EventCallback<string> OnPageAction { get; set; }
+
+    /// <summary>Called when the menu opens: the parent closes the top bar's popovers.</summary>
+    [Parameter]
+    public EventCallback OnOpen { get; set; }
+
+    /// <summary>Called for an Escape in the menu or on its button, before the event reaches the elements around it.</summary>
+    [Parameter]
+    public EventCallback OnEscape { get; set; }
+
+    // The menu shows only while it has items and its button is enabled, so a running action or an open form hides it.
+    private bool MenuShown => menuOpen && PageActions.Count > 0 && !PageActionsDisabled;
+
+    protected override void OnParametersSet()
+    {
+        if (items.Length != PageActions.Count)
+        {
+            items = new ElementReference[PageActions.Count];
+        }
+
+        // A menu hidden because the list emptied or the actions were disabled stays closed when they come back.
+        if (PageActions.Count == 0 || PageActionsDisabled)
+        {
+            menuOpen = false;
+            focusItem = -1;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!MenuShown && placed is { } gone)
+        {
+            placed = null;
+            await Bridge.ReleasePageMenu(gone);
+        }
+
+        // Placed before an item takes the focus: until then the menu is hidden (app.css), and a hidden item can't.
+        if (MenuShown && placed is null && !disposed)
+        {
+            placed = menu;
+            await Bridge.PlacePageMenu(menuButton, menu);
+        }
+
+        // The menu just opened or an arrow key moved: that item takes the focus.
+        if (focusItem >= 0 && MenuShown && !disposed && focusItem < items.Length)
+        {
+            int index = focusItem;
+            focusItem = -1;
+            await items[index].FocusAsync();
+        }
+
+        // Esc closed the menu, or the field one of its actions opened closed (job 617): the focus goes back to its
+        // button once it is enabled again. The bar around it is sticky, so nothing scrolls for it.
+        if (focusMenuButton && !disposed && PageActions.Count > 0 && !PageActionsDisabled)
+        {
+            focusMenuButton = false;
+            await menuButton.FocusAsync(preventScroll: true);
+        }
+    }
+
+    // The note closed, or another one opened: the menu's window listeners go with it.
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        if (placed is { } open)
+        {
+            placed = null;
+            await Bridge.ReleasePageMenu(open);
+        }
+    }
+
+    /// <summary>
+    /// Job 617: gives the More actions button the focus after the next render in which it is enabled (Main asks for it
+    /// when the New subpage or Move field closes).
+    /// </summary>
+    public void FocusMenuButton()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        focusMenuButton = true;
+        StateHasChanged();
+    }
+
+    /// <summary>Closes an open menu without moving the focus (a popover of the top bar opens).</summary>
+    public void CloseMenu()
+    {
+        if (disposed || !menuOpen)
+        {
+            return;
+        }
+
+        Close();
+        StateHasChanged();
+    }
+
+    private async Task ToggleMenu()
+    {
+        menuOpen = !menuOpen;
+        focusItem = menuOpen ? 0 : -1;
+        focused = menuOpen ? 0 : -1;
+        if (menuOpen)
+        {
+            await OnOpen.InvokeAsync();
+        }
+    }
+
+    private void Close()
+    {
+        menuOpen = false;
+        focusItem = -1;
+    }
+
+    // An item was chosen (click, or Return through MenuKey): the menu closes and the parent runs the action. A second
+    // event for the same choice (the browser's click after Return) finds the menu closed and does nothing.
+    private async Task Choose(string id)
+    {
+        if (!MenuShown)
+        {
+            return;
+        }
+
+        Close();
+        await OnPageAction.InvokeAsync(id);
+    }
+
+    // Keys inside the open menu (their browser default is prevented, so Return gives no second click and arrows don't
+    // scroll): arrows move between the items and wrap, Return or Space runs the focused one, Esc or Tab closes the menu
+    // and gives the focus back to its button.
+    private async Task MenuKey(KeyboardEventArgs e)
+    {
+        int count = PageActions.Count;
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                focused = (focused + 1) % count;
+                focusItem = focused;
+                break;
+            case "ArrowUp":
+                focused = (focused - 1 + count) % count;
+                focusItem = focused;
+                break;
+            case "Enter":
+            case " ":
+                if (focused >= 0 && focused < count)
+                {
+                    await Choose(PageActions[focused].Id);
+                }
+
+                break;
+            case "Escape":
+            case "Tab":
+                Close();
+                focusMenuButton = true;
+                break;
+        }
+    }
+
+    // Runs after MenuKey (the event bubbles) and before the note editor's own handler.
+    private async Task Key(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            await OnEscape.InvokeAsync();
+        }
+    }
+}
