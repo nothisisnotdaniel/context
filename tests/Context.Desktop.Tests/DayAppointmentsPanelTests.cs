@@ -266,6 +266,9 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         ];
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         WaitForItems(cut, 3);
+        // The Outlook read ends with a refresh of its own; only when that has rendered do the rows stay put.
+        await data.State!.OutlookSettled().WaitAsync(Wait);
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
 
         Assert.Equal(["08:30-09:30 Standup", "10:30-11:00 From Outlook", "11:00-12:00 Plan"], Items(cut));
         Assert.Empty(cut.FindAll(".day-appointments .outlook-status"));

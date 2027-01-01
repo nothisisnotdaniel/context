@@ -166,7 +166,9 @@ public sealed class NoteHistoryActionsTests : IDisposable
     [Fact]
     public async Task SaveNote_Sensitive_KeepsTheSealedBytes()
     {
-        await Sealed("Plan", "old\n");
+        // Base64 never has a "-", so the random sealed bytes cannot hold this by chance (job 1167).
+        const string Marker = "old-text-7c1d";
+        await Sealed("Plan", Marker + "\n");
         EditableNote opened = (await data.State!.ReadSensitive("Plan"))!;
         byte[] before = File.ReadAllBytes(opened.Path);
 
@@ -175,7 +177,7 @@ public sealed class NoteHistoryActionsTests : IDisposable
         Assert.Equal(ActionKind.Done, result.Kind);
         Assert.Equal(1, data.Keys.Agrees);
         Assert.Equal(before, File.ReadAllBytes(Path.Combine(data.Root, ".history", "Plan", Id + "~Plan.ctxs")));
-        Assert.DoesNotContain("old", Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(data.Root, ".history", "Plan", Id + "~Plan.ctxs"))), StringComparison.Ordinal);
+        Assert.DoesNotContain(Marker, Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(data.Root, ".history", "Plan", Id + "~Plan.ctxs"))), StringComparison.Ordinal);
     }
 
     // AC-8: a sensitive rename moves every version to .history/<New>/; an old one still opens, with one Agree.

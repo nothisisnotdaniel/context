@@ -24,6 +24,20 @@ internal static class LayoutSnapshot
         return files;
     }
 
+    /// <summary>
+    /// <see cref="Take"/> with <c>context.db</c> read under the index gate, as in
+    /// <see cref="DesktopFixture.SnapshotUnderIndexGate"/> (job 1167). The layout's save is waited for before the gate is
+    /// taken: waiting inside it could hold up the very render the wait needs.
+    /// </summary>
+    public static SortedDictionary<string, string> TakeUnderIndexGate(
+        IRenderedComponent<Main> cut, DesktopFixture data, bool syncFirst)
+    {
+        WaitSaved(cut);
+        SortedDictionary<string, string> files = data.SnapshotUnderIndexGate(syncFirst, SettingsStore.FileName);
+        files[SettingsStore.FileName] = Settings(data.Root);
+        return files;
+    }
+
     /// <summary>The settings under <paramref name="root"/> without the saved layout, as JSON text.</summary>
     public static string Settings(string root)
     {

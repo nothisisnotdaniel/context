@@ -51,12 +51,14 @@ public sealed class SealedNoteTests : IDisposable
     [Fact]
     public void Seal_WritesTheV1Format_WithoutPlainText()
     {
-        byte[] file = SealedNote.Seal("Plan", "before " + Marker + " after", Recipients());
+        // Base64 never has a "-", so the random sealed bytes cannot hold the name by chance (job 1167).
+        const string Name = "Plan-name-7c1d";
+        byte[] file = SealedNote.Seal(Name, "before " + Marker + " after", Recipients());
 
         string json = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(file);
         Assert.DoesNotContain(Marker, json, StringComparison.Ordinal);
         Assert.DoesNotContain(Convert.ToBase64String(Encoding.UTF8.GetBytes(Marker)), json, StringComparison.Ordinal);
-        Assert.DoesNotContain("Plan", json, StringComparison.Ordinal);
+        Assert.DoesNotContain(Name, json, StringComparison.Ordinal);
         JsonObject root = JsonNode.Parse(json)!.AsObject();
         Assert.Equal(["v", "nonce", "tag", "text", "keys"], root.Select(p => p.Key).ToArray());
         Assert.Equal(1, root["v"]!.GetValue<int>());

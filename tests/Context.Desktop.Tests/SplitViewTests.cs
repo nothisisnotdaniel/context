@@ -557,15 +557,20 @@ public sealed class SplitViewTests : IDisposable
         await RunPalette(cut, "/settings");
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal), Wait);
         await StaleClick.ClickAsync(cut, "button.backup-now");
+        // Any result ends the wait, so a refusal fails with its own text (job 1167).
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".backup-result")), Wait);
+        IElement result = cut.Find(".backup-result");
 
         if (saveFails)
         {
-            cut.WaitForAssertion(() => Assert.Equal("Save Alpha first.", cut.Find(".backup-result.red").TextContent), Wait);
+            Assert.Equal("Save Alpha first.", result.TextContent);
+            Assert.Contains("red", result.ClassList);
             Assert.Empty(Directory.GetFileSystemEntries(target));
             return;
         }
 
-        cut.WaitForAssertion(() => Assert.StartsWith("Backed up ", cut.Find(".backup-result.accent").TextContent, StringComparison.Ordinal), Wait);
+        Assert.StartsWith("Backed up ", result.TextContent, StringComparison.Ordinal);
+        Assert.Contains("accent", result.ClassList);
         using System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.OpenRead(Assert.Single(Directory.GetFiles(target)));
         using StreamReader reader = new StreamReader(zip.GetEntry("Alpha.md")!.Open());
         Assert.Equal("# Alpha\n\nTyped\n", await reader.ReadToEndAsync());

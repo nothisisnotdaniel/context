@@ -182,10 +182,12 @@ internal static class IcsParser
     /// <summary>
     /// <see cref="Parse(string, TimeZoneInfo, DateOnly)"/> with <paramref name="findSystemZone"/> as the raw zone
     /// lookup (<see cref="TimeZoneInfo.FindSystemTimeZoneById"/> when <c>null</c>); each <c>TZID</c> is looked up at
-    /// most once per call.
+    /// most once per call. <paramref name="budget"/> is for tests only (job 1167): the app passes none and gets
+    /// <see cref="RecurrenceBudget.StepsPerParse"/> steps.
     /// </summary>
     internal static IReadOnlyList<Appointment> Parse(
-        string text, TimeZoneInfo local, DateOnly day, Func<string, TimeZoneInfo>? findSystemZone)
+        string text, TimeZoneInfo local, DateOnly day, Func<string, TimeZoneInfo>? findSystemZone,
+        RecurrenceBudget? budget = null)
     {
         List<EventBuilder> events = Scan(text, new ZoneCache(findSystemZone));
         DateTime from = day.ToDateTime(TimeOnly.MinValue);
@@ -193,7 +195,7 @@ internal static class IcsParser
 
         Dictionary<string, Exclusions> replaced = Replacements(events, local);
         HashSet<string> privateSeries = PrivateSeries(events);
-        RecurrenceBudget budget = new RecurrenceBudget();
+        budget ??= new RecurrenceBudget();
         List<Appointment> result = [];
         foreach (EventBuilder builder in events)
         {

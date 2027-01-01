@@ -80,18 +80,6 @@ public sealed class MailDigestPanelTests : IDisposable
         return ((ElementReference)last.Arguments[0]!).Id;
     }
 
-    // Every file under the data folder with its bytes.
-    private SortedDictionary<string, byte[]> Files()
-    {
-        SortedDictionary<string, byte[]> files = new(StringComparer.Ordinal);
-        foreach (string path in Directory.EnumerateFiles(data.Root, "*", SearchOption.AllDirectories))
-        {
-            files[Path.GetRelativePath(data.Root, path).Replace('\\', '/')] = File.ReadAllBytes(path);
-        }
-
-        return files;
-    }
-
     // AC-5: with the digest setting off, Outlook off or Outlook not Available the page says so in grey and never reads.
     [Theory]
     [InlineData(false, true, "Available")]
@@ -319,9 +307,8 @@ public sealed class MailDigestPanelTests : IDisposable
         IRenderedComponent<Main> cut = await Open();
         // The open page is saved as the layout in the background (job 1156).
         LayoutSnapshot.WaitSaved(cut);
-        // While a reload runs, context.db can be in use, and reading it then fails.
         await data.State!.ReloadsSettled().WaitAsync(Wait);
-        SortedDictionary<string, byte[]> before = Files();
+        SortedDictionary<string, string> before = data.SnapshotUnderIndexGate(syncFirst: true);
 
         await ReadMail(cut);
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".digest-row").Count), Wait);
@@ -331,10 +318,10 @@ public sealed class MailDigestPanelTests : IDisposable
         }
 
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".digest-row")), Wait);
+        // Every Outlook read ends with a refresh of its own, which syncs context.db (job 1167).
+        await data.State!.OutlookSettled().WaitAsync(Wait);
         await data.State!.ReloadsSettled().WaitAsync(Wait);
-        SortedDictionary<string, byte[]> after = Files();
-        Assert.Equal(before.Keys, after.Keys);
-        Assert.All(before, f => Assert.Equal(f.Value, after[f.Key]));
+        Assert.Equal(before, data.SnapshotUnderIndexGate(syncFirst: false));
         Assert.Empty(data.Todos!.List());
     }
 

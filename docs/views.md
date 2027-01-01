@@ -105,9 +105,9 @@ Read this before you change the review view, the done log, the current view, the
     at most `RecurrenceRule.MaxPeriodsPerEvent`
     (50,000) periods per event and `RecurrenceBudget.StepsPerParse` (1,000,000) steps per `Parse`, after which events
     show only DTSTART and `RDATE`s. `CalendarStoreTests.Day_HostileRules_FastAndReadable` bounds a hostile 5 MB file
-    at `HostileSlowdownLimit` (4) times a plain file of the same size, best of 3 each and interleaved, not at a fixed
-    wall-clock time (job 535). Not supported: `VTIMEZONE`, `EXRULE`, `RANGE=THISANDFUTURE`, occurrences on
-    person pages. The current view shows each appointment with its time
+    at 1,000,000 counted steps (`RecurrenceBudget.Used`), a number of its own and not `StepsPerParse`, and measures no
+    time (job 1167); only tests pass `Parse` a budget. Not supported: `VTIMEZONE`, `EXRULE`,
+    `RANGE=THISANDFUTURE`, occurrences on person pages. The current view shows each appointment with its time
     text (`CurrentView.TimeText`: `all day` or `HH:mm-HH:mm`, `…` for a side outside today, `[d 00:00, d+1 00:00)`,
     so an end at the next midnight shows as `…` too, job 942), its one-line summary or `(no title)` and its
     one-line location; with none, `No appointments today. Put .ics files in <root>/calendar …`; then

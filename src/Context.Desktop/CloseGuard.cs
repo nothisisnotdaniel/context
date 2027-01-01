@@ -5,7 +5,9 @@ namespace Context;
 /// close and runs the save asynchronously (never blocking the window thread on the Blazor dispatcher). When the save
 /// leaves nothing unsaved it calls the close action once; otherwise <c>Main</c> asks <c>Discard changes to
 /// &lt;name&gt;?</c> and calls <see cref="Discard"/> on Discard; when the save throws, <c>Main</c> shows a red line and the
-/// window stays open (job 616). One per app (a singleton).
+/// window stays open (job 616). A close while the save runs is cancelled and starts nothing; once the save has failed,
+/// the next close saves and asks again, even while the page is still showing the question or the red line (job 1167).
+/// One per app (a singleton).
 /// </summary>
 internal sealed class CloseGuard
 {
@@ -113,13 +115,26 @@ internal sealed class CloseGuard
             threw = true;
         }
 
+        if (saved)
+        {
+            // saving stays set until CloseNow has set allowed, so no close in between starts a second save.
+            CloseNow();
+            return;
+        }
+
+        // Cleared before the page answers (job 1167): a close right after Cancel must ask again.
+        lock (gate)
+        {
+            saving = false;
+        }
+
         try
         {
             if (threw)
             {
                 await failed();
             }
-            else if (!saved)
+            else
             {
                 await ask();
             }
@@ -127,18 +142,6 @@ internal sealed class CloseGuard
         catch (Exception)
         {
             // The page is gone or its callback threw; the window stays open and nothing is lost by closing it later.
-        }
-        finally
-        {
-            lock (gate)
-            {
-                saving = false;
-            }
-        }
-
-        if (saved)
-        {
-            CloseNow();
         }
     }
 

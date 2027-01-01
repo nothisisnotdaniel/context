@@ -27,6 +27,9 @@ internal sealed class RecurrenceBudget
         left = steps;
     }
 
+    /// <summary>The steps taken so far (job 1167: tests bound the work by it instead of by time).</summary>
+    internal int Used { get; private set; }
+
     /// <summary>Takes <paramref name="steps"/> steps; false (and nothing taken) when not that many are left.</summary>
     public bool Take(int steps)
     {
@@ -37,6 +40,7 @@ internal sealed class RecurrenceBudget
         }
 
         left -= steps;
+        Used += steps;
         return true;
     }
 }
