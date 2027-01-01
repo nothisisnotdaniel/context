@@ -54,9 +54,9 @@ internal sealed class CalendarStore
     public TimeZoneInfo Zone => local;
 
     /// <summary>
-    /// Test hook (job 958): runs in <see cref="Read"/> before each file's parse, outside its
-    /// <see cref="FormatException"/> catch, so a test can make the parse throw something else; <c>null</c> in
-    /// production.
+    /// Test hook (job 958): runs in <see cref="Read"/> and <see cref="Counts"/> before each text's parse, outside the
+    /// <see cref="FormatException"/> catch, so a test can make the parse throw something else, or count the parses;
+    /// <c>null</c> in production.
     /// </summary>
     internal Action? BeforeParse { get; init; }
 
@@ -78,6 +78,65 @@ internal sealed class CalendarStore
         DateTime from = day.ToDateTime(TimeOnly.MinValue);
         DateTime to = from.AddDays(1);
         return Read(extra, a => Overlaps(a, from, to), text => IcsParser.Parse(text, local, day), sources);
+    }
+
+    /// <summary>
+    /// How many appointments each of the <paramref name="days"/> days from <paramref name="first"/> on has (job 1171,
+    /// the month calendar's markers): for each day as many as <see cref="Day(DateOnly, IReadOnlyList{Appointment})"/>
+    /// lists from the files and <paramref name="cached"/>, the feed's cached text (<c>null</c>: none). Each file and the
+    /// cached text is read and parsed once for the whole range, with one <see cref="RecurrenceBudget"/> each; a text
+    /// that can't be read counts nothing.
+    /// </summary>
+    public IReadOnlyList<int> Counts(DateOnly first, int days, string? cached)
+    {
+        int[] counts = new int[days];
+        DateOnly last = first.AddDays(days - 1);
+        if (cached is not null)
+        {
+            CountText(cached);
+        }
+
+        foreach (string path in Files(Folder, []))
+        {
+            if (ReadText(path) is { } text)
+            {
+                CountText(text);
+            }
+        }
+
+        return counts;
+
+        void CountText(string text)
+        {
+            BeforeParse?.Invoke();
+            try
+            {
+                foreach (Appointment appointment in IcsParser.Range(text, local, first, last))
+                {
+                    Tally(counts, first, appointment.Start, appointment.End);
+                }
+            }
+            catch (FormatException)
+            {
+                // Not iCalendar: the day list says so, the markers leave it out.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds 1 to each day of <paramref name="counts"/> (the first is <paramref name="first"/>) that the span touches, by
+    /// the rule of <see cref="Overlaps(Appointment, DateTime, DateTime)"/>.
+    /// </summary>
+    internal static void Tally(int[] counts, DateOnly first, DateTime start, DateTime end)
+    {
+        DateTime from = first.ToDateTime(TimeOnly.MinValue);
+        for (int i = 0; i < counts.Length; i++)
+        {
+            if (Overlaps(start, end, from.AddDays(i), from.AddDays(i + 1)))
+            {
+                counts[i]++;
+            }
+        }
     }
 
     /// <summary>
@@ -160,19 +219,22 @@ internal sealed class CalendarStore
     /// <summary>
     /// True when the appointment's span overlaps <c>[from, to)</c>, or it has no length and starts in it.
     /// </summary>
-    internal static bool Overlaps(Appointment appointment, DateTime from, DateTime to)
+    internal static bool Overlaps(Appointment appointment, DateTime from, DateTime to) =>
+        Overlaps(appointment.Start, appointment.End, from, to);
+
+    private static bool Overlaps(DateTime start, DateTime end, DateTime from, DateTime to)
     {
-        if (appointment.End < appointment.Start)
+        if (end < start)
         {
             return false;
         }
 
-        if (appointment.Start == appointment.End)
+        if (start == end)
         {
-            return appointment.Start >= from && appointment.Start < to;
+            return start >= from && start < to;
         }
 
-        return appointment.Start < to && appointment.End > from;
+        return start < to && end > from;
     }
 
     /// <summary>The top-level <c>*.ics</c> files, sorted by name; none when the folder doesn't exist.</summary>

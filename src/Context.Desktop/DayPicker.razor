@@ -4,8 +4,11 @@
    one day button as the tab stop: arrows move it by a day or a week, PageUp/PageDown by a month, never outside
    1900..2100. A click or Return picks a day once; Esc or the backdrop asks the parent to close. With OnToday set, a
    Today button below the grid shows today. Job 948: while it is open, the grid prevents the browser's default (page
-   scrolling) for exactly the keys DayKey moves by, through EditorInterop (keys.js); every other key keeps it. *@
-@inherits ClickComponent
+   scrolling) for exactly the keys DayKey moves by, through EditorInterop (keys.js); every other key keeps it.
+   Job 1171: a dot marks a day with a daily or meeting note (by the snapshot's note names), a bar one with appointments
+   (DesktopState.MonthAppointments, plus OutlookMonth when Outlook is on); the day's label says both in words. The grid
+   never waits for them: they follow when they are read, and again after every state change. *@
+@inherits StateComponent
 @implements IAsyncDisposable
 
 <div class="day-pick-backdrop" @onclick="Close"></div>
@@ -39,17 +42,27 @@
                         bool isSelected = Selected == day;
                         bool isToday = Today == day;
                         bool isFocus = day == focusDay;
+                        bool inRange = MonthGrid.InRange(day);
+                        bool hasNotes = inRange && noteDays.Contains(day);
+                        int appointments = inRange ? Appointments(index) : 0;
+                        string label = MonthGrid.DayLabel(day, hasNotes, appointments);
                         <td role="gridcell" aria-selected="@(isSelected ? "true" : null)">
-                            <button type="button" class="@DayClass(day, isToday, isSelected)" aria-label="@MonthGrid.DayLabel(day)"
+                            <button type="button" class="@DayClass(day, isToday, isSelected)" aria-label="@label" title="@label"
                                     aria-current="@(isToday ? "date" : null)" tabindex="@(isFocus ? "0" : "-1")"
-                                    disabled="@(!MonthGrid.InRange(day))" @ref="dayButtons[index]"
-                                    @onclick="() => PickDayAsync(day)" @onkeydown="DayKey">@day.Day</button>
+                                    disabled="@(!inRange)" @ref="dayButtons[index]"
+                                    @onclick="() => PickDayAsync(day)" @onkeydown="DayKey">@day.Day@if (hasNotes)
+                                    {<span class="note-mark" aria-hidden="true"></span>}@if (appointments > 0)
+                                    {<span class="appointment-mark" aria-hidden="true"></span>}</button>
                         </td>
                     }
                 </tr>
             }
         </tbody>
     </table>
+    @if (outlookMonth is { } read && read.Start == GridStart && OutlookStatusLine.Text(read.Status) is { } outlookLine)
+    {
+        <p class="outlook-status @OutlookStatusLine.Css(read.Status)" role="status">@outlookLine</p>
+    }
     @if (OnToday.HasDelegate)
     {
         <button type="button" class="day-pick-today" @onclick="TodayAsync">Today</button>
@@ -64,11 +77,20 @@
 
     private readonly ElementReference[] dayButtons = new ElementReference[MonthGrid.Days];
     private ElementReference grid;
-    private bool disposed;
     private bool focusDayPending = true;
     private bool done;
     private DateOnly shownMonth;
     private DateOnly focusDay;
+
+    // Job 1171: the days with a note, of the snapshot they were taken from.
+    private DesktopSnapshot? noteSnapshot;
+    private HashSet<DateOnly> noteDays = [];
+
+    // The last counts read, each with the first day of the grid they are for: they show only in that grid, so a late
+    // answer never marks another month, and the old ones stay until new ones replace them.
+    private (DateOnly Start, IReadOnlyList<int> Counts)? monthCounts;
+    private (DateOnly Start, OutlookStatus Status, IReadOnlyList<int> Counts)? outlookMonth;
+    private volatile int request;
 
     /// <summary>Today, marked in the calendar; the calendar opens on it when no day is selected.</summary>
     [Parameter]
@@ -90,11 +112,104 @@
     [Parameter]
     public EventCallback OnToday { get; set; }
 
+    private DateOnly GridStart => MonthGrid.Start(shownMonth);
+
     protected override void OnInitialized()
     {
+        base.OnInitialized();
         // The parent renders the calendar only while it is open, so this runs on every opening.
         focusDay = MonthGrid.Clamp(Selected ?? Today);
         shownMonth = MonthGrid.MonthOf(focusDay);
+        ReadNoteDays();
+        StartLoad();
+    }
+
+    // A note or calendar file changed, the Outlook setting did, or an Outlook read ended: the markers are read again.
+    protected override Task OnStateChangedAsync()
+    {
+        if (Disposed)
+        {
+            return Task.CompletedTask;
+        }
+
+        ReadNoteDays();
+        StateHasChanged();
+        return LoadAsync();
+    }
+
+    // The days with a daily or meeting note, by the snapshot's note names only; a locked note's text is never needed.
+    private void ReadNoteDays()
+    {
+        if (Snapshot is not { } snapshot || ReferenceEquals(snapshot, noteSnapshot))
+        {
+            return;
+        }
+
+        noteSnapshot = snapshot;
+        noteDays = snapshot.Notes.Concat(snapshot.Sensitive)
+            .Select(note => MeetingNote.NoteDay(note.Name))
+            .OfType<DateOnly>()
+            .ToHashSet();
+    }
+
+    // The appointments of the grid's day at index: the files' and the feed's once they are read, plus Outlook's.
+    private int Appointments(int index)
+    {
+        if (monthCounts is not { } counts || counts.Start != GridStart)
+        {
+            return 0;
+        }
+
+        return counts.Counts[index]
+            + (outlookMonth is { Status: OutlookStatus.Ok } read && read.Start == GridStart ? read.Counts[index] : 0);
+    }
+
+    // Reads the shown month's appointments without holding up the opening or paging; counted as a reload of the state,
+    // so tests can wait for it.
+    private void StartLoad()
+    {
+        State.BeginReload();
+        _ = Run();
+
+        async Task Run()
+        {
+            try
+            {
+                await LoadAsync();
+            }
+            finally
+            {
+                State.EndReload();
+            }
+        }
+    }
+
+    // The state's reads never throw. The newest request wins: an answer to an older one, or after closing, is dropped.
+    private Task LoadAsync()
+    {
+        int mine = ++request;
+        DateOnly start = GridStart;
+        return Task.WhenAll(LoadFiles(mine, start), LoadOutlook(mine, start));
+    }
+
+    private async Task LoadFiles(int mine, DateOnly start)
+    {
+        IReadOnlyList<int> counts = await State.MonthAppointments(start);
+        if (mine == request)
+        {
+            monthCounts = (start, counts);
+            RenderLoaded();
+        }
+    }
+
+    private async Task LoadOutlook(int mine, DateOnly start)
+    {
+        // null: another Outlook read runs; its end changes the state, and the month then shown asks again.
+        if (await State.OutlookMonth(start, () => mine == request && !Disposed) is { } read && mine == request)
+        {
+            outlookMonth = (start, read.Status, read.Counts);
+            RenderLoaded();
+        }
     }
 
     [Inject]
@@ -103,13 +218,13 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         // Job 948: the arrows and Page keys on the grid move the focus day only, never the page behind.
-        if (firstRender && !disposed)
+        if (firstRender && !Disposed)
         {
             await Bridge.PreventKeys(grid, MoveKeys);
         }
 
         // The calendar just opened or a key moved the focus day: that day's button takes the focus.
-        if (focusDayPending && !done && !disposed)
+        if (focusDayPending && !done && !Disposed)
         {
             focusDayPending = false;
             int index = focusDay.DayNumber - MonthGrid.Start(shownMonth).DayNumber;
@@ -123,7 +238,7 @@
     // The parent closed the calendar (Esc, a pick, the backdrop): the grid's key listener goes with it.
     public async ValueTask DisposeAsync()
     {
-        disposed = true;
+        Dispose();
         await Bridge.ReleaseKeys(grid);
     }
 
@@ -164,6 +279,7 @@
 
         shownMonth = month;
         focusDay = MonthGrid.AddMonths(focusDay, months);
+        StartLoad();
     }
 
     // A day was chosen (click, or Return through DayKey): the parent opens the day and closes the calendar. A second
@@ -241,7 +357,11 @@
         }
 
         focusDay = next;
-        shownMonth = MonthGrid.MonthOf(next);
         focusDayPending = true;
+        if (MonthGrid.MonthOf(next) != shownMonth)
+        {
+            shownMonth = MonthGrid.MonthOf(next);
+            StartLoad();
+        }
     }
 }

@@ -322,6 +322,32 @@ internal static class MeetingNote
     }
 
     /// <summary>
+    /// The day a note is for by its <paramref name="name"/> alone (job 1171, the month calendar's markers), or
+    /// <c>null</c>: a daily note (<see cref="DailyNote.NameFor"/>), a meeting note (<see cref="DayOf"/>) or one with a
+    /// name from before job 220, a top-level <c>yyyy-MM-dd &lt;title&gt;</c> (<see cref="LegacyNameFor"/>).
+    /// </summary>
+    public static DateOnly? NoteDay(string name)
+    {
+        if (DayOf(name) is { } meeting)
+        {
+            return meeting;
+        }
+
+        bool daily = name.Length == DateFormat.Length;
+        bool legacy = name.Length > DateFormat.Length + 1 && name[DateFormat.Length] == ' ' && !name.Contains('/');
+        if (!daily && !legacy)
+        {
+            return null;
+        }
+
+        string date = name[..DateFormat.Length];
+        return date.All(c => c == '-' || char.IsAsciiDigit(c))
+            && DateOnly.TryParseExact(date, DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day)
+            ? day
+            : null;
+    }
+
+    /// <summary>
     /// Whether the meeting note of <paramref name="appointment"/> exists (job 395): the same lookups as
     /// <see cref="Ensure"/> makes before it creates one (<see cref="NameFor"/> as a plain note, then
     /// <see cref="LegacyNameFor"/> as a plain or sensitive note), so true exactly when <see cref="Ensure"/> would write

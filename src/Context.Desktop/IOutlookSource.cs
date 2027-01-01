@@ -68,6 +68,14 @@ internal interface IOutlookSource
     public OutlookRead<Appointment> Appointments(DateOnly day, TimeZoneInfo zone);
 
     /// <summary>
+    /// How many appointments each of the <paramref name="days"/> days from <paramref name="first"/> on has in
+    /// <paramref name="zone"/> (job 1171, the month calendar's markers), in one read-only walk: Ok with one number per
+    /// day, private items not counted. Reads only each item's sensitivity, start, end and all-day flag; a range with
+    /// too many items to count is Failed, never a wrong number.
+    /// </summary>
+    public OutlookRead<int> Month(DateOnly first, int days, TimeZoneInfo zone);
+
+    /// <summary>
     /// At most <paramref name="max"/> Inbox mails received since <paramref name="sinceUtc"/>, newest first, read-only
     /// (job 286): only subject, sender name, received time, message class and the first
     /// <see cref="MailDigest.MaxBodyLength"/> body characters; private items are skipped.
@@ -131,6 +139,8 @@ internal sealed class UnsupportedOutlookSource : IOutlookSource
     public OutlookAvailability Availability() => OutlookAvailability.Unsupported;
 
     public OutlookRead<Appointment> Appointments(DateOnly day, TimeZoneInfo zone) => new(OutlookReadKind.Failed);
+
+    public OutlookRead<int> Month(DateOnly first, int days, TimeZoneInfo zone) => new(OutlookReadKind.Failed);
 
     public OutlookRead<MailMessage> RecentMail(DateTime sinceUtc, int max) => new(OutlookReadKind.Failed);
 

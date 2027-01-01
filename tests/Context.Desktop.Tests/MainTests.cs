@@ -6046,7 +6046,7 @@ public sealed class MainTests : IDisposable
         }
 
         string label = day.ToString("dddd, d MMMM yyyy", CultureInfo.InvariantCulture);
-        await StaleClick.ClickAsync(cut, $".day-pick button.day:not(.outside)[aria-label='{label}']");
+        await StaleClick.ClickAsync(cut, $".day-pick button.day:not(.outside)[aria-label^='{label}']");
     }
 
     // 212: picks value and waits until the day's note named name is in the editor, mounted and ready, with its links
@@ -6636,23 +6636,24 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Thursday, 29 October 2026", cut.Find(".day-pick button.day[tabindex='0']").GetAttribute("aria-label"));
         await StaleClick.ClickAsync(cut, ".day-pick-backdrop");
 
+        // 1171: a picked day gets its note, so its label ends in "has notes".
         await PickAndOpen(cut, js, "2026-11-20", "2026-11-20");
         await StaleClick.ClickAsync(cut, "button.day-pick-open");
         Assert.Equal("November 2026", cut.Find(".day-pick table[role=grid]").GetAttribute("aria-label"));
-        Assert.Equal("Friday, 20 November 2026", cut.Find(".day-pick button.day.selected").GetAttribute("aria-label"));
-        Assert.Equal("Friday, 20 November 2026", cut.Find(".day-pick button.day[tabindex='0']").GetAttribute("aria-label"));
+        Assert.StartsWith("Friday, 20 November 2026", cut.Find(".day-pick button.day.selected").GetAttribute("aria-label"), StringComparison.Ordinal);
+        Assert.StartsWith("Friday, 20 November 2026", cut.Find(".day-pick button.day[tabindex='0']").GetAttribute("aria-label"), StringComparison.Ordinal);
         Assert.Contains("outside", cut.Find(".day-pick button.day.today").ClassList);
         await StaleClick.ClickAsync(cut, ".day-pick-backdrop");
 
         await TodayAndOpen(cut, js);
         await StaleClick.ClickAsync(cut, "button.day-pick-open");
         Assert.Equal("October 2026", cut.Find(".day-pick table[role=grid]").GetAttribute("aria-label"));
-        Assert.Equal("Thursday, 29 October 2026", cut.Find(".day-pick button.day.today.selected").GetAttribute("aria-label"));
+        Assert.StartsWith("Thursday, 29 October 2026", cut.Find(".day-pick button.day.today.selected").GetAttribute("aria-label"), StringComparison.Ordinal);
         await StaleClick.ClickAsync(cut, ".day-pick-backdrop");
         await StaleClick.ClickAsync(cut, "button.settings-open");
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".settings-panel")), Wait);
         await StaleClick.ClickAsync(cut, "button.day-pick-open");
-        Assert.Equal("Thursday, 29 October 2026", cut.Find(".day-pick button.day.today.selected").GetAttribute("aria-label"));
+        Assert.StartsWith("Thursday, 29 October 2026", cut.Find(".day-pick button.day.today.selected").GetAttribute("aria-label"), StringComparison.Ordinal);
         await StaleClick.ClickAsync(cut, ".day-pick-backdrop");
     }
 

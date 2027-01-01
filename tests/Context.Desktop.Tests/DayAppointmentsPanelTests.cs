@@ -433,7 +433,7 @@ public sealed class DayAppointmentsPanelTests : IDisposable
     private static string? PickMonth(IRenderedComponent<Main> cut) => cut.Find(".day-appointments .day-pick .day-pick-month").TextContent;
 
     private static IElement PickDay(IRenderedComponent<Main> cut, string label) =>
-        cut.Find($".day-appointments .day-pick button.day[aria-label='{label}']");
+        cut.Find($".day-appointments .day-pick button.day[aria-label^='{label}']");
 
     private static Task PickKeyAsync(IRenderedComponent<Main> cut, string key) =>
         StaleClick.FireAsync(cut, () => PickFocusDay(cut), e => e.KeyDownAsync(new KeyboardEventArgs { Key = key }));
@@ -536,7 +536,7 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         Assert.Equal("October 2026", PickMonth(cut));
         Assert.Equal("October 2026", cut.Find(".day-appointments .day-pick table[role=grid]").GetAttribute("aria-label"));
         IElement focus = PickFocusDay(cut);
-        Assert.Equal("Thursday, 29 October 2026", focus.GetAttribute("aria-label"));
+        Assert.StartsWith("Thursday, 29 October 2026", focus.GetAttribute("aria-label"), StringComparison.Ordinal);
         Assert.Contains("today", focus.ClassList);
         Assert.Contains("selected", focus.ClassList);
         Assert.Equal("date", focus.GetAttribute("aria-current"));
@@ -553,11 +553,11 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         WaitForItems(cut, 1);
         await OpenPickAsync(cut);
         focus = PickFocusDay(cut);
-        Assert.Equal("Friday, 30 October 2026", focus.GetAttribute("aria-label"));
+        Assert.StartsWith("Friday, 30 October 2026", focus.GetAttribute("aria-label"), StringComparison.Ordinal);
         Assert.Contains("selected", focus.ClassList);
         Assert.DoesNotContain("today", focus.ClassList);
         IElement today = Assert.Single(cut.FindAll(".day-appointments .day-pick button.day.today"));
-        Assert.Equal("Thursday, 29 October 2026", today.GetAttribute("aria-label"));
+        Assert.StartsWith("Thursday, 29 October 2026", today.GetAttribute("aria-label"), StringComparison.Ordinal);
         Assert.DoesNotContain("selected", today.ClassList);
         Assert.Equal(PickFocusDayId(cut), LastFocusId());
 
@@ -566,7 +566,7 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         await StaleClick.FireAsync(cut, () => OpenButton(cut), e => e.ClickAsync(new MouseEventArgs()));
         await OpenPickAsync(cut);
         Assert.Equal("October 2026", PickMonth(cut));
-        Assert.Equal("Friday, 30 October 2026", PickFocusLabel(cut));
+        Assert.StartsWith("Friday, 30 October 2026", PickFocusLabel(cut), StringComparison.Ordinal);
         Assert.Equal("Friday, 30 Oct 2026", Heading(cut));
     }
 
@@ -639,6 +639,10 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         Assert.Equal("Friday, 30 Oct 2026", Heading(cut));
         Assert.Empty(cut.FindAll(".day-pick"));
         Assert.Empty(cut.FindAll(".day-pick-backdrop"));
+        // 1171: the calendar's month read may still run, and the day's read follows once it ended.
+        cut.WaitForAssertion(() => Assert.Contains(data.Outlook.AppointmentArguments, a => a.Day == friday), Wait);
+        await data.State!.OutlookSettled().WaitAsync(Wait);
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
         Assert.Equal(1, data.Outlook.AppointmentArguments.Count(a => a.Day == friday));
 
         await OpenPickAsync(cut);

@@ -11,7 +11,8 @@ namespace Context;
 /// starts it, never writes to it, and reads only the sensitivity, subject, location, start, end, all-day flag and
 /// (job 483) the organizer and attendee display names of the default Calendar's items, and (job 986) whether the
 /// first <see cref="TeamsLink.MaxScan"/> characters of the item's text hold a Teams join link; a private or
-/// confidential item (see <see cref="OutlookSensitivity"/>) is skipped. When the
+/// confidential item (see <see cref="OutlookSensitivity"/>) is skipped. For the month calendar's markers (job 1171) it
+/// only counts the items of a range of days, by each one's sensitivity, start, end and all-day flag. When the
 /// Mail digest asks (job 286, opt-in), it also reads the Inbox, read-only: the sensitivity first, then only the subject,
 /// sender name, received time, message class and the first <see cref="MailDigest.MaxBodyLength"/> body characters of
 /// each item. Every <c>Restrict</c> date comes from <see cref="OutlookFilterDate"/> (job 950: the culture's short date
@@ -34,6 +35,9 @@ internal sealed class OutlookComSource : IOutlookSource
     // The most items walked per read, whatever the folder holds.
     private const int MaxItems = 500;
 
+    // The month calendar's cap (job 1171): a walk that reaches this many items is Failed, as its counts would be wrong.
+    private const int MaxMonthItems = 2000;
+
     // The most Inbox items walked per mail read, whatever max asks for.
     private const int MaxMails = 200;
 
@@ -53,6 +57,99 @@ internal sealed class OutlookComSource : IOutlookSource
         catch (Exception)
         {
             return OutlookAvailability.NotInstalled;
+        }
+    }
+
+    public OutlookRead<int> Month(DateOnly first, int days, TimeZoneInfo zone)
+    {
+        Stack<object> held = new();
+        try
+        {
+            if (Attach(held) is not { } application)
+            {
+                return new OutlookRead<int>(OutlookReadKind.NotRunning);
+            }
+
+            // As in Appointments, for the whole range: only these two dates go into the filter.
+            DateTime from = ToMachine(first.ToDateTime(TimeOnly.MinValue), zone);
+            DateTime to = ToMachine(first.AddDays(days).ToDateTime(TimeOnly.MinValue), zone);
+            string filter = "[Start] < '" + OutlookFilterDate.Format(to, CultureInfo.CurrentCulture) + "' AND [End] > '" + OutlookFilterDate.Format(from, CultureInfo.CurrentCulture) + "'";
+
+            dynamic ns = Hold(held, application.GetNamespace("MAPI"));
+            dynamic folder = Hold(held, ns.GetDefaultFolder(CalendarFolder));
+            dynamic items = Hold(held, folder.Items);
+            items.Sort("[Start]");
+            items.IncludeRecurrences = true;
+            dynamic restricted = Hold(held, items.Restrict(filter));
+            return ReadMonth(restricted, first, days, zone);
+        }
+        catch (Exception e)
+        {
+            return new OutlookRead<int>(KindOf(e));
+        }
+        finally
+        {
+            Release(held);
+        }
+    }
+
+    // Counts the restricted items on each of the days, releasing each item before the next is asked for. The cap's item
+    // ends the walk as Failed, without asking for another.
+    internal static OutlookRead<int> ReadMonth(dynamic restricted, DateOnly first, int days, TimeZoneInfo zone)
+    {
+        int[] counts = new int[days];
+        int walked = 0;
+        for (object? item = restricted.GetFirst(); item is not null; item = restricted.GetNext())
+        {
+            try
+            {
+                walked++;
+                if (walked >= MaxMonthItems)
+                {
+                    return new OutlookRead<int>(OutlookReadKind.Failed);
+                }
+
+                if (ReadSpan(item, zone) is { } span)
+                {
+                    CalendarStore.Tally(counts, first, span.Start, span.End);
+                }
+            }
+            finally
+            {
+                if (Marshal.IsComObject(item))
+                {
+                    Marshal.FinalReleaseComObject(item);
+                }
+            }
+        }
+
+        return new OutlookRead<int>(OutlookReadKind.Ok, counts);
+    }
+
+    // When an item that is not private runs, in the calendar's zone; null for an item the day's list leaves out too.
+    private static (DateTime Start, DateTime End)? ReadSpan(dynamic item, TimeZoneInfo zone)
+    {
+        try
+        {
+            object? sensitivity = item.Sensitivity;
+            if (OutlookSensitivity.IsPrivate(sensitivity))
+            {
+                return null;
+            }
+
+            DateTime start = (DateTime)item.Start;
+            DateTime end = (DateTime)item.End;
+            bool allDay = (bool)item.AllDayEvent;
+            start = allDay ? start.Date : ToZone(start, zone);
+            end = allDay ? end.Date : ToZone(end, zone);
+
+            // The day read's filter ([End] after midnight) never finds an item without length at midnight.
+            return start == end && start.TimeOfDay == TimeSpan.Zero ? null : (start, end);
+        }
+        catch (Exception e) when (e is RuntimeBinderException or InvalidCastException or ArgumentException or COMException)
+        {
+            // As in ReadAppointment: only this item is skipped, as hidden, and the walk goes on.
+            return null;
         }
     }
 

@@ -29,6 +29,27 @@ public sealed class MeetingNoteTests : IDisposable
     private static Appointment Meeting(string title, string? location = null, IReadOnlyList<string>? attendees = null) =>
         new(title, location, At(15, 9), At(15, 9, 30), false, attendees);
 
+    // 1171 AC-1: the day of a daily, a meeting and an old top-level meeting note; near misses have none.
+    [Theory]
+    [InlineData("2026-11-18", "2026-11-18")]
+    [InlineData("Meetings/Weekly/2026-11-18", "2026-11-18")]
+    [InlineData("2026-11-18 Weekly", "2026-11-18")]
+    [InlineData("Meetings/x/notes", null)]
+    [InlineData("Meetings/Weekly", null)]
+    [InlineData("2026-13-40", null)]
+    [InlineData("2026-13-40 Weekly", null)]
+    [InlineData("2026-11-18x", null)]
+    [InlineData("2026-11-18 ", null)]
+    [InlineData("2026-11-18 a/b", null)]
+    [InlineData("Projects/2026-11-18", null)]
+    [InlineData("2026-1-18", null)]
+    [InlineData("Plan", null)]
+    [InlineData("", null)]
+    public void NoteDay_ByTheNameAlone(string name, string? day)
+    {
+        Assert.Equal(day, MeetingNote.NoteDay(name)?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     private void WriteFile(string relative, string text)
     {
         string path = Path.Combine(root, relative);

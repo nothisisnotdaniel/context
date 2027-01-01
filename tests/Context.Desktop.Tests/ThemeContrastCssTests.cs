@@ -101,6 +101,61 @@ public sealed class ThemeContrastCssTests
         });
     }
 
+    // 1171 AC-5: the calendar's markers take the day's own text colour, which reaches 3:1 on every state of a day, in the
+    // top bar's and the sidebar's colours of every built-in theme and preset; the two differ in shape.
+    [Fact]
+    public void CalendarMarkers_UseTheDaysColour_Readable_DifferInShape()
+    {
+        Assert.Contains("background: currentColor;", Body(".day-pick .appointment-mark"), StringComparison.Ordinal);
+        // A contrast theme drops backgrounds; it paints the transparent outline, inside the mark.
+        Assert.Contains("outline: 1px solid transparent;", Body(".day-pick .appointment-mark"), StringComparison.Ordinal);
+        Assert.Contains("outline-offset: -1px;", Body(".day-pick .appointment-mark"), StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"(?<![-\w])(color|background|opacity):", MarkShape(".day-pick .note-mark"));
+        Assert.DoesNotMatch(@"(?<![-\w])(color|background|opacity):", MarkShape(".day-pick .appointment-mark"));
+        Assert.Matches(@"border-radius: 50%;[^}]*height: 4px;[^}]*width: 4px;", MarkShape(".day-pick .note-mark"));
+        string bar = MarkShape(".day-pick .appointment-mark");
+        Assert.Matches(@"height: 2px;[^}]*width: 8px;", bar);
+        Assert.DoesNotContain("border-radius", bar, StringComparison.Ordinal);
+        Assert.Contains("color: var(--text);", Body(".day-pick .day"), StringComparison.Ordinal);
+        Assert.Contains("color: var(--grey);", Body(".day-pick .day.outside"), StringComparison.Ordinal);
+        Assert.Contains("color: var(--on-accent);", Body(".day-pick .day.selected"), StringComparison.Ordinal);
+
+        foreach (bool card in new[] { false, true })
+        {
+            foreach (AppTheme theme in Enum.GetValues<AppTheme>())
+            {
+                AssertMarkersReadable($"{theme}, card {card}", ThemeColours.BuiltIn(theme, card));
+            }
+
+            foreach (CustomTheme preset in ThemePresets.All)
+            {
+                AssertMarkersReadable(
+                    $"{preset.Name}, card {card}",
+                    ThemeColours.Merged(card ? preset.CardColours : preset.Colours, ThemeColours.BuiltIn(preset.Base, card)));
+            }
+        }
+    }
+
+    // The marker's own rule, after the one both share.
+    private static string MarkShape(string selector)
+    {
+        Match own = Regex.Match(Css(), @"\}\s*" + Regex.Escape(selector) + @" \{([^}]*)\}");
+        Assert.True(own.Success, selector);
+        return own.Groups[1].Value;
+    }
+
+    private static void AssertMarkersReadable(string theme, IReadOnlyDictionary<string, string> colours)
+    {
+        foreach ((string mark, string day) in new[]
+        {
+            ("text", "panel"), ("text", "background"), ("grey", "panel"), ("grey", "background"), ("on-accent", "accent-strong"),
+        })
+        {
+            double ratio = Contrast(colours[mark], colours[day]);
+            Assert.True(ratio >= 3, $"{theme}: {mark} on {day} is {ratio:0.00}:1");
+        }
+    }
+
     private static void AssertOutlineReadable(string theme, string background, string panel, string title, string link)
     {
         Assert.False(string.Equals(background, panel, StringComparison.OrdinalIgnoreCase), theme + ": no tint");
