@@ -73,4 +73,5 @@ without cookies or sign-ins. A folder that can't be used, or an empty value, giv
 
 - `lsof -p $pid` must list nothing in your own Context, Verdict or SuitePro folder; if it does, quit at once.
 - Take the picture of that window only (`screencapture -x -l <window id>`), then quit only that copy: `kill $pid`.
+  macOS refuses it (`could not create image from window`) until the terminal may record the screen; only you grant that.
 - Take a new folder for each picture: a copy ended this way shows the crash hint at its next start.
