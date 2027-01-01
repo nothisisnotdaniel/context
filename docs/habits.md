@@ -43,14 +43,14 @@ editor's text, dirty state or undo history.
 - `DesktopState.Habits()` gives a `HabitsView` (the active habits and the ticks by day, or `Unreadable`) and never
   throws. `HabitsView.WidgetJson(day)` is what the editor gets: `{"habits":[{"id","name","ticked"}]}` for that day,
   or `{"problem":"Can't read habits.json."}`.
-- **Settings**, section *Habits* after *Backup*: the active habits, each with *Rename* (a field with *Save* and
+- **Settings**, section *Habits* after *Backup*: the active habits, each with *Rename* (a field with *Save name* and
   *Cancel*) and *Remove* (a confirm dialog `Remove the habit <name>? Its earlier ticks stay.`), a name field with
-  *Add*, the result line (red on a refusal), `No habits yet.` while there is none, and a red `Can't read habits.json.`
-  when the file is unreadable, which leaves the file as it is. Names show through `DesktopText.OneLine`. Each graph
+  *Add habit*, the result line (red on a refusal), `No habits yet.` while there is none, and a red `Can't read
+  habits.json.` when the file is unreadable, which leaves the file as it is and shows no name field then. Names show through `DesktopText.OneLine`. Each graph
   has its own `habits.json`, so each graph has its own list.
 - **The widget**: `NoteEditor` sends `EditorInterop.SetHabitsAsync` (`ContextEditor.setHabits`) only for a note whose
   name passes `TryParseName` (so a top-level daily note) and only while it is open (a sealed daily note that is locked
-  or can't be unlocked gets none), after every mount and on every state change. A checkbox calls the one
+  or can't be unlocked gets none), after every mount and on every state change; a load that a newer one has started after it sends nothing. A checkbox calls the one
   `[JSInvokable]` `OnHabitToggled(id, ticked)`, which drops an id that isn't `h<n>` and only raises `HabitToggled`;
   `NoteEditor` passes it with its day to `OnHabitToggled`, which `Main.razor` binds to `Actions.SetHabitTick`, and then
   draws the widget again from the file, so a refused tick shows as stored. Only a refusal or failure shows, as a red
@@ -63,6 +63,8 @@ blocks. The `habits` plugin in `view.js`, while `setHabits` has data and the sel
 hides its source with a node decoration and draws a widget before it: `div.habits` with one `label.habit` per habit
 (`input type=checkbox`, `data-id`, the name as `textContent`), a grey `No habits yet. Add them in Settings.`, or a red
 `p.habits-problem`. It is built with `createElement` and `textContent` only, so a name never becomes markup, and it
-changes no text. A mouse press on the widget's own background (not on a habit) puts the caret into the line, which
+changes no text. The widget's key holds the problem or the habits' ids and names, never the ticks: a tick keeps the
+drawn widget (and the focus on its checkbox), and `setHabits` puts the ticks it gets on the drawn boxes, so a refused or
+failed tick shows unticked again. A mouse press on the widget's own background (not on a habit) puts the caret into the line, which
 shows its source again. Colours come from the theme variables (`editor.css`). Jint test hooks: `habitsJson`,
 `habitsWidgetTest`.

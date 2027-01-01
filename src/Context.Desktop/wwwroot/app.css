@@ -3288,13 +3288,18 @@ ul.search-pop-hits .line {
     align-items: baseline;
     display: flex;
     gap: 8px;
+    flex-wrap: wrap;
     min-width: 0;
     padding: 2px 0;
 }
 
-.habit-row .habit-name,
-.habit-row .habit-rename-field {
+.habit-row .habit-name {
     flex: 1 1 auto;
+    min-width: 0;
+}
+
+.habit-row .habit-rename-field {
+    flex: 1 1 160px;
     min-width: 0;
 }
 
@@ -3306,6 +3311,14 @@ ul.search-pop-hits .line {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+    margin-bottom: 8px;
+}
+
+.habit-entry .habit-add {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
 }
 
 .habit-entry .habit-name-field {

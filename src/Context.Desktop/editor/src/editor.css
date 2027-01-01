@@ -653,7 +653,7 @@
 }
 
 .note-editor-body .habits .habit input {
-  accent-color: var(--accent);
+  accent-color: var(--accent-strong);
   margin: 0;
 }
 

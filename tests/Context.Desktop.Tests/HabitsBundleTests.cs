@@ -41,7 +41,7 @@ public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
     }
 
     // The habitsWidgetTest result for markdown and json against a fake document, as a cloned JSON element.
-    private JsonElement Widget(string markdown, string json)
+    private JsonElement Widget(string markdown, string json, string? again = null)
     {
         string result = bundle.Json("""
             (() => {
@@ -55,7 +55,8 @@ public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
               globalThis.document = { createElement: element };
               try {
                 return ContextEditor.habitsWidgetTest(
-            """ + JsonSerializer.Serialize(markdown) + ", " + JsonSerializer.Serialize(json) + """
+            """ + JsonSerializer.Serialize(markdown) + ", " + JsonSerializer.Serialize(json) + ", "
+            + (again is null ? "null" : JsonSerializer.Serialize(again)) + """
             );
               } finally {
                 delete globalThis.document;
@@ -150,6 +151,37 @@ public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
             root.GetProperty("calls").EnumerateArray().Select(c => c.EnumerateArray().Select(a => a.ToString()).ToArray()).ToArray());
         Assert.False(root.GetProperty("dirty").GetBoolean());
         Assert.Equal("# Thursday\n\n{{habits}}\n\nNotes\n", root.GetProperty("markdown").GetString());
+    }
+
+    private static bool[] CheckedAfter(JsonElement root) =>
+        root.GetProperty("checkedAfter").EnumerateArray().Select(e => e.GetBoolean()).ToArray();
+
+    // Round 2: a tick that was refused or failed sends the stored JSON again, with the same key, so ProseMirror keeps
+    // the flipped boxes; setHabits puts the stored ticks back on them.
+    [Fact]
+    public void Widget_SameJsonAgainAfterFlip_ShowsStoredTicks()
+    {
+        JsonElement root = Widget(Daily, Habits);
+
+        Assert.True(root.GetProperty("sameKey").GetBoolean());
+        Assert.Equal([true, false], CheckedAfter(root));
+    }
+
+    // Round 2: a saved tick changes no key (the drawn widget and its focused box stay) and sets the boxes in place; a
+    // rename or a problem changes the key, so the widget is drawn again.
+    [Fact]
+    public void Widget_TicksChangeNoKey_NamesDo()
+    {
+        const string Flipped =
+            "{\"habits\":[{\"id\":\"h1\",\"name\":\"Walk\",\"ticked\":false},{\"id\":\"h2\",\"name\":\"<b>x</b>\",\"ticked\":true}]}";
+        JsonElement saved = Widget(Daily, Habits, Flipped);
+        Assert.True(saved.GetProperty("sameKey").GetBoolean());
+        Assert.Equal([false, true], CheckedAfter(saved));
+
+        const string Renamed =
+            "{\"habits\":[{\"id\":\"h1\",\"name\":\"Run\",\"ticked\":true},{\"id\":\"h2\",\"name\":\"<b>x</b>\",\"ticked\":false}]}";
+        Assert.False(Widget(Daily, Habits, Renamed).GetProperty("sameKey").GetBoolean());
+        Assert.False(Widget(Daily, Habits, "{\"problem\":\"Can't read habits.json.\"}").GetProperty("sameKey").GetBoolean());
     }
 
     // A mousedown on the widget's own box moves the caret onto the {{habits}} line (its source shows then), without

@@ -135,9 +135,10 @@ public sealed class HabitSettingsTests : IDisposable
         Assert.Equal(["Walk"], Names(Show(restarted)));
     }
 
-    // AC-4: an unreadable habits.json shows the red line, no list, and adding writes nothing.
+    // AC-4: an unreadable habits.json shows the red line, no list and no name field (no add can be saved), and the
+    // file stays as it is.
     [Fact]
-    public async Task Unreadable_RedLineFileUnchanged()
+    public void Unreadable_RedLineFileUnchanged()
     {
         data.WriteFile(HabitStore.FileName, "[1,2");
         DateTime time = new DateTime(2026, 10, 1, 8, 0, 0, DateTimeKind.Utc);
@@ -150,10 +151,10 @@ public sealed class HabitSettingsTests : IDisposable
         Assert.Equal("Can't read habits.json.", line.TextContent);
         Assert.True(line.ClassList.Contains("red"));
         Assert.Empty(cut.FindAll(".habit-row"));
+        Assert.Empty(cut.FindAll(".habit-entry"));
+        Assert.Empty(cut.FindAll("button.habit-add"));
+        Assert.NotNull(cut.Find(".habits-hint"));
 
-        await AddAsync(cut, "Walk");
-
-        cut.WaitForAssertion(() => Assert.Equal(DesktopActions.HabitUnreadableText, data.StatusBar.Text), Wait);
         Assert.Equal(bytes, File.ReadAllBytes(HabitsPath));
         Assert.Equal(time, File.GetLastWriteTimeUtc(HabitsPath));
     }

@@ -673,13 +673,17 @@
                 }
             </ul>
         }
-        <div class="habit-entry">
-            <input type="text" class="habit-name-field" @key="habitFieldKey"
-                   maxlength="@HabitStore.MaxNameLength" autocomplete="off" spellcheck="false"
-                   disabled="@busy" aria-label="Habit name" placeholder="New habit"
-                   @oninput="HabitTyped" @onkeydown="e => AddHabit(e)" />
-            <button type="button" class="habit-add" disabled="@busy" @onclick="() => AddHabit(null)">Add habit</button>
-        </div>
+        @if (!habits.Unreadable)
+        {
+            @* An unreadable habits.json can take no new habit, so the entry row only shows for a readable one. *@
+            <div class="habit-entry">
+                <input type="text" class="habit-name-field" @key="habitFieldKey"
+                       maxlength="@HabitStore.MaxNameLength" autocomplete="off" spellcheck="false"
+                       disabled="@busy" aria-label="Habit name" placeholder="New habit"
+                       @oninput="HabitTyped" @onkeydown="e => AddHabit(e)" />
+                <button type="button" class="habit-add" disabled="@busy" @onclick="() => AddHabit(null)">Add habit</button>
+            </div>
+        }
         @if (habitText.Length > 0)
         {
             <p class="habit-result @habitCss">@habitText</p>

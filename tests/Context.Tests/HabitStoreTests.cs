@@ -215,7 +215,7 @@ public sealed class HabitStoreTests : IDisposable
         store.Read();
         byte[] bytes = File.ReadAllBytes(store.FilePath);
 
-        // The serialized form adds whitespace and newlines, so a few more ticks go over the limit.
+        // The file is just under MaxBytes, so a few more ticks (each a new day's entry) take it over the limit.
         HabitChange change = HabitChange.Done;
         for (int i = 0; i < 200 && change == HabitChange.Done; i++)
         {

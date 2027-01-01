@@ -118,6 +118,64 @@ public sealed class HabitActionsTests : IDisposable
         Assert.Equal(DesktopActions.HabitTooManyActiveText, result.Text);
     }
 
+    // AC-9: the 201st habit (removed ones included) is refused with its fixed text and writes nothing.
+    [Fact]
+    public async Task TwoHundredFirst_RefusedWithText()
+    {
+        System.Text.StringBuilder json = new System.Text.StringBuilder("{\"habits\":[");
+        for (int i = 1; i <= HabitStore.MaxHabits; i++)
+        {
+            json.Append(i == 1 ? string.Empty : ",").Append("{\"id\":\"h").Append(i).Append("\",\"name\":\"H").Append(i)
+                .Append("\",\"removed\":").Append(i > 10 ? "true" : "false").Append('}');
+        }
+
+        data.WriteFile(HabitStore.FileName, json.Append("],\"ticks\":{}}").ToString());
+        await data.RefreshAsync();
+        byte[] bytes = File.ReadAllBytes(HabitsPath);
+
+        ActionResult result = await data.Actions!.AddHabit("One more");
+
+        Assert.Equal(ActionKind.Refused, result.Kind);
+        Assert.Equal(DesktopActions.HabitTooManyText, result.Text);
+        Assert.Equal(bytes, File.ReadAllBytes(HabitsPath));
+    }
+
+    // AC-9: a tick whose write would be over MaxBytes is refused with its fixed text, writes nothing, and the widget
+    // JSON sent again after it still holds the stored (unticked) state.
+    [Fact]
+    public async Task Tick_OverMaxBytes_RefusedWithText()
+    {
+        System.Text.StringBuilder json = new System.Text.StringBuilder("{\"habits\":[{\"id\":\"h1\",\"name\":\"Walk\",\"removed\":false}],\"ticks\":{");
+        DateOnly day = new DateOnly(2000, 1, 1);
+        bool first = true;
+        while (json.Length < HabitStore.MaxBytes - 40)
+        {
+            json.Append(first ? string.Empty : ",").Append('"')
+                .Append(day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)).Append("\":[\"h1\"]");
+            day = day.AddDays(1);
+            first = false;
+        }
+
+        data.WriteFile(HabitStore.FileName, json.Append("}}").ToString());
+        await data.RefreshAsync();
+
+        // The file is just under MaxBytes; a few more days' ticks take it over.
+        ActionResult result = await data.Actions!.SetHabitTick(day, "h1", true);
+        for (int i = 1; i < 200 && result.Kind == ActionKind.Done; i++)
+        {
+            result = await data.Actions.SetHabitTick(day.AddDays(i), "h1", true);
+        }
+
+        Assert.Equal(ActionKind.Refused, result.Kind);
+        Assert.Equal(DesktopActions.HabitTooLargeText, result.Text);
+        byte[] bytes = File.ReadAllBytes(HabitsPath);
+        DateOnly refused = day.AddDays(300);
+        Assert.Equal(DesktopActions.HabitTooLargeText, (await data.Actions.SetHabitTick(refused, "h1", true)).Text);
+        Assert.Equal(bytes, File.ReadAllBytes(HabitsPath));
+        HabitsView view = await data.State!.Habits();
+        Assert.Equal("{\"habits\":[{\"id\":\"h1\",\"name\":\"Walk\",\"ticked\":false}]}", view.WidgetJson(refused));
+    }
+
     // AC-4: an unreadable file fails every action with its text and stays unchanged; the view says it is unreadable.
     [Fact]
     public async Task Unreadable_FailsAndStays()

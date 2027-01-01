@@ -2506,6 +2506,34 @@ export function tableWidgetTest(markdown, index) {
 
 const habitsKey = new PluginKey("habits");
 
+// The checkboxes of each drawn habits widget by habit id (its div.habits as the key), so setHabits can put the stored
+// ticks back on the boxes ProseMirror keeps.
+const habitBoxes = new WeakMap();
+
+// The habits widget's key: the problem, or the ids and names, never the ticks. A tick changes no key, so ProseMirror
+// keeps the drawn widget (and the focus on its checkbox) and setHabits sets each box's checked in place
+// (syncHabitBoxes); a rename, an added or a removed habit draws the widget again.
+function habitsWidgetKey(habits) {
+  return "habits:" + JSON.stringify(habits.problem !== undefined
+    ? { problem: habits.problem }
+    : habits.habits.map(habit => [habit.id, habit.name]));
+}
+
+// Puts the ticks of habits on the checkboxes of the widget dom (the stored state: a tick that was refused or failed
+// shows unticked again). A box without a habit in habits stays as it is.
+function syncHabitBoxes(dom, habits) {
+  const boxes = habitBoxes.get(dom);
+  if (boxes === undefined || habits === null || habits.habits === undefined) {
+    return;
+  }
+  for (const habit of habits.habits) {
+    const box = boxes.get(habit.id);
+    if (box !== undefined) {
+      box.checked = habit.ticked;
+    }
+  }
+}
+
 // The text shown in a widget while the graph has no habit yet.
 const HabitsNoneText = "No habits yet. Add them in Settings.";
 
@@ -2528,6 +2556,8 @@ function habitsDom(view, getPos, habits, dotnet) {
     none.textContent = HabitsNoneText;
     dom.appendChild(none);
   }
+  const boxes = new Map();
+  habitBoxes.set(dom, boxes);
   for (const habit of habits.habits || []) {
     const label = document.createElement("label");
     label.className = "habit";
@@ -2535,6 +2565,7 @@ function habitsDom(view, getPos, habits, dotnet) {
     box.type = "checkbox";
     box.checked = habit.ticked;
     box.setAttribute("data-id", habit.id);
+    boxes.set(habit.id, box);
     box.addEventListener("change", () => {
       dotnet.invokeMethodAsync("OnHabitToggled", habit.id, box.checked === true).catch(() => {});
     });
@@ -2572,7 +2603,7 @@ function habitsDecorations(state, editor) {
     Decoration.widget(block.pos, (view, getPos) => habitsDom(view, getPos, habits, editor.dotnet), {
       side: -1,
       ignoreSelection: true,
-      key: "habits:" + JSON.stringify(habits),
+      key: habitsWidgetKey(habits),
       stopEvent: () => true,
     }),
     Decoration.node(block.pos, block.pos + block.node.nodeSize, { class: "habits-source-hidden" }, { habits: true }),
@@ -2636,11 +2667,13 @@ export function habitsJson(markdown, json) {
 /**
  * Test hook (job 1182): builds the habits widget for markdown (with the ⟦ caret) and json against the test's
  * fake document (elements with children, listeners and attributes), then sends each checkbox's change listeners one
- * event (checked flipped first) and the div's mousedown listeners one event on the div itself. Returns JSON { dom
- * (tag, className, contentEditable, textContent, type, checked, attributes, listeners, children, as a tree), calls
- * ([method, id, ticked] per OnHabitToggled), prevented, focused, caretText, markdown, dirty }.
+ * event (checked flipped first) and the div's mousedown listeners one event on the div itself. Then again (json when
+ * left out) is put on the same boxes as setHabits puts it. Returns JSON { dom (tag, className, contentEditable,
+ * textContent, type, checked, attributes, listeners, children, as a tree), calls ([method, id, ticked] per
+ * OnHabitToggled), prevented, focused, caretText, markdown, dirty, checkedAfter (each box's checked after again),
+ * sameKey (json and again give the same widget key, so ProseMirror keeps the drawn widget) }.
  */
-export function habitsWidgetTest(markdown, json) {
+export function habitsWidgetTest(markdown, json, again) {
   let { state } = markedState(markdown);
   const start = state.doc;
   const block = habitsBlock(state.doc, node => blockText(node));
@@ -2687,8 +2720,11 @@ export function habitsWidgetTest(markdown, json) {
       listener.listener(event);
     }
   }
+  const next = readHabits(again === undefined || again === null ? json : again);
+  syncHabitBoxes(dom, next);
   return JSON.stringify({ dom: tree, calls, prevented: event.prevented, focused, caretText: caretAt(state).caretText,
-    markdown: serialize(state.doc), dirty: !state.doc.eq(start) });
+    markdown: serialize(state.doc), dirty: !state.doc.eq(start), checkedAfter: boxes.map(box => box.checked === true),
+    sameKey: next !== null && habitsWidgetKey(readHabits(json)) === habitsWidgetKey(next) });
 }
 
 // Decisions (jobs 343 and 349). A transaction that replays a save's marker edits: kept out of the undo history, and no
@@ -6099,8 +6135,8 @@ function readPrefixes(prefixesJson) {
 /**
  * Job 1182: sets the habits the editor draws at its {{habits}} line (json as HabitsView.WidgetJson builds it:
  * { habits: [{ id, name, ticked }] } or { problem }), or none for null. A meta transaction only (out of the undo
- * history): the text, the dirty state and undo stay. Returns false, changing nothing, without an editor or for
- * malformed habits.
+ * history): the text, the dirty state and undo stay; the drawn checkboxes take the ticks sent. Returns false, changing
+ * nothing, without an editor or for malformed habits.
  */
 export function setHabits(element, json) {
   const editor = editors.get(element);
@@ -6110,6 +6146,10 @@ export function setHabits(element, json) {
   }
   editor.habits = habits;
   editor.view.dispatch(editor.view.state.tr.setMeta(habitsKey, {}).setMeta("addToHistory", false));
+  // A widget kept by its key (the ticks changed, or not at all after a refused tick) shows the stored ticks.
+  for (const dom of editor.view.dom.querySelectorAll("div.habits")) {
+    syncHabitBoxes(dom, habits);
+  }
   return true;
 }
 
