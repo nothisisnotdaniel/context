@@ -4,6 +4,8 @@ Job 666: several data folders ("graphs"), one open at a time.
 
 ## Registry
 
+- In the desktop's test start (job 1173, [testing.md](testing.md)) the app folder is the test folder, only `default` opens
+  and no graph can be added (`GraphRegistry.OnlyDefault`).
 - The app folder is `NoteStore.DefaultFolder()` (`<ApplicationData>/Context`), or `CONTEXT_HOME` for the CLI (job
   834, see [cli.md](cli.md)). It is also the folder of the built-in graph `default`, which is never written to
   `graphs.json`.

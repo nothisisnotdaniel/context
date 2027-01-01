@@ -47,8 +47,30 @@ Read this before you add a test class or a test helper, or a test that waits on 
     `context.db` is taken with `SnapshotUnderIndexGate`, or with `LayoutSnapshot.TakeUnderIndexGate` when it leaves the
     saved layout out; wait for the layout before the gate is taken, never inside it. A save that renders nothing when
     it ends (the sidebars) is polled on disk with a bounded `SpinWait.SpinUntil`, as in `FocusModeTests`.
-    **Speed tests count work, not time** (job 1167): a test that proves that hostile input stays cheap counts the steps
+  - **Speed tests count work, not time** (job 1167): a test that proves that hostile input stays cheap counts the steps
     the code took and compares them with a number written in the test, as
     `CalendarStoreTests.Day_HostileRules_FastAndReadable` does with `RecurrenceBudget.Used`; a busy machine then changes
     nothing. The existing `ScaledTiming` checks ([docs/release.md](release.md), Tests under load) are the exception that
     stays.
+
+## Looking at the real app without your own data
+
+`CONTEXT_DESKTOP_HOME=<folder>` starts the desktop app on that folder (job 1173, `DesktopHome`). Everything outside it is
+off (keys, licences, Outlook, Verdict, system-wide shortcuts, notifications, updates, other graphs; `OutsideParts`) and
+the title is `Context (test folder)`. A calendar link or page titles in the folder's own settings still use the network,
+without cookies or sign-ins. A folder that can't be used, or an empty value, gives a message and exit code 1.
+
+- Always give it a new folder from `mktemp -d`, with made-up notes: never a copy of your own folder and never a link.
+- Start it and keep its pid. `settings.json` picks the theme (`light`, `dark`, `preset:dim-cream`):
+
+  ```sh
+  folder=$(mktemp -d)
+  echo '# Plan' > "$folder/Plan.md"
+  echo '{"appearance":{"theme":"dark"}}' > "$folder/settings.json"
+  CONTEXT_DESKTOP_HOME="$folder" src/Context.Desktop/bin/Debug/net10.0/Context.Desktop &
+  pid=$!
+  ```
+
+- `lsof -p $pid` must list nothing in your own Context, Verdict or SuitePro folder; if it does, quit at once.
+- Take the picture of that window only (`screencapture -x -l <window id>`), then quit only that copy: `kill $pid`.
+- Take a new folder for each picture: a copy ended this way shows the crash hint at its next start.

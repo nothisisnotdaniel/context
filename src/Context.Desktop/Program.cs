@@ -18,17 +18,39 @@ namespace Context;
 internal static class Program
 {
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
+        // Job 1173: CONTEXT_DESKTOP_HOME starts the app on a throwaway folder (docs/testing.md). Decided before anything
+        // else, so a value that can't be used ends the app before it touches the user's own folder.
+        DesktopHome home = DesktopHome.Resolve(
+            Environment.GetEnvironmentVariable(DesktopHome.VariableName), NoteStore.DefaultFolder());
+        if (home.Refusal is string refusal)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                ParentConsole.Attach();
+            }
+
+            Console.Error.WriteLine(refusal);
+            return 1;
+        }
+
+        // The one app folder from here on, and the gate every part outside it goes through.
+        string appFolder = home.Folder;
+        OutsideParts outside = new OutsideParts(off: home.IsTest);
+
         // Job 1066: a build downloaded earlier is put in place here, unless another copy is open (the updater would
         // replace it, on Windows also end it) or, on macOS, that would need an administrator password.
         using RunningCopies copies = RunningCopies.Enter(Environment.ProcessPath);
-        VelopackApp.Build().SetAutoApplyOnStartup(copies.AloneAtStart && MacAppBundle.CanReplaceRunning()).Run();
+        if (!home.IsTest)
+        {
+            VelopackApp.Build().SetAutoApplyOnStartup(copies.AloneAtStart && MacAppBundle.CanReplaceRunning()).Run();
+        }
 
         // The crash log (job 237): an unexpected error is written to <data folder>/.logs, and the session marker there
         // notices an exit that left no exception (a hard kill or a stopped web view). The handlers never throw.
         CrashLog crashLog = new CrashLog(
-            NoteStore.DefaultFolder(),
+            appFolder,
             () => DateTime.UtcNow,
             StartupUpdate.CurrentVersion,
             RuntimeInformation.OSDescription + " " + RuntimeInformation.ProcessArchitecture,
@@ -55,10 +77,10 @@ internal static class Program
             allowForeground = WindowsFrontWindow.AllowForeground;
         }
 
-        DesktopStart start = DesktopStartup.Begin(NoteStore.DefaultFolder(), crashLog, OperatingSystem.IsWindows(), allowForeground);
+        DesktopStart start = DesktopStartup.Begin(appFolder, crashLog, OperatingSystem.IsWindows(), allowForeground);
         if (start.HandOver)
         {
-            return;
+            return 0;
         }
 
         // Job 334: the Windows session ending (logoff, shutdown or restart, an installer's close) is recorded too.
@@ -73,58 +95,70 @@ internal static class Program
         static DateOnly Today() => DateOnly.FromDateTime(DateTime.Now);
 
         // The OS key store for sensitive notes; other systems have none.
-        static IKeyStore KeyStore()
+        IKeyStore KeyStore()
         {
-            if (OperatingSystem.IsWindows())
+            return outside.KeyStore(() =>
             {
-                return new WindowsKeyStore();
-            }
+                if (OperatingSystem.IsWindows())
+                {
+                    return new WindowsKeyStore();
+                }
 
-            if (OperatingSystem.IsMacOS())
-            {
-                return new MacKeyStore();
-            }
+                if (OperatingSystem.IsMacOS())
+                {
+                    return new MacKeyStore();
+                }
 
-            return new UnsupportedKeyStore();
+                return new UnsupportedKeyStore();
+            });
         }
 
         // A Pro licence item (job 367): the Keychain or the Credential Manager; other systems have none. Job 634: the
         // Context Pro item, and the old licence item the key is moved from once at start.
-        static ILicenceStore LicenceStore(string macService, string windowsTarget)
+        ILicenceStore LicenceStore(string macService, string windowsTarget)
         {
-            if (OperatingSystem.IsWindows())
+            return outside.LicenceStore(() =>
             {
-                return new WindowsLicenceStore(windowsTarget);
-            }
+                if (OperatingSystem.IsWindows())
+                {
+                    return new WindowsLicenceStore(windowsTarget);
+                }
 
-            if (OperatingSystem.IsMacOS())
-            {
-                return new MacLicenceStore(macService, Environment.ProcessPath);
-            }
+                if (OperatingSystem.IsMacOS())
+                {
+                    return new MacLicenceStore(macService, Environment.ProcessPath);
+                }
 
-            return new UnsupportedLicenceStore();
+                return new UnsupportedLicenceStore();
+            });
         }
 
         // Classic Outlook's COM interface, read-only; other systems have none.
-        static IOutlookSource Outlook()
+        IOutlookSource Outlook()
         {
-            if (OperatingSystem.IsWindows())
+            return outside.Outlook(() =>
             {
-                return new OutlookComSource();
-            }
+                if (OperatingSystem.IsWindows())
+                {
+                    return new OutlookComSource();
+                }
 
-            return new UnsupportedOutlookSource();
+                return new UnsupportedOutlookSource();
+            });
         }
 
         // The screenshot hotkey's area picker and the hotkey itself (job 260): macOS only; other systems have neither.
-        static IScreenCapture? ScreenCapture(string root)
+        IScreenCapture? ScreenCapture(string root)
         {
-            if (OperatingSystem.IsMacOS())
+            return outside.ScreenCapture(() =>
             {
-                return new MacScreenCapture(root);
-            }
+                if (OperatingSystem.IsMacOS())
+                {
+                    return new MacScreenCapture(root);
+                }
 
-            return null;
+                return null;
+            });
         }
 
         // The hidden web view that makes a shared note's PDF (#339); Linux has none.
@@ -157,14 +191,17 @@ internal static class Program
         }
 
         // Each hotkey with its own id (job 282), so the screenshot and the command bar presses stay apart.
-        static IGlobalHotkey? Hotkey(uint keyCode, uint modifiers, uint id)
+        IGlobalHotkey? Hotkey(uint keyCode, uint modifiers, uint id)
         {
-            if (OperatingSystem.IsMacOS())
+            return outside.Hotkey(() =>
             {
-                return new MacGlobalHotkey(keyCode, modifiers, id);
-            }
+                if (OperatingSystem.IsMacOS())
+                {
+                    return new MacGlobalHotkey(keyCode, modifiers, id);
+                }
 
-            return null;
+                return null;
+            });
         }
 
         // Brings the window to the front on a show request (job 315, job 518): through Win32 on Windows, where the
@@ -193,23 +230,22 @@ internal static class Program
 
         // Job 666: the graph is the saved choice of <app folder>/graphs.json (no flag, no variable), checked before any
         // store is built. The crash log, the running lock, the open requests and the update log stay in the app folder.
-        string appFolder = NoteStore.DefaultFolder();
-        GraphRegistry graphs = new GraphRegistry(appFolder);
+        // Job 1173: every other graph lies outside a test start's folder, so there only default opens.
+        GraphRegistry graphs = new GraphRegistry(appFolder) { OnlyDefault = home.IsTest };
 
         // Job 945 (#221): one reminder notifier per app run, outside StartData, so a graph opened again keeps it; a
         // failed or hung helper writes at most one line to <app folder>/.logs/notify.log.
-        NotifyLog notifyLog = new NotifyLog(NoteStore.DefaultFolder(), () => DateTime.UtcNow);
-        SystemNotifier notifier = new SystemNotifier(notifyLog.Write);
+        NotifyLog notifyLog = new NotifyLog(appFolder, () => DateTime.UtcNow);
+        INotifier notifier = outside.Notifier(() =>
+        {
+            return new SystemNotifier(notifyLog.Write);
+        });
         GraphStart graphStart = new GraphStart(graphs);
         GraphResolution first = graphStart.TryOpen();
         bool openedAtOnce = first.Kind == GraphResolveKind.Opened && first.Root is not null;
         PhotinoGraphPrompt graphPrompt = new PhotinoGraphPrompt(openedAtOnce);
 
-        using SocketsHttpHandler http = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = true,
-            MaxAutomaticRedirections = 5,
-        };
+        using SocketsHttpHandler http = outside.CalendarHandler();
 
         // Page titles for pasted links (job 244, only when the setting is on): a handler of its own, without cookies or
         // credentials, so nothing of the calendar feed's is shared; it never connects to a local or private address
@@ -285,7 +321,8 @@ internal static class Program
         const bool DevTools = false;
 #endif
         app.MainWindow
-            .SetTitle(GraphStart.Title(openedAtOnce ? first.Name ?? GraphRegistry.DefaultName : GraphRegistry.DefaultName))
+            .SetTitle(GraphStart.Title(
+                openedAtOnce ? first.Name ?? GraphRegistry.DefaultName : GraphRegistry.DefaultName, home.IsTest))
             .SetSize(1100, 750)
             .SetGrantBrowserPermissions(false)
             .SetDevToolsEnabled(DevTools);
@@ -295,6 +332,18 @@ internal static class Program
         {
             app.MainWindow.SetBrowserControlInitParameters(WebViewArguments.Windows);
         }
+
+        // Job 1173: Photino's own notifications write a Start menu link on Windows, and its web view keeps its profile in
+        // a folder the user's copy shares; a test start has neither.
+        if (home.IsTest)
+        {
+            app.MainWindow.SetNotificationsEnabled(false);
+            if (OperatingSystem.IsWindows())
+            {
+                app.MainWindow.SetTemporaryFilesPath(Path.Combine(appFolder, ".webview"));
+            }
+        }
+
         // Job 836: once the window exists, its smallest client area is 480 x 360 (WindowMinimum); a failure keeps the
         // system's minimum and never stops start-up.
         app.MainWindow.RegisterWindowCreatedHandler((_, _) => SetMinimumSize(app.MainWindow));
@@ -354,8 +403,8 @@ internal static class Program
                 notes, todos, index, calendar, feed, Today, () => DateTime.UtcNow, KeyStore(), session, calendarLink, Outlook(),
                 pageTitles: pageTitles,
                 pro: Pro.ForBuild(LicenceStore(LicenceStoreNames.MacService, LicenceStoreNames.WindowsTarget)),
-                activationFile: new LicenceActivationFile(LicenceActivationFile.DefaultFolder(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))),
+                activationFile: outside.ActivationFile(() => new LicenceActivationFile(LicenceActivationFile.DefaultFolder(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)))),
                 oldLicenceStore: LicenceStore(LicenceStoreNames.OldMacService, LicenceStoreNames.OldWindowsTarget))
             {
                 Graphs = graphs,
@@ -366,9 +415,10 @@ internal static class Program
                     notes, new SettingsStore(folder), claudeKey, aiHttp, TimeSpan.FromMinutes(2), aiLog.Write,
                     () => DateTime.UtcNow),
                 ClaudeKey = claudeKey,
-                VerdictFolder = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) is { Length: > 0 } appData
-                    ? Path.Combine(appData, "Verdict")
-                    : null,
+                VerdictFolder = outside.OtherAppFolder(
+                    () => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) is { Length: > 0 } appData
+                        ? Path.Combine(appData, "Verdict")
+                        : null),
             };
             DesktopActions actions = new DesktopActions(
                 notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,
@@ -497,7 +547,7 @@ internal static class Program
                     data = started;
                     app.MainWindow.Invoke(() =>
                     {
-                        app.MainWindow.SetTitle(GraphStart.Title(chosen.Name ?? GraphRegistry.DefaultName));
+                        app.MainWindow.SetTitle(GraphStart.Title(chosen.Name ?? GraphRegistry.DefaultName, home.IsTest));
                         StartHotkeys(started, started.Changes);
                         graphPrompt.Open();
                     });
@@ -513,11 +563,12 @@ internal static class Program
         // The updater is started only when the app closes, never while it is open (StartupUpdate.Closing).
         // Job 396: every start's outcome becomes one line in <data folder>/.logs/update.log and shows in Settings.
         UpdateLog updateLog = new UpdateLog(
-            NoteStore.DefaultFolder(),
+            appFolder,
             () => DateTime.UtcNow,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
         StartupUpdate update = new StartupUpdate(
-            new VelopackUpdateSource(StartupUpdate.IncludePrereleases(StartupUpdate.CurrentVersion)),
+            outside.UpdateSource(
+                () => new VelopackUpdateSource(StartupUpdate.IncludePrereleases(StartupUpdate.CurrentVersion))),
             updateStatus,
             updateLog.Write,
             () => DateTime.UtcNow,
@@ -535,6 +586,7 @@ internal static class Program
         // Last, when everything is saved and closed and the session is marked clean: the updater may end this process.
         // On macOS the app has ended inside Run.
         update.Closing();
+        return 0;
     }
 
     // Job 1066: on macOS quitting never returns from Run, so what follows it there hangs on AppKit's quit notification:

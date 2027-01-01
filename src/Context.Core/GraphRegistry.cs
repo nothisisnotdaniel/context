@@ -214,6 +214,9 @@ internal sealed class GraphRegistry
     public const string NotOwnedText = "That folder isn't yours to open. Choose one of your own folders.";
     public const string SavedGraphText = "The saved graph can't be removed. Switch to another graph first.";
 
+    /// <summary>Why no graph can be added with <see cref="OnlyDefault"/>.</summary>
+    public const string OnlyDefaultText = "Context runs on a test folder, so it can't add a graph.";
+
     // The reasons of a failed open, after "Can't open graph <name>: ".
     public const string MissingReason = "the folder is missing";
     public const string NotFolderReason = "it is not a folder";
@@ -236,6 +239,13 @@ internal sealed class GraphRegistry
 
     /// <summary>The app folder: <c>default</c>'s folder and the folder of <c>graphs.json</c>.</summary>
     public string AppFolder => appFolder;
+
+    /// <summary>
+    /// Job 1173: true in the desktop's test start, where every other graph lies outside the test folder. The registry then
+    /// reads as if there were no <c>graphs.json</c>, so only <c>default</c> is listed and opens and no other graph's
+    /// folder is looked at, and every check of a new graph refuses with <see cref="OnlyDefaultText"/>.
+    /// </summary>
+    public bool OnlyDefault { get; init; }
 
     /// <summary>The path of <c>graphs.json</c>.</summary>
     public string FilePath => Path.Combine(appFolder, FileName);
@@ -270,6 +280,11 @@ internal sealed class GraphRegistry
     /// </summary>
     public GraphFile Read()
     {
+        if (OnlyDefault)
+        {
+            return new GraphFile(GraphFileKind.Missing, [], DefaultName, null);
+        }
+
         byte[] bytes;
         try
         {
@@ -402,6 +417,11 @@ internal sealed class GraphRegistry
     /// </summary>
     public GraphChange CheckNewFolder(string path)
     {
+        if (OnlyDefault)
+        {
+            return Refused(OnlyDefaultText);
+        }
+
         GraphFile file = Read();
         return Checked(FileRefusal(file) ?? FolderRefusal(path, file, closedLater: true));
     }
@@ -413,6 +433,11 @@ internal sealed class GraphRegistry
     private string? NameRefusal(string name, out GraphFile file)
     {
         file = Unreadable();
+        if (OnlyDefault)
+        {
+            return OnlyDefaultText;
+        }
+
         if (!IsValidName(name))
         {
             return InvalidNameText;

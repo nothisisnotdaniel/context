@@ -72,6 +72,38 @@ public sealed class GraphRegistryTests : IDisposable
         Assert.False(Directory.Exists(app));
     }
 
+    // 1173 AC-9: a test start's registry opens only default, lists no other graph, refuses every new one with one text
+    // and leaves graphs.json and every folder alone. The same calls work on a normal registry.
+    [Fact]
+    public void OnlyDefault_OpensAndAddsNoOtherGraph()
+    {
+        string a = Folder("a");
+        string b = Folder("b");
+        WriteFile(Json("a", ("a", a)));
+        Dictionary<string, string> files = Snapshot();
+        string[] folders = Folders();
+        GraphRegistry registry = new GraphRegistry(app) { OnlyDefault = true };
+
+        GraphResolution opened = registry.Resolve(null, null);
+        Assert.Equal((GraphResolveKind.Opened, "default", app), (opened.Kind, opened.Name, opened.Root));
+        Assert.Empty(registry.Read().Graphs);
+        Assert.NotEqual(GraphResolveKind.Opened, registry.Resolve("a", null).Kind);
+
+        foreach (GraphChange change in new[] { registry.Register("b", b), registry.CheckNewName("b"), registry.CheckNewFolder(b) })
+        {
+            Assert.NotEqual(GraphChangeKind.Done, change.Kind);
+            Assert.Equal(GraphRegistry.OnlyDefaultText, change.Text);
+        }
+
+        Assert.NotEqual(GraphChangeKind.Done, registry.SaveChoice("a").Kind);
+        Assert.NotEqual(GraphChangeKind.Done, registry.Unregister("a").Kind);
+        Assert.Equal(files, Snapshot());
+        Assert.Equal(folders, Folders());
+
+        Assert.Equal(a, Registry().Resolve(null, null).Root);
+        Assert.Equal(GraphChangeKind.Done, Registry().Register("b", b).Kind);
+    }
+
     // AC-2: --graph beats CONTEXT_GRAPH, which beats the saved choice, which beats default; an empty variable is unset.
     [Fact]
     public void Resolve_Precedence()

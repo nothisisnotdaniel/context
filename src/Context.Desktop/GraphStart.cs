@@ -10,6 +10,9 @@ internal sealed class GraphStart
     /// <summary>The prompt line when <c>graphs.json</c> can't be read, so no graph name is known.</summary>
     public const string UnreadablePrompt = "Context can't read graphs.json.";
 
+    /// <summary>The window title of a test start, so nobody takes it for the real app.</summary>
+    public const string TestTitle = "Context (test folder)";
+
     private readonly GraphRegistry registry;
 
     public GraphStart(GraphRegistry registry)
@@ -17,9 +20,12 @@ internal sealed class GraphStart
         this.registry = registry;
     }
 
-    /// <summary>The window title: <c>Context</c> for <c>default</c>, <c>Context · &lt;name&gt;</c> otherwise.</summary>
-    public static string Title(string graph) =>
-        GraphRegistry.IsDefault(graph) ? "Context" : $"Context · {DesktopText.OneLine(graph)}";
+    /// <summary>
+    /// The window title: <c>Context</c> for <c>default</c>, <c>Context · &lt;name&gt;</c> otherwise; in a test start
+    /// (job 1173, <see cref="DesktopHome.IsTest"/>) always <see cref="TestTitle"/>.
+    /// </summary>
+    public static string Title(string graph, bool testStart) =>
+        testStart ? TestTitle : GraphRegistry.IsDefault(graph) ? "Context" : $"Context · {DesktopText.OneLine(graph)}";
 
     /// <summary>The prompt line for a failed <paramref name="resolution"/>.</summary>
     public static string PromptText(GraphResolution resolution) =>
