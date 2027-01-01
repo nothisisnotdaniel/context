@@ -67,4 +67,24 @@ internal static class MonthGrid
 
     /// <summary>A day's full name for its button, for example <c>Wednesday, 18 November 2026</c>.</summary>
     public static string DayLabel(DateOnly day) => day.ToString("dddd, d MMMM yyyy", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// <see cref="DayLabel(DateOnly)"/> with the day's markers in words (job 1171), for example <c>Wednesday, 18
+    /// November 2026, has notes, 3 appointments</c>; a day without markers has the plain label.
+    /// </summary>
+    public static string DayLabel(DateOnly day, bool hasNotes, int appointments)
+    {
+        string label = DayLabel(day);
+        if (hasNotes)
+        {
+            label += ", has notes";
+        }
+
+        if (appointments > 0)
+        {
+            label += $", {appointments.ToString(CultureInfo.InvariantCulture)} {(appointments == 1 ? "appointment" : "appointments")}";
+        }
+
+        return label;
+    }
 }

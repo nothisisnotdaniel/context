@@ -2808,9 +2808,42 @@ ul.search-pop-hits .line {
     border: 1px solid transparent;
     border-radius: 4px;
     color: var(--text);
-    padding: 3px 0;
+    padding: 3px 0 8px;
+    position: relative;
     text-align: center;
     width: 1.8em;
+}
+
+/* 1171: below the number a dot for a day with notes, a flat bar for one with appointments, each at its own place, so
+   shape and place tell them apart, not colour. In the day's own text colour, which every theme keeps readable on each
+   state of the day, and inside the ring of today when it is selected. */
+.day-pick .note-mark,
+.day-pick .appointment-mark {
+    background: currentColor;
+    position: absolute;
+}
+
+.day-pick .note-mark {
+    border-radius: 50%;
+    bottom: 3px;
+    height: 4px;
+    right: calc(50% + 2px);
+    width: 4px;
+}
+
+.day-pick .appointment-mark {
+    bottom: 4px;
+    height: 2px;
+    left: 50%;
+    width: 8px;
+}
+
+/* The Outlook line wraps to the grid's width instead of widening the calendar. */
+.day-pick .outlook-status {
+    font-size: 0.85em;
+    margin: 6px 0 0;
+    min-width: 100%;
+    width: 0;
 }
 
 .day-pick .day.outside {

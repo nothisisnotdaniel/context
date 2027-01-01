@@ -5,8 +5,8 @@ using System.Runtime.Versioning;
 namespace Context.Tests;
 
 // 311: one Outlook item whose property throws a COMException is skipped as hidden; the rest of the read goes on.
-// Only ReadAppointment, ReadStart, ReadFlagged (job 1004) and KindOf are called (Tests_NeverReferenceTheRealOutlookSource);
-// none touches COM, so these run on every OS.
+// Only ReadAppointment, ReadStart, ReadFlagged (job 1004), ReadMonth (job 1171) and KindOf are called
+// (Tests_NeverReferenceTheRealOutlookSource); none touches COM, so these run on every OS.
 [SupportedOSPlatform("windows")]
 public sealed class OutlookComSourceTests
 {
@@ -259,6 +259,77 @@ public sealed class OutlookComSourceTests
             ["ReceivedTime"] = received,
         };
         return new FakeOutlookItem(values, null, unchecked((int)0x80004005));
+    }
+
+    private static readonly DateOnly MonthStart = new(2026, 2, 23);
+
+    private static FakeOutlookItem Span(DateTime start, DateTime end, bool allDay = false, int sensitivity = 0, string? throws = null) =>
+        new(
+            new Dictionary<string, object?> { ["Sensitivity"] = sensitivity, ["Start"] = start, ["End"] = end, ["AllDayEvent"] = allDay },
+            throws,
+            unchecked((int)0x80004005));
+
+    private static int On(OutlookRead<int> read, int month, int day) =>
+        read.Items[new DateOnly(2026, month, day).DayNumber - MonthStart.DayNumber];
+
+    // 1171 AC-2, AC-13: each day an item touches counts it; Sensitivity is asked first and alone for a private item,
+    // the others are asked for the four fields only; an item that throws is skipped.
+    [Fact]
+    public void ReadMonth_CountsPerDay_ReadsOnlyTheFourFields()
+    {
+        FakeOutlookItem normal = Span(Start, End);
+        FakeOutlookItem hidden = Span(Start, End, sensitivity: 2);
+        FakeOutlookItem broken = Span(Start, End, throws: "End");
+        FakeOutlookItems items = new(
+            [
+                normal,
+                hidden,
+                broken,
+                Span(new DateTime(2026, 3, 12), new DateTime(2026, 3, 14), allDay: true),
+                Span(new DateTime(2026, 3, 16, 9, 0, 0), new DateTime(2026, 3, 16, 9, 0, 0)),
+                Span(new DateTime(2026, 3, 17), new DateTime(2026, 3, 17)),
+            ]);
+
+        OutlookRead<int> read = OutlookComSource.ReadMonth(items, MonthStart, 42, Zone);
+
+        Assert.Equal(OutlookReadKind.Ok, read.Kind);
+        Assert.Equal(42, read.Items.Count);
+        Assert.Equal(1, On(read, 3, 10));
+        Assert.Equal((0, 1, 1, 0), (On(read, 3, 11), On(read, 3, 12), On(read, 3, 13), On(read, 3, 14)));
+        Assert.Equal((1, 0), (On(read, 3, 16), On(read, 3, 17)));
+        Assert.Equal(4, read.Items.Sum());
+        Assert.Equal(["Sensitivity", "Start", "End", "AllDayEvent"], normal.Reads);
+        Assert.Equal(["Sensitivity"], hidden.Reads);
+    }
+
+    // 1171 AC-7: one item below the cap counts; at the cap the read fails without counts and asks for no more items.
+    [Theory]
+    [InlineData(1999, true)]
+    [InlineData(2000, false)]
+    [InlineData(2500, false)]
+    public void ReadMonth_Cap_FailsWithoutCounts(int count, bool ok)
+    {
+        FakeOutlookItems items = new(Enumerable.Range(0, count).Select(_ => Span(Start, End)).ToArray());
+
+        OutlookRead<int> read = OutlookComSource.ReadMonth(items, MonthStart, 42, Zone);
+
+        Assert.Equal(ok ? OutlookReadKind.Ok : OutlookReadKind.Failed, read.Kind);
+        Assert.Equal(ok ? count : 0, read.Items.Sum());
+        Assert.Equal(2000, items.Asked);
+    }
+
+    // The restricted items: GetFirst, then GetNext until null; Asked counts both.
+    private sealed class FakeOutlookItems(IReadOnlyList<object> items) : DynamicObject
+    {
+        public int Asked { get; private set; }
+
+        public override bool TryInvokeMember(InvokeMemberBinder binder, object?[]? args, out object? result)
+        {
+            bool known = binder.Name == (Asked == 0 ? "GetFirst" : "GetNext");
+            result = known && Asked < items.Count ? items[Asked] : null;
+            Asked++;
+            return known;
+        }
     }
 
     // A late-bound item: gets return the given values (an unknown name fails as the binder does), the named one

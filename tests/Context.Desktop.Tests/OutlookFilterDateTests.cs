@@ -95,7 +95,7 @@ public sealed class OutlookFilterDateTests
         return new CultureInfo(name);
     }
 
-    // 950 AC-3, AC-10: each of the four Restrict filters names the fields it named before job 950 and joins only
+    // 950 AC-3, AC-10: each of the Restrict filters names the fields it named before job 950 and joins only
     // OutlookFilterDate.Format results into its quotes; the old "g" formatter is gone.
     [Fact]
     public void ComSource_RestrictFilters_UseOnlyTheFormatter()
@@ -106,12 +106,15 @@ public sealed class OutlookFilterDateTests
         Assert.DoesNotContain("\"g\"", source);
         Assert.DoesNotContain("private static string Filter(", source);
         // 1004: the flagged-mail read's filter is fixed text, no date.
-        Assert.Equal(5, Count(source, ".Restrict("));
-        Assert.Equal(6, Count(source, "OutlookFilterDate.Format("));
+        // 1171: the month read has the day read's filter, for its whole range.
+        Assert.Equal(6, Count(source, ".Restrict("));
+        Assert.Equal(8, Count(source, "OutlookFilterDate.Format("));
 
         AssertIn(source, "Oldest",
             "items.Restrict(\"[Start] < '\" + " + Format("end") + " + \"' AND ([Sensitivity] = 0 OR [Sensitivity] = 1)\"));");
         AssertIn(source, "Appointments",
+            "string filter = \"[Start] < '\" + " + Format("to") + " + \"' AND [End] > '\" + " + Format("from") + " + \"'\";");
+        AssertIn(source, "Month",
             "string filter = \"[Start] < '\" + " + Format("to") + " + \"' AND [End] > '\" + " + Format("from") + " + \"'\";");
         AssertIn(source, "RecentMail", "string filter = \"[ReceivedTime] >= '\" + " + Format("since") + " + \"'\";");
         AssertIn(source, "OpenMail",

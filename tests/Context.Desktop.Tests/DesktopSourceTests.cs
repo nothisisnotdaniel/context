@@ -3503,7 +3503,8 @@ public sealed class DesktopSourceTests
 
     // 217 AC-8: no test touches the real Outlook source (it would talk to COM); tests use FakeOutlookSource.
     // 311: the one exception is the real source's own test file, which names only ReadAppointment, ReadStart and
-    // KindOf (they touch no COM), never the constructor or a read that attaches. 1004: and ReadFlagged.
+    // KindOf (they touch no COM), never the constructor or a read that attaches. 1004: and ReadFlagged; 1171:
+    // and ReadMonth.
     [Fact]
     public void Tests_NeverReferenceTheRealOutlookSource()
     {
@@ -3524,7 +3525,7 @@ public sealed class DesktopSourceTests
             .Distinct()
             .Order(StringComparer.Ordinal)
             .ToArray();
-        Assert.Equal(["KindOf", "ReadAppointment", "ReadFlagged", "ReadStart"], members);
+        Assert.Equal(["KindOf", "ReadAppointment", "ReadFlagged", "ReadMonth", "ReadStart"], members);
         Assert.Contains(
             "tests/Context.Desktop.Tests/FakeOutlookSource.cs",
             RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
@@ -3714,6 +3715,28 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("MarkAsTask", source, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"\bFlagStatus\s*=[^=]", Regex.Replace(source, "\"[^\"\n]*\"", "\"\""));
         Assert.DoesNotMatch(@"\.FlagStatus\b", source);
+    }
+
+    // 1171 AC-13: the month read asks each item for exactly these properties, Sensitivity first and checked before the
+    // rest, releases each item in the walk's finally, and its filter holds only the two dates.
+    [Fact]
+    public void OutlookSource_ReadMonth_ReadsOnlyTheTimesSensitivityFirst_ReleasesEachItem()
+    {
+        string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealOutlookFile)).ReplaceLineEndings("\n");
+        string month = Between(source, "public OutlookRead<int> Month(", "internal static OutlookRead<int> ReadMonth(");
+        string walk = Between(source, "internal static OutlookRead<int> ReadMonth(", "private static (DateTime Start, DateTime End)? ReadSpan(");
+        string span = Between(source, "private static (DateTime Start, DateTime End)? ReadSpan(", "public OutlookRead<DateOnly> Oldest(");
+
+        string[] names = [.. Regex.Matches(span, @"\bitem\.(\w+)").Select(m => m.Groups[1].Value).Distinct()];
+        Assert.Equal(["Sensitivity", "Start", "End", "AllDayEvent"], names);
+        int check = span.IndexOf("OutlookSensitivity.IsPrivate(", StringComparison.Ordinal);
+        Assert.True(check > span.IndexOf("item.Sensitivity", StringComparison.Ordinal));
+        Assert.True(check < span.IndexOf("item.Start", StringComparison.Ordinal));
+        Assert.DoesNotMatch(@"\bitem\.", month + walk);
+        Assert.DoesNotMatch(@"Subject|Body|Location|Attendees|Recipients|Organizer|\.Save|\.Delete|\.Send|\.Display", month + walk + span);
+        Assert.Matches(@"finally\s*\{\s*if \(Marshal\.IsComObject\(item\)\)\s*\{\s*Marshal\.ReleaseComObject\(item\);", walk);
+        Assert.Contains("Release(held);", month, StringComparison.Ordinal);
+        Assert.Contains("items.Restrict(filter)", month, StringComparison.Ordinal);
     }
 
     // 286 AC-11: the mail read, too, reads each item's Sensitivity and skips private ones before anything else.
@@ -4946,7 +4969,8 @@ public sealed class DesktopSourceTests
         string css = AppCss();
         Dictionary<string, string> d = CssDeclarations(CssRule(css, ".day-pick .day"));
         Assert.Equal("1.8em", d["width"]);
-        Assert.Equal("3px 0", d["padding"]);
+        // 1171: room below the number for the markers.
+        Assert.Equal("3px 0 8px", d["padding"]);
         Assert.False(d.ContainsKey("min-width"));
         foreach ((string selector, string body) in CssRules(css).Where(r => r.Selector.StartsWith(".day-pick", StringComparison.Ordinal)))
         {
@@ -4992,7 +5016,7 @@ public sealed class DesktopSourceTests
                 foreach (string token in value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
                 {
                     bool skip = Regex.IsMatch(token, @"^-?\d*\.?\d+([a-z]+|%)?$") || token == "solid" || token == "inset";
-                    bool colour = Regex.IsMatch(token, @"^var\(--[a-z0-9-]+\)$") || token == "transparent" || token == "none";
+                    bool colour = Regex.IsMatch(token, @"^var\(--[a-z0-9-]+\)$") || token is "transparent" or "none" or "currentColor";
                     Assert.True(skip || colour, selector + " " + name + ": " + value);
                 }
             }

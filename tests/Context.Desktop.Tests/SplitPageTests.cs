@@ -281,7 +281,7 @@ public sealed class SplitPageTests : IDisposable
                 ("button.journal-page-open", "Journal"),
                 (".on-this-day-row[title='2026-09-29']", "2026-09-29"),
                 ("button.on-this-day-more", "On this day"),
-                (".day-pick button.day[aria-label='Wednesday, 28 October 2026']", "2026-10-28"),
+                (".day-pick button.day[aria-label^='Wednesday, 28 October 2026']", "2026-10-28"),
                 (".search-pop button.note-button[title='Budget']", "Budget"),
             })
             {

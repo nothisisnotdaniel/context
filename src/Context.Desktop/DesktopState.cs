@@ -44,7 +44,8 @@ internal sealed class DesktopState
     private string? offeredItemPage;
     private ActionResult? offeredConversion;
 
-    // Guards the Outlook cache: one call per day (appointments), each with its start time, and the in-flight tracker.
+    // Guards the Outlook cache: one call per day (appointments) and per shown month (job 1171, counts only), each with
+    // its start time, and the in-flight tracker.
     private readonly object outlookGate = new();
     private readonly object journalDayGate = new();
     private int outlookOptOuts;
@@ -52,8 +53,10 @@ internal sealed class DesktopState
     private Dictionary<DateOnly, OutlookCall<Appointment>> outlookDays = new();
     // Job 949: the last finished read of a day while a newer read of that day runs (shown by Build until it ends).
     private Dictionary<DateOnly, OutlookCall<Appointment>> outlookShown = new();
-    // Job 949: the token of the one tracked Outlook read that runs (a day, journal-history or mail read), null when
-    // none runs; cleared inside the read's own task body. The follow-up refresh of the latest tracked read.
+    // Job 1171: the month calendar's reads, by the first day of the shown grid.
+    private Dictionary<DateOnly, OutlookCall<int>> outlookMonths = new();
+    // Job 949: the token of the one tracked Outlook read that runs (a day, month, journal-history or mail read),
+    // null when none runs; cleared inside the read's own task body. The follow-up refresh of the latest tracked read.
     private object? outlookInFlight;
     private Task outlookFollowUp = Task.CompletedTask;
 
@@ -283,8 +286,9 @@ internal sealed class DesktopState
     internal TaskScheduler OutlookScheduler { get; set; } = TaskScheduler.Default;
 
     /// <summary>
-    /// Whether the one tracked Outlook read (a day, journal-history, Mail digest or (job 1004) flagged-mail read, job
-    /// 949) still runs, also after its caller timed out. Cleared inside the read before its result is visible;
+    /// Whether the one tracked Outlook read (a day, month (job 1171), journal-history, Mail digest or (job 1004)
+    /// flagged-mail read, job 949) still runs, also after its caller timed out. Cleared inside the read before its
+    /// result is visible;
     /// <see cref="OpenMail"/> and <see cref="OpenMailById"/> never set it.
     /// </summary>
     internal bool OutlookBusy
@@ -1115,6 +1119,77 @@ internal sealed class DesktopState
     });
 
     /// <summary>
+    /// How many appointments the calendar files and the feed's cached copy have on each of the
+    /// <see cref="MonthGrid.Days"/> days from <paramref name="start"/> on (job 1171, <see cref="CalendarStore.Counts"/>),
+    /// off the calling thread. Reads only, never downloads, never waits for Outlook and never throws: a failure counts
+    /// nothing.
+    /// </summary>
+    internal Task<IReadOnlyList<int>> MonthAppointments(DateOnly start) => Task.Run(() =>
+    {
+        try
+        {
+            return calendar.Counts(start, MonthGrid.Days, feed?.ReadCache());
+        }
+        catch (Exception)
+        {
+            return new int[MonthGrid.Days];
+        }
+    });
+
+    /// <summary>
+    /// How many appointments Outlook has on each of the <see cref="MonthGrid.Days"/> days from <paramref name="start"/>
+    /// on (job 1171), off the calling thread, through the cache (<see cref="OutlookCacheAge"/>) and waiting at most
+    /// <see cref="OutlookTimeout"/>. <c>null</c> when nothing was asked because another tracked read runs (job 949; its
+    /// end raises <see cref="Changed"/>, so the calendar asks again) or because <paramref name="shown"/> says that the
+    /// month is no longer shown. Off and nothing asked when Outlook is off, also when it was turned off while the read
+    /// ran. Never throws.
+    /// </summary>
+    internal Task<(OutlookStatus Status, IReadOnlyList<int> Counts)?> OutlookMonth(DateOnly start, Func<bool> shown) =>
+        Task.Run<(OutlookStatus Status, IReadOnlyList<int> Counts)?>(() =>
+        {
+            try
+            {
+                int optOuts = Volatile.Read(ref outlookOptOuts);
+                Func<bool> consent = () =>
+                    new SettingsStore(notes.Root).ReadOutlook() && optOuts == Volatile.Read(ref outlookOptOuts);
+                if (!OutlookOn(consent))
+                {
+                    return (OutlookStatus.Off, []);
+                }
+
+                DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
+                OutlookCall<int>? call;
+                lock (outlookGate)
+                {
+                    if (!outlookMonths.TryGetValue(start, out call) || !call.Usable(nowUtc))
+                    {
+                        call = shown()
+                            ? StartTracked(nowUtc, () => outlook.Month(start, MonthGrid.Days, calendar.Zone), consent)
+                            : null;
+                        if (call is null)
+                        {
+                            return null;
+                        }
+
+                        // Paging through many months keeps only those that can still be used.
+                        foreach (DateOnly old in outlookMonths.Where(m => !m.Value.Usable(nowUtc)).Select(m => m.Key).ToList())
+                        {
+                            outlookMonths.Remove(old);
+                        }
+
+                        outlookMonths[start] = call;
+                    }
+                }
+
+                return Finish(call, consent);
+            }
+            catch (Exception)
+            {
+                return (OutlookStatus.Failed, []);
+            }
+        });
+
+    /// <summary>
     /// The notes related to the appointments of <paramref name="day"/> whose title is ordinally
     /// <paramref name="title"/> (<see cref="MeetingPrep"/> with no cap, over the title and the union of their
     /// attendees) and their people by role (<see cref="MeetingPeople.For"/>, read before the index), off the calling
@@ -1505,6 +1580,7 @@ internal sealed class DesktopState
             }
             outlookDays = new Dictionary<DateOnly, OutlookCall<Appointment>>();
             outlookShown = new Dictionary<DateOnly, OutlookCall<Appointment>>();
+            outlookMonths = new Dictionary<DateOnly, OutlookCall<int>>();
         }
     }
 
