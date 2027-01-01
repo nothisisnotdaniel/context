@@ -486,12 +486,13 @@ most `MaxEscapeChecks` (2000) candidates; the rest stay, `capped` is true and th
 checked. Run Clean up old escapes again for the rest.` Nothing to remove gives the grey status `Nothing to clean up in
 <name>.`; a failing or malformed answer (`EscapeCleanup.TryParse`) the red `Can't check this note for old escapes.`.
 Else a `ConfirmDialog` lists up to 50 changed lines (the number grey, `-` before red, `+` after accent, the
-`.diff-lines` list of the History diff), then `and <k> more lines`. Confirm runs `DesktopActions.CleanOldEscapes`,
-which refuses when the note changed since the preview or when `OldEscapes.IsEscapeRemoval` (Core) finds the cleaned
-text changes more than escape backslashes, and otherwise saves through the normal save: the old text becomes a History
-version, CRLF and BOM stay, and the editor shows `Cleaned up <n> escapes in <name>.`. Jint test hooks:
-`escapesReadDocJson(markdown)` (the escape-reading parse as JSON) and `oldEscapeCleanupMax`. Tests:
-`OldEscapeBundleTests`, `OldEscapesTests`, `CleanOldEscapesActionsTests`, `MainTests.CleanEscapes_*`.
+`.diff-lines` list of the History diff, but without its wrapping and word marks), then `and <k> more lines`. Confirm
+runs `DesktopActions.CleanOldEscapes`, which refuses when the note changed since the preview or when
+`OldEscapes.IsEscapeRemoval` (Core) finds the cleaned text changes more than escape backslashes, and otherwise saves
+through the normal save: the old text becomes a History version, CRLF and BOM stay, and the editor shows `Cleaned up <n>
+escapes in <name>.`. Jint test hooks: `escapesReadDocJson(markdown)` (the escape-reading parse as JSON) and
+`oldEscapeCleanupMax`. Tests: `OldEscapeBundleTests`, `OldEscapesTests`, `CleanOldEscapesActionsTests`,
+`MainTests.CleanEscapes_*`.
 
 ## Work item hover
 

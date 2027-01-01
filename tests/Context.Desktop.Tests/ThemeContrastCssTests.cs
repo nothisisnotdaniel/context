@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Context.Tests;
@@ -99,6 +100,82 @@ public sealed class ThemeContrastCssTests
                 ThemeColours.Merged(preset.CardColours, ThemeColours.BuiltIn(preset.Base, card: true));
             AssertOutlineReadable(preset.Name, card["background"], card["panel"], card["grey"], card["accent-strong"]);
         });
+    }
+
+    // 1172 AC-3: removed words are crossed out, added ones underlined, in the colour of their line.
+    [Fact]
+    public void DiffWords_DifferByDecoration_InTheLinesColour()
+    {
+        Assert.Matches(@"(?<![-\w])text-decoration:\s*line-through\s*;", Body(".history-panel del.diff-word"));
+        Assert.Matches(@"(?<![-\w])text-decoration:\s*underline\s*;", Body(".history-panel ins.diff-word"));
+        Assert.Matches(@"(?<![-\w])color:\s*inherit\s*;", Body(".history-panel .diff-word"));
+        Assert.Matches(@"(?<![-\w])color:\s*var\(--red\)\s*;", Body("\n.red,\n.overdue"));
+        Assert.Matches(@"(?<![-\w])color:\s*var\(--accent-strong\)\s*;", Body("\n.accent,\n.today"));
+    }
+
+    // 1172 AC-3: the red and the accent text on their own tint have 4.5:1 in every built-in theme. Light, both Dark
+    // blocks and the Cream card set all three colours in their own block.
+    [Theory]
+    [InlineData(":root")]
+    [InlineData(":root:not([data-theme=\"light\"])")]
+    [InlineData(":root[data-theme=\"dark\"]")]
+    [InlineData(":root[data-theme=\"cream\"] .dialog")]
+    public void DiffWords_AreReadable(string themeSelector)
+    {
+        // The Cream block `.dialog` is shared with `.current-region`, where the History panel is.
+        string body = Body(themeSelector);
+        AssertDiffWordsReadable(themeSelector, Var(body, "--background"), Var(body, "--red"), Var(body, "--accent-strong"));
+    }
+
+    // 1172 AC-3: the same for each preset theme, with its card colours merged over those of its base.
+    [Fact]
+    public void DiffWords_Presets_AreReadable()
+    {
+        Assert.Contains(ThemePresets.All, p => p.Slug == ThemePresets.DimCream);
+        Assert.All(ThemePresets.All, preset =>
+        {
+            IReadOnlyDictionary<string, string> card =
+                ThemeColours.Merged(preset.CardColours, ThemeColours.BuiltIn(preset.Base, card: true));
+            AssertDiffWordsReadable(preset.Name, card["background"], card["red"], card["accent-strong"]);
+        });
+    }
+
+    // 1172 AC-4, AC-10: lines wrap in the History panel only; the clean-up dialog's lines keep the shared rule.
+    [Fact]
+    public void DiffLines_WrapInTheHistoryPanelOnly()
+    {
+        string panel = Body(".history-panel .diff-line");
+        Assert.Matches(@"(?<![-\w])white-space:\s*pre-wrap\s*;", panel);
+        Assert.Matches(@"(?<![-\w])overflow-wrap:\s*anywhere\s*;", panel);
+        Assert.Matches(@"(?<![-\w])padding-left:\s*2ch\s*;", panel);
+        Assert.Matches(@"(?<![-\w])text-indent:\s*-2ch\s*;", panel);
+        Assert.Matches(@"(?<![-\w])white-space:\s*pre\s*;", Body("\n.diff-line"));
+    }
+
+    private static void AssertDiffWordsReadable(string theme, string background, string removed, string added)
+    {
+        Match tint = Regex.Match(
+            Body(".history-panel .diff-word"),
+            @"(?<![-\w])background:\s*color-mix\(in srgb, currentColor (\d+)%, transparent\)\s*;");
+        Assert.True(tint.Success, "no tint");
+        double share = int.Parse(tint.Groups[1].Value, CultureInfo.InvariantCulture) / 100.0;
+        double removedRatio = Contrast(removed, Mix(removed, background, share));
+        Assert.True(removedRatio >= 4.5, theme + " removed " + removedRatio);
+        double addedRatio = Contrast(added, Mix(added, background, share));
+        Assert.True(addedRatio >= 4.5, theme + " added " + addedRatio);
+    }
+
+    // The colour a share of one colour gives over another, as the browser blends it.
+    private static string Mix(string colour, string over, double share)
+    {
+        string Channel(int at)
+        {
+            double mixed = (Convert.ToInt32(colour.Substring(at, 2), 16) * share)
+                + (Convert.ToInt32(over.Substring(at, 2), 16) * (1 - share));
+            return ((int)Math.Round(mixed)).ToString("x2", CultureInfo.InvariantCulture);
+        }
+
+        return "#" + Channel(1) + Channel(3) + Channel(5);
     }
 
     // 1171 AC-5: the calendar's markers take the day's own text colour, which reaches 3:1 on every state of a day, in the
