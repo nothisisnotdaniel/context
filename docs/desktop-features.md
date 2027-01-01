@@ -208,10 +208,17 @@ the pause. A value edit whose result equals the shown value (`DesktopText.NoteNa
 **Add attribute** (job 656): a mounted, unlocked note with no rows (once the mount's loads are in) shows
 `div.attribute-first` in the box's place: a text-link `button.attribute-first-button` (`aria-expanded`;
 `--accent-strong` for contrast on light themes, the global `button:focus-visible` ring) that opens the box's add row
-(`input.attribute-new-key`/`-value`, `Add`, plus `button.attribute-first-cancel`) and focuses the name field. Cancel or `Escape` in a field closes the row, clears it and focuses the button; a mount, `ReloadAsync` or
-`ShowSavedAsync` closes it too. A successful add shows the box and focuses its `summary`; removing the last row
-focuses the button. A new block (`attrs` was empty) is `key:: value\n\n`: LF, plus one blank line so the body stays its
-own paragraph; existing blocks keep their bytes and line ending.
+(`input.attribute-new-key`/`-value`, `Add`, plus `button.attribute-first-cancel`) and focuses the name field. Cancel or
+`Escape` in a field closes the row, clears it and focuses the button; a mount, `ReloadAsync` or `ShowSavedAsync` closes
+it too. A successful add shows the box and focuses its `summary`; removing the last row focuses the button. A new block
+(`attrs` was empty) is `key:: value\n\n`: LF, plus one blank line so the body stays its own paragraph; existing blocks
+keep their bytes and line ending.
+**Enter in the add row** (job 1174), in the box and under the button alike: in the name field it moves the focus to the
+value field without checking the name; in the value field it adds as `Add` does. After an add in the box the focus is in
+the empty name field (a click on `Add` there moves no focus). `NoteEditor` acts on `@onkeypress`, and only when the key
+down before it was a fresh Enter (`AddRowKeyDown`: not `Repeat`, not `IsComposing`, no Ctrl, Cmd or Alt): the Enter that
+confirms a character suggestion has no key press. While an add by Enter or a focus move still runs, another Enter does
+nothing (`TakeEnter`).
 A note that was read (or unlocked) but whose page editor didn't start (`mount` threw) shows red
 `The editor couldn't start. <name> was not changed.` (`p.editor-failed`, never together with `.unreadable`) and
 can't be saved; while the line shows, the editor host (`div.editor-host`) stays in the DOM but carries the `hidden`
