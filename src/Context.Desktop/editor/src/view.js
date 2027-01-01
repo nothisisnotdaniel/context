@@ -2537,14 +2537,23 @@ function syncHabitBoxes(dom, habits) {
 // The text shown in a widget while the graph has no habit yet.
 const HabitsNoneText = "No habits yet. Add them in Settings.";
 
-// The habits widget's DOM: div.habits with one label.habit per habit (a checkbox with data-id, then the name as text)
-// or one red p.habits-problem, built with createElement and textContent only (a name never becomes markup), not
-// editable. A change of a checkbox calls OnHabitToggled(id, checked) on dotnet; a mouse down on the div itself (not on
-// a habit) puts the caret into the {{habits}} line at the widget's position, so it can be edited.
+// Job 1184: the small title at the top of every habits widget, inside its frame.
+const HabitsTitleText = "Habits";
+
+// The habits widget's DOM: div.habits (a thin frame, editor.css) with a small p.habits-title first, then one
+// label.habit per habit, one per line (a real checkbox with data-id, drawn as a todo box by editor.css, then the name
+// as text), the grey no-habits line or one red p.habits-problem, built with createElement and textContent only (a name
+// never becomes markup), not editable. A change of a checkbox calls OnHabitToggled(id, checked) on dotnet; a mouse
+// down on the div itself or its title (not on a habit) puts the caret into the {{habits}} line at the widget's
+// position, so it can be edited.
 function habitsDom(view, getPos, habits, dotnet) {
   const dom = document.createElement("div");
   dom.className = "habits";
   dom.contentEditable = "false";
+  const title = document.createElement("p");
+  title.className = "habits-title";
+  title.textContent = HabitsTitleText;
+  dom.appendChild(title);
   if (habits.problem !== undefined) {
     const problem = document.createElement("p");
     problem.className = "habits-problem red";
@@ -2577,7 +2586,7 @@ function habitsDom(view, getPos, habits, dotnet) {
     dom.appendChild(label);
   }
   dom.addEventListener("mousedown", event => {
-    if (event.target !== dom) {
+    if (event.target !== dom && event.target !== title) {
       return;
     }
     event.preventDefault();
@@ -2667,10 +2676,12 @@ export function habitsJson(markdown, json) {
 /**
  * Test hook (job 1182): builds the habits widget for markdown (with the ⟦ caret) and json against the test's
  * fake document (elements with children, listeners and attributes), then sends each checkbox's change listeners one
- * event (checked flipped first) and the div's mousedown listeners one event on the div itself. Then again (json when
- * left out) is put on the same boxes as setHabits puts it. Returns JSON { dom (tag, className, contentEditable,
- * textContent, type, checked, attributes, listeners, children, as a tree), calls ([method, id, ticked] per
- * OnHabitToggled), prevented, focused, caretText, markdown, dirty, checkedAfter (each box's checked after again),
+ * event (checked flipped first) and the div's mousedown listeners one event on the div itself, then (job 1184) one on
+ * its title and one on its first habit label. Then again (json when left out) is put on the same boxes as setHabits
+ * puts it. Returns JSON { dom (tag, className, contentEditable, textContent, type, checked, attributes, listeners,
+ * children, as a tree), calls ([method, id, ticked] per OnHabitToggled), prevented and focused (after the press on
+ * the div), titlePrevented, labelPrevented (null without a habit), caretText, markdown, dirty, checkedAfter (each
+ * box's checked after again),
  * sameKey (json and again give the same widget key, so ProseMirror keeps the drawn widget) }.
  */
 export function habitsWidgetTest(markdown, json, again) {
@@ -2714,15 +2725,24 @@ export function habitsWidgetTest(markdown, json, again) {
       }
     }
   }
-  const event = { target: dom, prevented: 0, preventDefault() { this.prevented++; } };
-  for (const listener of dom.listeners || []) {
-    if (listener.type === "mousedown") {
-      listener.listener(event);
+  const press = target => {
+    const event = { target, prevented: 0, preventDefault() { this.prevented++; } };
+    for (const listener of dom.listeners || []) {
+      if (listener.type === "mousedown") {
+        listener.listener(event);
+      }
     }
-  }
+    return event.prevented;
+  };
+  const prevented = press(dom);
+  const pressedFocus = focused;
+  const titlePrevented = press(dom.children[0]);
+  const labels = dom.children.filter(child => child.className === "habit");
+  const labelPrevented = labels.length === 0 ? null : press(labels[0]);
   const next = readHabits(again === undefined || again === null ? json : again);
   syncHabitBoxes(dom, next);
-  return JSON.stringify({ dom: tree, calls, prevented: event.prevented, focused, caretText: caretAt(state).caretText,
+  return JSON.stringify({ dom: tree, calls, prevented, focused: pressedFocus, titlePrevented, labelPrevented,
+    caretText: caretAt(state).caretText,
     markdown: serialize(state.doc), dirty: !state.doc.eq(start), checkedAfter: boxes.map(box => box.checked === true),
     sameKey: next !== null && habitsWidgetKey(readHabits(json)) === habitsWidgetKey(next) });
 }

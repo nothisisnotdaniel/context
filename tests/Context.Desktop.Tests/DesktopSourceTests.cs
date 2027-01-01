@@ -904,7 +904,7 @@ public sealed class DesktopSourceTests
 
     // 211 AC-1, AC-5: no selector in app.css (inside @media blocks too) pairs the editor with a focus pseudo-class;
     // editor.css has only the chip's focus ring, (job 349) the Copy reference button's, the inline code's Copy button's and
-    // (job 1116) the rewrite popup's buttons'.
+    // (job 1116) the rewrite popup's buttons' and (job 1184) the habit box's, a checkbox drawn without its system look.
     [Fact]
     public void Css_HasNoEditorFocusSelector()
     {
@@ -921,6 +921,7 @@ public sealed class DesktopSourceTests
                 ".note-editor-body button.inline-code-copy:focus",
                 ".note-editor-body button.inline-code-copy:focus-visible",
                 ".note-editor-body button.rewrite-pick:focus-visible",
+                ".note-editor-body .habits .habit input:focus-visible",
             ],
             CssSelectors(editorCss).Where(IsEditorFocusSelector));
 

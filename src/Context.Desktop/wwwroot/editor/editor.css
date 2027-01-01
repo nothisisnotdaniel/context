@@ -687,29 +687,75 @@ img.ProseMirror-separator {
 }
 
 /* Job 1182: the habit ticks drawn at a daily note's {{habits}} line, one checkbox per habit; the line's source is
-   hidden while the habits are drawn (a widget: it changes no text). Theme colours only. */
+   hidden while the habits are drawn (a widget: it changes no text). Job 1184: a thin frame with a small grey Habits
+   title and the habits below it, one per line; each box is the real checkbox drawn as a todo box (.task-box's glyphs
+   at the text's size, on the name's first line, in one width for both glyphs so the names line up), and a long name
+   wraps beside it. Each habit row is only as wide as its box and name, so a click in the blank space right of it
+   ticks nothing. Theme colours only. */
 .note-editor-body .habits-source-hidden {
   display: none;
 }
 
 .note-editor-body .habits {
+  border: 1px solid var(--line);
+  border-radius: 6px;
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 0.25em 0;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0.25em 0 10px;
+  padding: 6px 10px 8px;
+}
+
+.note-editor-body .habits .habits-title {
+  color: var(--grey);
+  font-size: 0.85em;
+  font-weight: 600;
+  margin: 0 0 2px;
 }
 
 .note-editor-body .habits .habit {
-  align-items: center;
+  align-items: flex-start;
+  align-self: flex-start;
   cursor: pointer;
-  display: inline-flex;
+  display: flex;
   gap: 6px;
   min-width: 0;
 }
 
 .note-editor-body .habits .habit input {
-  accent-color: var(--accent-strong);
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  flex: none;
+  font: inherit;
+  line-height: inherit;
   margin: 0;
+  padding: 0;
+  text-align: left;
+  width: 0.95em;
+}
+
+.note-editor-body .habits .habit input::before {
+  content: "\2610";
+}
+
+.note-editor-body .habits .habit input:checked::before {
+  content: "\2611";
+}
+
+.note-editor-body .habits .habit input:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.note-editor-body .habits .habit-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .note-editor-body .habits .habits-problem,
