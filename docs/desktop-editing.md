@@ -266,8 +266,9 @@ created name to `outline-notes.json` (see storage), so the desktop opens it as a
 note" rule now holds per form. Notes written before job 584 stay prose and are never converted.
 **Template** (job 1181, see storage.md): `EnsureText(notes, day, compose)` creates a missing note from
 `ComposeFor(notes, todos, calendar, feed, day, localNow)`: the graph's daily template filled for that day (its exact
-text, not flagged as an outline note), or the standard note above with a `DailyNoteResult.Problem`. The app shows
-the problem in red in the status bar once the note is open (`ActionResult.TemplateProblem`; the start note through
+text, an outline note only when the template is one in `outline-notes.json`), or the standard note above with a
+`DailyNoteResult.Problem`. The app shows the problem in red in the status bar once the note is open
+(`ActionResult.TemplateProblem`; the start note through
 `DesktopState.OfferStartProblem`); the texts are `Template <name> is for something Context doesn't know, so <day>
 got the standard sections.`, `Templates <a> and <b> are for something Context doesn't know, …`, `Can't read
 template <name>, …`, `Can't read templates <a> and <b>, …`, `Templates <a> and <b> are both for daily notes, …`
