@@ -695,6 +695,10 @@ public sealed class PageHistoryTests : IDisposable
         await ShowsAsync(cut, 0, held);
         await ActivateAsync(cut, 1);
         js.EditUnsavable("# Gamma\n\nTyped\n");
+        // The opened notes and pages are saved as recent notes and layout: only when that is done do two
+        // snapshots show what Back writes.
+        LayoutSnapshot.WaitSaved(cut);
+        data.WaitForRecentWrites();
         SortedDictionary<string, string> files = FileSnapshot.Take(data.Root, "context.db");
 
         await ClickAsync(cut, Back);

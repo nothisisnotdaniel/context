@@ -91,7 +91,10 @@ public sealed class AppointmentPanelTests : IDisposable
         IElement svg = close.QuerySelector("svg")!;
         Assert.Equal("true", svg.GetAttribute("aria-hidden"));
         Assert.Equal("false", svg.GetAttribute("focusable"));
-        Assert.Same(close, page.QuerySelector(".panel-bar")!.LastElementChild);
+        // Both found in one dispatcher call, as in Before: the window may render again when it has saved the layout.
+        await cut.InvokeAsync(() => Assert.Same(
+            Raw(cut.Find(CloseButton)),
+            cut.Find(".current-region section.appointment-page .panel-bar").LastElementChild));
 
         await Click(cut, () => cut.Find(CloseButton));
 
@@ -542,6 +545,8 @@ public sealed class AppointmentPanelTests : IDisposable
         WriteBudgetMeeting();
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await BudgetPage();
+        // Opening the page saves the layout: only when that is done do two snapshots show what the steps between write.
+        LayoutSnapshot.WaitSaved(cut);
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, ".desktop");
 
         await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
@@ -658,6 +663,8 @@ public sealed class AppointmentPanelTests : IDisposable
         WriteDay();
         WriteBudgetMeeting();
         IRenderedComponent<Main> cut = await BudgetPage();
+        // Opening the page saves the layout: only when that is done do two snapshots show what the steps between write.
+        LayoutSnapshot.WaitSaved(cut);
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, ".desktop");
         await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
         await WaitForTitleField(cut);
@@ -687,6 +694,8 @@ public sealed class AppointmentPanelTests : IDisposable
         IRenderedComponent<Main> cut = await BudgetPage();
         await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
         await WaitForTitleField(cut);
+        // Opening the page saves the layout: only when that is done do two snapshots show what the steps between write.
+        LayoutSnapshot.WaitSaved(cut);
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, ".desktop");
 
         await TypeTitle(cut, title, "Enter");
@@ -1454,7 +1463,9 @@ public sealed class AppointmentPanelTests : IDisposable
         IElement more = Assert.Single(cut.FindAll(".appointment-page section.series-history li.series-more"));
         Assert.Equal("… 3 more", more.TextContent);
         Assert.Contains("grey", more.ClassList);
-        Assert.Same(Raw(more), Raw(cut.Find(".appointment-page ul.series-notes")).LastElementChild);
+        await cut.InvokeAsync(() => Assert.Same(
+            Raw(cut.Find(".appointment-page section.series-history li.series-more")),
+            cut.Find(".appointment-page ul.series-notes").LastElementChild));
     }
 
     // Job 661 AC-6: a series with no earlier note shows no Earlier meetings section.

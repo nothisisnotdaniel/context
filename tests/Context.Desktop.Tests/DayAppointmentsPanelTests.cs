@@ -203,8 +203,13 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         Assert.True(line.ClassList.Contains("grey"));
         Assert.Equal(["15:00-16:00 Sync"], Items(cut));
         // 998: only the Vacation handover… button (job 998) follows the status lines on today.
-        Assert.Equal(cut.Find(".day-appointments button.handover-open"), line.NextElementSibling);
-        Assert.Equal(line.NextElementSibling, cut.Find(".day-appointments").Children[^1]);
+        // All found in one dispatcher call: a render in between would give the same markup new DOM nodes.
+        await cut.InvokeAsync(() =>
+        {
+            IElement next = cut.FindAll(".day-appointments p.feed")[0].NextElementSibling!;
+            Assert.Same(cut.FindAll(".day-appointments button.handover-open")[0], next);
+            Assert.Same(next, cut.FindAll(".day-appointments")[0].Children[^1]);
+        });
 
         await StaleClick.ClickAsync(cut, ".day-appointments button.day-next");
         cut.WaitForAssertion(() => Assert.Equal("Friday, 30 Oct 2026", Heading(cut)), Wait);
@@ -709,7 +714,12 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         IElement last = cut.Find("section.day-appointments").LastElementChild!;
         Assert.Contains("day-today", last.ClassList);
         Assert.Single(cut.FindAll("section.day-appointments .day-today"));
-        Assert.True(cut.Find(".appointment-items").CompareDocumentPosition(last).HasFlag(AngleSharp.Dom.DocumentPositions.Following));
+        // Both found in one dispatcher call: a render in between would give the same markup new DOM nodes.
+        await cut.InvokeAsync(() =>
+        {
+            IElement end = cut.FindAll("section.day-appointments")[0].LastElementChild!;
+            Assert.True(cut.FindAll(".appointment-items")[0].CompareDocumentPosition(end).HasFlag(DocumentPositions.Following));
+        });
         IElement back = cut.Find(".day-appointments button.day-today");
         Assert.Equal(("button", "Today", "Back to today"), (back.GetAttribute("type"), back.TextContent, back.GetAttribute("title")));
 

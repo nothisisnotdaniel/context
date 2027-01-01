@@ -188,6 +188,8 @@ public sealed class SimilarPanelTests : IDisposable
         data.WriteNote("B", "[[project plans#H]]\n");
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await ShowAsync(cut);
+        // Opening the page saves the layout: only when that is done do two snapshots show what the steps between write.
+        LayoutSnapshot.WaitSaved(cut);
         SortedDictionary<string, string> before = Files();
         int focused = Focuses();
 
@@ -268,6 +270,8 @@ public sealed class SimilarPanelTests : IDisposable
         await OpenAsync(cut, js, open);
         js.Edit("changed\n");
         await ShowAsync(cut);
+        // Opening the page saves the layout: only when that is done do two snapshots show what the steps between write.
+        LayoutSnapshot.WaitSaved(cut);
         SortedDictionary<string, string> before = Files();
 
         await StaleClick.ClickAsync(cut, ".similar-rows button.keep-first");

@@ -1940,7 +1940,9 @@ public sealed class MainTests : IDisposable
         IElement current = nav.QuerySelector("[aria-current=page]")!;
         Assert.Equal("Notes", current.TextContent);
         Assert.Equal("SPAN", current.TagName);
-        Assert.Equal(nav, cut.Find(".note-area").FirstElementChild);
+        // Both found in one dispatcher call: a render in between would give the same markup new DOM nodes.
+        await cut.InvokeAsync(() => Assert.Same(
+            cut.FindAll("nav[aria-label=Breadcrumb]")[0], cut.FindAll(".note-area")[0].FirstElementChild));
         Assert.Empty(cut.FindAll(".note-toolbar"));
 
         await StaleClick.ClickAsync(cut, "nav.breadcrumb button.crumb[title='Meetings/Meeting 1']");
