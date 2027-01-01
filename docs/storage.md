@@ -121,8 +121,10 @@ Read this before you change how notes, subpages, templates, attachments or todos
     standard note. An unreadable template is skipped when another one matches. `Compose(template, day, localNow,
     sections)` fills `{{date}}`, `{{time}}`, `{{title}}` like `Fill`, and `{{appointments}}`/`{{todos}}` with the
     `DailyNote.SectionLines` of the standard note (read only when used, never expanded again); `{{habits}}` and every
-    other token stay; the `template-for::` line is dropped. `SecondTemplate(notes, arriving, notCounted)` and
-    `SecondTemplateAfterMove` give the first template's name when a write would make a second declaring template;
+    other token stay; the `template-for::` line is dropped. The editor draws a kept `{{habits}}` line of a daily note
+    as the habit ticks of that day (job 1182, [habits.md](habits.md)); the note's text keeps the token.
+    `SecondTemplate(notes, arriving, notCounted)` and `SecondTemplateAfterMove` give the first template's name when a
+    write would make a second declaring template;
     every writing front end refuses it with `Template <first> is already for daily notes, and a graph has only one.
     Change or remove the template-for:: daily notes line.` and writes nothing. A second one that arrives outside
     Context is not refused; the next daily note then gets the standard sections and the `Several` text.

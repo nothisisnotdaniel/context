@@ -11,7 +11,8 @@ Every regular file under the data folder's real path, dot folders included (`.at
 `.templates/`, `.themes/`), whatever its type. Each file is copied byte for byte; entry names are relative paths with
 `/`. Sealed notes (`.ctxs`) are copied as they are: nothing opens them and the key store is not asked.
 `verdict-sent.json` and `verdict-decisions.json`, the records of the questions sent to Verdict and of the decisions taken
-from it (jobs 1136 and 1138, [verdict.md](verdict.md)), go in. Left out
+from it (jobs 1136 and 1138, [verdict.md](verdict.md)), go in. `habits.json`, the habits and their daily ticks
+(job 1182, [habits.md](habits.md)), goes in too. Left out
 (`GraphBackup.IsExcluded`, names compared ignoring case):
 
 - in the root: `calendar-link.txt` and `calendar-link.ics` (the link is a bearer secret), `context.db` and

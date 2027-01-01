@@ -89,6 +89,23 @@ internal static class DailyNote
     public static string NameFor(DateOnly day) => day.ToString(NameFormat, CultureInfo.InvariantCulture);
 
     /// <summary>
+    /// True when <paramref name="name"/> is a daily note's name (job 1182): exactly <c>yyyy-MM-dd</c> in the invariant
+    /// culture, the same text <see cref="NameFor"/> gives for <paramref name="day"/>.
+    /// </summary>
+    public static bool TryParseName(string? name, out DateOnly day)
+    {
+        if (name is not null
+            && DateOnly.TryParseExact(name, NameFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out day)
+            && NameFor(day) == name)
+        {
+            return true;
+        }
+
+        day = default;
+        return false;
+    }
+
+    /// <summary>
     /// The text of a new daily note in the bullet form (job 584): <c># &lt;name&gt;</c>, then the bullet
     /// <c>- ## Appointments</c> with one <c>  - </c> child per appointment (or <c>  - No appointments.</c>) and one
     /// per calendar problem, then <c>- ## Todos</c> with one child per due todo (or <c>  - Nothing due.</c>, or

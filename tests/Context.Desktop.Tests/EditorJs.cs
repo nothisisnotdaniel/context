@@ -66,6 +66,7 @@ internal sealed class EditorJs
         js.Setup<bool>("ContextEditor.setDecisionPrefixes", _ => true).SetResult(true);
         js.Setup<string>("ContextEditor.copyToClipboard", _ => true).SetResult("Copied");
         js.Setup<bool>("ContextEditor.setGlossary", _ => true).SetResult(true);
+        js.Setup<bool>("ContextEditor.setHabits", _ => true).SetResult(true);
         js.Setup<bool>("ContextEditor.setWorkItemHover", _ => true).SetResult(true);
         js.Setup<bool>("ContextEditor.setRewrite", _ => true).SetResult(true);
         js.Setup<bool>("ContextEditor.replaceSelection", _ => true).SetResult(true);
@@ -184,6 +185,10 @@ internal sealed class EditorJs
         Calls("ContextEditor.setWorkItemTip")
             .Select(c => ((int)c.Arguments[1]!, (string)c.Arguments[2]!, (bool)c.Arguments[3]!))
             .ToList();
+
+    /// <summary>The habits JSON passed to <c>ContextEditor.setHabits</c> so far (job 1182), oldest first.</summary>
+    public IReadOnlyList<string> Habits() =>
+        Calls("ContextEditor.setHabits").Select(c => (string)c.Arguments[1]!).ToList();
 
     /// <summary>The terms JSON passed to <c>ContextEditor.setGlossary</c> so far (job 380).</summary>
     public IReadOnlyList<string> Glossary() =>

@@ -299,6 +299,13 @@
     [Parameter]
     public EventCallback<string> OnRewrite { get; set; }
 
+    /// <summary>
+    /// Called when a checkbox of the habits widget changed (job 1182), with this daily note's day; the parent keeps the
+    /// tick in <c>habits.json</c>. The note's text never changes by it.
+    /// </summary>
+    [Parameter]
+    public EventCallback<HabitTick> OnHabitToggled { get; set; }
+
     /// <summary>True when <see cref="Name"/> is a sensitive note: it is unlocked instead of read.</summary>
     [Parameter]
     public bool Sensitive { get; set; }
@@ -881,6 +888,7 @@
             await LoadGlossaryAsync();
             await LoadWorkItemHoverAsync();
             await LoadRewriteAsync();
+            await LoadHabitsAsync();
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -919,6 +927,7 @@
             await LoadGlossaryAsync();
             await LoadWorkItemHoverAsync();
             await LoadRewriteAsync();
+            await LoadHabitsAsync();
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -959,6 +968,7 @@
         Interop.DecisionCopied -= DecisionCopied;
         Interop.WorkItemHovered -= WorkItemHovered;
         Interop.RewritePicked -= RewritePicked;
+        Interop.HabitToggled -= HabitToggled;
         Interop.DecisionPicksSource = null;
         Interop.MoveTargetsSource = null;
         Interop.NoteLinkPicksSource = null;
@@ -1006,6 +1016,7 @@
             Interop.DecisionCopied += DecisionCopied;
             Interop.WorkItemHovered += WorkItemHovered;
             Interop.RewritePicked += RewritePicked;
+            Interop.HabitToggled += HabitToggled;
             Interop.DecisionPicksSource = State.DecisionPicks;
 
             // Job 599: a sensitive note never moves todos, so its picker gets no targets.
@@ -1053,6 +1064,7 @@
             await LoadGlossaryAsync();
             await LoadWorkItemHoverAsync();
             await LoadRewriteAsync();
+            await LoadHabitsAsync();
             if (Heading is { } heading)
             {
                 await JumpToHeadingAsync(heading);
@@ -1765,6 +1777,64 @@
     }
 
     private Task RewritePicked(string kind) => InvokeAsync(() => disposed ? Task.CompletedTask : OnRewrite.InvokeAsync(kind));
+
+    // Job 1182: the number of the newest habits load (LoadHabitsAsync); an older one that finishes later sends nothing.
+    private long habitsRequest;
+
+    // Job 1182: the day of this editor's note when it shows the habits widget: a top-level daily note (not a journal's
+    // note) whose editor is mounted and, for a sealed one, unlocked; else null, and no habits are ever sent for it.
+    private DateOnly? HabitsDay =>
+        mounted && !locked && !disposed && JournalLink is null && !Name.Contains('/')
+        && DailyNote.TryParseName(Name, out DateOnly day) ? day : null;
+
+    // Job 1182: sends the graph's habits with this day's ticks to the editor (HabitsView.WidgetJson); after every
+    // mount, since a new editor draws none, and on every state change. Draws only: the note's text never changes by it.
+    // A failure keeps what is drawn. Loads overlap (mount, state change, after a tick): only the newest one sends, so
+    // an older read that finishes last never draws stale ticks.
+    private async Task LoadHabitsAsync()
+    {
+        if (HabitsDay is not DateOnly day)
+        {
+            return;
+        }
+
+        long mine = ++habitsRequest;
+        try
+        {
+            HabitsView habits = await State.Habits();
+            if (mine != habitsRequest || HabitsDay is not DateOnly still || still != day)
+            {
+                return;
+            }
+
+            await Interop.SetHabitsAsync(host, habits.WidgetJson(day));
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or ObjectDisposedException)
+        {
+            // The page is gone; the widget stays as it is.
+        }
+    }
+
+    protected override Task OnStateChangedAsync() => LoadHabitsAsync();
+
+    // Job 1182: a habit's checkbox changed; the parent keeps the tick, then the widget is drawn again from habits.json,
+    // so a refused or failed tick shows as it is stored.
+    private Task HabitToggled(string id, bool ticked) => InvokeAsync(async () =>
+    {
+        if (HabitsDay is not DateOnly day)
+        {
+            return;
+        }
+
+        try
+        {
+            await OnHabitToggled.InvokeAsync(new HabitTick(day, id, ticked));
+        }
+        finally
+        {
+            await LoadHabitsAsync();
+        }
+    });
 
     // Job 1012: the pointer went onto a work item reference; its Azure DevOps status is looked up in the background
     // (through the item page's lookup and cache) and comes back as the reference's tip.

@@ -1656,6 +1656,23 @@ internal sealed class DesktopState
     });
 
     /// <summary>
+    /// The graph's habits and ticks from <c>habits.json</c> (job 1182), off the calling thread. Never throws: a file
+    /// that can't be read is <see cref="HabitsView.UnreadableFile"/>.
+    /// </summary>
+    public Task<HabitsView> Habits() => Task.Run(() =>
+    {
+        try
+        {
+            HabitFile file = new HabitStore(notes.Root).Read();
+            return new HabitsView(file.Active, file.Ticks, unreadable: false);
+        }
+        catch (Exception)
+        {
+            return HabitsView.UnreadableFile;
+        }
+    });
+
+    /// <summary>
     /// Whether a pasted link's page may be downloaded for its title (<c>"paste":{"fetchTitles":true}</c>), off the
     /// calling thread. Never throws: a missing or unreadable <c>settings.json</c> reads as off.
     /// </summary>

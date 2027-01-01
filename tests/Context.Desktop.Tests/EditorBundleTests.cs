@@ -944,7 +944,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     public void Sources_NeverSetLevelOne()
     {
         string folder = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor", "src");
-        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "linkify-off.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "notelinkpicker.js", "paste.js", "region.js", "schema.js", "sidebars.js", "table.js", "theme.js", "todomove.js", "view.js", "workitems.js"];
+        string[] files = ["decisions.js", "glossary.js", "habits.js", "highlight.js", "index.js", "linkify-off.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "notelinkpicker.js", "paste.js", "region.js", "schema.js", "sidebars.js", "table.js", "theme.js", "todomove.js", "view.js", "workitems.js"];
         Assert.Equal(files, Directory.EnumerateFiles(folder, "*.js").Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToArray());
 
         foreach (string file in files)
