@@ -291,7 +291,8 @@ link yet. Which one do you want to create?` with `Create "C# notes"`, `Create "C
 full names, one line, wrapped and never cut). A name that isn't allowed is not offered: with one left the question is
 `No note for this link yet. Do you want to create it?`, with none there is no dialog but the red `No note was created.
 <reason>`, the refusal of the part before the `#`. Only the chosen button saves the open note and creates, as above. The
-question closes when the open note locks. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`)
+question closes when the open note locks, and gives way to `Discard changes to <name>?` when the window is closed and
+the save fails. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`)
 sits in `Main`'s right sidebar
 after `DayAppointmentsPanel` in `aside.todos-region`, before `TodoPanel` (job 210; `.todos-region .outline-panel`: own 40vh
 scroll, `--line` border), and shows one `button type="button"` (`outline-item level-<n>`, plain text) per heading from

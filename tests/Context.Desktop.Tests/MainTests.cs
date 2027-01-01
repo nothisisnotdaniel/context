@@ -4532,20 +4532,46 @@ public sealed class MainTests : IDisposable
         Assert.Equal(new[] { "Plan.md", name + ".md" }.Order(StringComparer.Ordinal), RootNotes());
     }
 
-    // 1170 AC-13: the labels are the exact names, without .md, encoded.
+    // 1170: closing the window while the question shows, with a save that fails: the discard question takes its place, so
+    // Cancel keeps the window open and Discard closes it, and no note is created.
+    [Fact]
+    public async Task HashLink_WindowCloseSaveFails_DiscardQuestionReplacesIt()
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenLinkPlan("[[C# notes]]");
+        await js.Change(cut, "# Plan\n\nMine [[C# notes]]\n");
+        data.WriteNote("Plan", "# Plan\n\nElsewhere\n");
+
+        foreach (string answer in new[] { "cancel", "confirm" })
+        {
+            await AskHashLink(cut, js, "[[C# notes]]");
+            Assert.True(data.Guard.Closing());
+            cut.WaitForAssertion(() => Assert.Equal(
+                ["Discard changes to Plan?"], cut.FindAll("[role=dialog] .question").Select(q => q.TextContent).ToArray()), Wait);
+            Assert.Equal(0, data.CloseCalls);
+            await StaleClick.ClickAsync(cut, "[role=dialog] button." + answer);
+            cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        }
+
+        Assert.Equal(1, data.CloseCalls);
+        Assert.Equal(["Plan.md"], RootNotes());
+    }
+
+    // 1170 AC-13: the labels are the exact names, without .md, encoded. The names hold markup that every OS allows in a
+    // file name (no < or >).
     [Fact]
     public async Task HashLink_Labels_AreTheExactEncodedNames()
     {
-        const string Link = "[[ A & <i>#x <b> y.md ]]";
+        const string Link = "[[ A &amp; B#x &lt;b&gt; y.md ]]";
         (IRenderedComponent<Main> cut, EditorJs js) = await OpenLinkPlan(Link);
 
-        await AskHashLink(cut, js, Link, null, "Create \"A & <i>#x <b> y\"", "Create \"A & <i>\"", "Cancel");
+        await AskHashLink(cut, js, Link, null, "Create \"A &amp; B#x &lt;b&gt; y\"", "Create \"A &amp; B\"", "Cancel");
 
         Assert.Empty(cut.FindAll("[role=dialog] button *"));
         Assert.Single(cut.FindAll("[role=dialog] .dialog-buttons.wrap-labels"));
     }
 
-    // 1170 AC-13: a long name wraps inside the dialog and is never cut.
+    // 1170 AC-13: a long name wraps inside the dialog and is never cut, also not by the corners: the radius is fixed, as
+    // the pill's would grow with the lines.
     [Fact]
     public void AppCss_WrapLabels_WrapsAndNeverCuts()
     {
@@ -4557,6 +4583,7 @@ public sealed class MainTests : IDisposable
         Assert.Contains("max-width: 100%;", rule, StringComparison.Ordinal);
         Assert.Contains("overflow-wrap: anywhere;", rule, StringComparison.Ordinal);
         Assert.Contains("white-space: pre-wrap;", rule, StringComparison.Ordinal);
+        Assert.Contains("border-radius: 14px;", rule, StringComparison.Ordinal);
         Assert.DoesNotContain("ellipsis", rule, StringComparison.Ordinal);
         Assert.DoesNotContain("hidden", rule, StringComparison.Ordinal);
     }

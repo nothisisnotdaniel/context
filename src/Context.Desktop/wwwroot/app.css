@@ -1451,7 +1451,8 @@ input[type="checkbox"]:disabled {
 }
 
 /* 1170: buttons that name a note: a long name wraps, shown exactly as it is, and the buttons stay inside the dialog, which
-   scrolls in a short window. */
+   scrolls in a short window. The fixed radius looks like the pill on one line; the pill's own would grow with the lines
+   and cut into the text. */
 .dialog:has(> .wrap-labels) {
     box-sizing: border-box;
     max-height: calc(100vh - 16px);
@@ -1463,6 +1464,7 @@ input[type="checkbox"]:disabled {
 }
 
 .dialog-buttons.wrap-labels button {
+    border-radius: 14px;
     max-width: 100%;
     min-width: 0;
     overflow-wrap: anywhere;

@@ -3541,10 +3541,12 @@ else
         return saved;
     }
 
-    // The window close's save failed: the same question as when leaving the note; Discard closes the window.
+    // The window close's save failed: the same question as when leaving the note; Discard closes the window. Job 1170: it
+    // replaces an open question about a link, which would cover it.
     private void AskDiscardForClose()
     {
         KeepEditing();
+        linkAsk = null;
         pendingClose = true;
         discarding = true;
         StateHasChanged();
