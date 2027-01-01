@@ -2519,8 +2519,8 @@ function habitsWidgetKey(habits) {
     : habits.habits.map(habit => [habit.id, habit.name]));
 }
 
-// Puts the ticks of habits on the checkboxes of the widget dom (the stored state: a tick that was refused or failed
-// shows unticked again). A box without a habit in habits stays as it is.
+// Puts the ticks of habits on the checkboxes of the widget dom (the stored state: after a refused or failed change the
+// box shows what is stored again). A box without a habit in habits stays as it is.
 function syncHabitBoxes(dom, habits) {
   const boxes = habitBoxes.get(dom);
   if (boxes === undefined || habits === null || habits.habits === undefined) {

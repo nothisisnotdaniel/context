@@ -184,6 +184,22 @@ public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
         Assert.False(Widget(Daily, Habits, "{\"problem\":\"Can't read habits.json.\"}").GetProperty("sameKey").GetBoolean());
     }
 
+    // Round 2 nit: setHabits itself needs a real editor view, which Jint has none of, so its source is held to putting
+    // the ticks on the drawn widgets (the hook above calls syncHabitBoxes on its own).
+    [Fact]
+    public void SetHabits_PutsTicksOnDrawnWidgets()
+    {
+        string view = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor", "src", "view.js"))
+            .ReplaceLineEndings("\n");
+        int start = view.IndexOf("export function setHabits(", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string body = view[start..view.IndexOf("\n}\n", start, StringComparison.Ordinal)];
+
+        Assert.Contains(
+            "for (const dom of editor.view.dom.querySelectorAll(\"div.habits\")) {\n    syncHabitBoxes(dom, habits);\n  }",
+            body, StringComparison.Ordinal);
+    }
+
     // A mousedown on the widget's own box moves the caret onto the {{habits}} line (its source shows then), without
     // changing the text.
     [Fact]
