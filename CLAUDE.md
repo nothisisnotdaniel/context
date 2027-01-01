@@ -272,13 +272,13 @@ Every factory agent reads this file before working on Context. Keep it short and
     Glossary page, which is in docs/tags.md).
 
 ## Lessons
-- Guard async UI work against disposal: set a disposed flag in Dispose, check it before InvokeAsync or StateHasChanged, and catch exceptions in fire-and-forget tasks.
+- Guard async UI work: check a disposed flag set in Dispose before InvokeAsync or StateHasChanged, catch errors in fire-and-forget tasks, and let only the newest of overlapping loads apply.
 - Wrap new comment and doc lines to the width of the lines around them; never leave one very long line.
 - Before you call the build clean, run dotnet build --no-incremental -warnaserror; an incremental build skips the analyzers.
-- In bUnit tests, wait for the page's own loads to finish before the next click or check; WaitForAssertion retries only after a render.
-- In tests, wait for an event or state the code reports, never for a fixed time; a time limit only bounds that wait.
+- In tests, wait for an event or state the code reports, never a fixed time (a limit only bounds it); in bUnit, let the page's loads finish before the next click or check.
 - For a change to how the window looks, run the app and check it in every theme it touches; if you cannot, say so in build.md.
 - When you add or change a file the spec's Scope doesn't name, list it in build.md with one line on why.
 - When a change alters what code does or how it looks, search for comments and doc comments that describe the old behaviour and update them.
 - In a spec, search the tests for every key, selector or rule you change, and list each existing test the change flips in Scope with its new expectation.
 - Insert new doc text only at a sentence or paragraph boundary, never inside a code span; reread the whole paragraph after the edit.
+- For each new guard or branch, add a test that fails if the guard is removed.
