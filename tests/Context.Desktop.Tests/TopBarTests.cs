@@ -489,8 +489,10 @@ public sealed class TopBarTests : IDisposable
         StaleClick.Fire(() => FocusDay(cut), e => e.KeyDownAsync(new KeyboardEventArgs { Key = "Enter" }));
         Assert.Empty(cut.FindAll(".day-pick"));
         // The day buttons are gone with the closed calendar, so the follow-up click reaches no handler (in the browser
-        // a click already queued before that render finds the calendar closed and picks nothing).
-        Assert.IsType<Bunit.Rendering.UnknownEventHandlerIdException>(Record.Exception(() => focus.Click()));
+        // a click already queued before that render finds the calendar closed and picks nothing). Fire waits for the
+        // click's result; the synchronous Click() drops it, and with it the exception while the dispatcher is held.
+        Assert.Throws<Bunit.Rendering.UnknownEventHandlerIdException>(
+            () => StaleClick.Fire(() => focus, e => e.ClickAsync(new MouseEventArgs())));
 
         Assert.Equal([new DateOnly(2026, 11, 19)], picked);
         Assert.Empty(cut.FindAll(".day-pick-backdrop"));
