@@ -75,15 +75,19 @@
                             <input type="text" class="theme-rename-field" maxlength="@ThemeStore.MaxNameLength" value="@typedRename"
                                    aria-label="New theme name" spellcheck="false" disabled="@busy"
                                    @oninput="RenameTyped" @onkeydown="e => SaveRename(e)" />
-                            <button type="button" class="theme-rename-save" disabled="@busy" @onclick="() => SaveRename(null)">Save name</button>
-                            <button type="button" class="theme-rename-cancel" disabled="@busy" @onclick="CancelRename">Cancel</button>
+                            <span class="theme-row-buttons">
+                                <button type="button" class="theme-rename-save" disabled="@busy" @onclick="() => SaveRename(null)">Save name</button>
+                                <button type="button" class="theme-rename-cancel" disabled="@busy" @onclick="CancelRename">Cancel</button>
+                            </span>
                         }
                         else
                         {
                             <span class="theme-name" title="@DesktopText.OneLine(custom.Name)">@DesktopText.OneLine(custom.Name)</span>
-                            <button type="button" class="theme-edit" disabled="@busy" @onclick="() => EditTheme(custom)">Edit</button>
-                            <button type="button" class="theme-rename" disabled="@busy" @onclick="() => StartRename(custom)">Rename</button>
-                            <button type="button" class="theme-delete" disabled="@busy" @onclick="() => AskDeleteTheme(custom)">Delete</button>
+                            <span class="theme-row-buttons">
+                                <button type="button" class="theme-edit" disabled="@busy" @onclick="() => EditTheme(custom)">Edit</button>
+                                <button type="button" class="theme-rename" disabled="@busy" @onclick="() => StartRename(custom)">Rename</button>
+                                <button type="button" class="theme-delete" disabled="@busy" @onclick="() => AskDeleteTheme(custom)">Delete</button>
+                            </span>
                         }
                     </li>
                 }

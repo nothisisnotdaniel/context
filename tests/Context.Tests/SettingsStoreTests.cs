@@ -1533,6 +1533,110 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal("{}", File.ReadAllText(FilePath));
     }
 
+    // Job 1156 AC-1, AC-5: panes with pages round-trip with their subjects and the appointment's day; a pane without a note
+    // has no name in the file, one without a page no pages.
+    [Fact]
+    public void SaveSplit_Pages_RoundTrip()
+    {
+        SettingsStore store = new SettingsStore(root);
+        SplitLayout[] layouts =
+        [
+            new SplitLayout("Plan", [Page("board", "work"), Page("review"), Page("tag", "home"), Page("similar")], null, [Page("settings")], 35),
+            new SplitLayout(null, [Page("question", "ab12-9")], "Notes", [], 50),
+            new SplitLayout("Plan", [], "Notes", [SplitPage.Of("appointment", "Sync", new DateOnly(2026, 10, 29))!], 50),
+            SplitLayout.Alone([Page("mail-digest")]),
+        ];
+
+        foreach (SplitLayout layout in layouts)
+        {
+            store.SaveSplit(layout);
+            Assert.Equal(layout, store.ReadSplit());
+        }
+    }
+
+    // Job 1156 AC-1, AC-6: the exact file: the note names keep the names and types older versions read; the pages stand
+    // beside them.
+    [Fact]
+    public void SaveSplit_Pages_ExactJson()
+    {
+        SettingsStore store = new SettingsStore(root);
+
+        store.SaveSplit(new SplitLayout("Plan", [Page("board", "work")], "Notes", [SplitPage.Of("appointment", "Sync", new DateOnly(2026, 10, 29))!], 35));
+
+        Assert.Equal(
+            "{\"split\":{\"left\":\"Plan\",\"right\":\"Notes\",\"divider\":35,\"leftPages\":[{\"page\":\"board\",\"subject\":\"work\"}],"
+            + "\"rightPages\":[{\"page\":\"appointment\",\"subject\":\"Sync\",\"day\":\"2026-10-29\"}]}}",
+            System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(FilePath))!.ToJsonString());
+
+        store.SaveSplit(SplitLayout.Alone([Page("people")]));
+
+        Assert.Equal("{\"split\":{\"pages\":[{\"page\":\"people\"}]}}", System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(FilePath))!.ToJsonString());
+    }
+
+    // Job 1156 AC-7: whatever isn't a well-formed page is left out and the rest stays; nothing throws. The expected text
+    // is left note, left pages, right note, right pages; null is no layout at all.
+    [Theory]
+    [InlineData("""{"left":"A","right":"B","leftPages":[{"page":"nonsense"}]}""", "A||B|")]
+    [InlineData("""{"left":"A","right":"B","leftPages":5,"rightPages":{"page":"people"}}""", "A||B|")]
+    [InlineData("""{"left":"A","right":"B","leftPages":[1,null,"people",[],{},{"page":3},{"page":"people"}]}""", "A|people|B|")]
+    [InlineData("""{"left":"A","right":"B","rightPages":[{"page":"board"},{"page":"tag","subject":7}]}""", "A||B|")]
+    [InlineData("""{"left":"A","right":"B","rightPages":[{"page":"board","subject":"no tag!"}]}""", "A||B|")]
+    [InlineData("""{"left":"A","right":"B","rightPages":[{"page":"question","subject":"nine"}]}""", "A||B|")]
+    [InlineData("""{"left":"A","right":"B","rightPages":[{"page":"appointment","subject":"Sync"}]}""", "A||B|")]
+    [InlineData("""{"left":"A","right":"B","rightPages":[{"page":"appointment","subject":"Sync","day":"29.10.2026"}]}""", "A||B|")]
+    [InlineData("""{"left":"A","right":"B","rightPages":[{"page":"tag","subject":"\ud800"}]}""", "A||B|")]
+    [InlineData("""{"left":"A","right":"B","leftPages":[{"page":"people"}],"rightPages":[{"page":"people"},{"page":"review"}]}""", "A|people|B|review")]
+    [InlineData("""{"left":"A","right":"B","leftPages":[{"page":"people"},{"page":"tags"},{"page":"similar"},{"page":"review"},{"page":"todos"}]}""", "A|people,review,similar|B|")]
+    [InlineData("""{"left":"A","rightPages":[{"page":"nonsense"}]}""", "A|||")]
+    [InlineData("""{"left":"A","right":"a","rightPages":[{"page":"people"}]}""", "A|||people")]
+    [InlineData("""{"left":3,"rightPages":[{"page":"people"}]}""", "|||people")]
+    [InlineData("""{"leftPages":[{"page":"nonsense"}],"rightPages":[]}""", null)]
+    [InlineData("""{"pages":[{"page":"people"}]}""", "|people||")]
+    [InlineData("""{"pages":[{"page":"nonsense"}]}""", null)]
+    [InlineData("""{"pages":"people"}""", null)]
+    public void ReadSplit_MalformedPages_LeftOut(string split, string? expected)
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{\"split\":" + split + "}");
+
+        SplitLayout? read = new SettingsStore(root).ReadSplit();
+
+        Assert.Equal(expected, read is null ? null : $"{read.Left}|{Words(read.LeftPages)}|{read.Right}|{Words(read.RightPages)}");
+    }
+
+    // Job 1156 AC-7: a subject over 500 characters is left out, one of 500 is kept.
+    [Theory]
+    [InlineData(500, true)]
+    [InlineData(501, false)]
+    public void ReadSplit_LongSubject(int length, bool kept)
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath,
+            "{\"split\":{\"left\":\"A\",\"rightPages\":[{\"page\":\"appointment\",\"day\":\"2026-10-29\",\"subject\":\"" + new string('x', length) + "\"}]}}");
+
+        Assert.Equal(kept ? 1 : 0, new SettingsStore(root).ReadSplit()!.RightPages.Count);
+    }
+
+    // Job 1156: a pane with neither a note nor a page is refused and nothing is written.
+    [Fact]
+    public void SaveSplit_EmptyPane_Throws_Unchanged()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{}");
+        SettingsStore store = new SettingsStore(root);
+
+        Assert.Throws<ArgumentException>(() => store.SaveSplit(new SplitLayout("A", [], null, [], 50)));
+        Assert.Throws<ArgumentException>(() => store.SaveSplit(new SplitLayout(null, [], "B", [], 50)));
+        Assert.Throws<ArgumentException>(() => store.SaveSplit(SplitLayout.Alone([])));
+
+        Assert.Equal("{}", File.ReadAllText(FilePath));
+    }
+
+    private static SplitPage Page(string word, string? subject = null) => SplitPage.Of(word, subject)!;
+
+    private static string Words(IReadOnlyList<SplitPage> pages) => string.Join(',', pages.Select(p => p.Word));
+
     // 992: devOps is off with no URL until saved; the flag and the URL are kept apart, every other property kept.
     [Fact]
     public void DevOps_SaveAndRead_KeepsTheOther()

@@ -337,7 +337,7 @@ public sealed class TopBarTests : IDisposable
 
     // 213 AC-6: today and the selected day carry their marks; nothing else does.
     [Fact]
-    public void Calendar_TodayAndSelected_Marked()
+    public async Task Calendar_TodayAndSelected_Marked()
     {
         IRenderedComponent<TopBar> cut = OpenCalendar(RenderCalendar(new DateOnly(2026, 11, 18), new DateOnly(2026, 11, 20)));
 
@@ -349,7 +349,10 @@ public sealed class TopBarTests : IDisposable
         Assert.Equal("Friday, 20 November 2026", selected.GetAttribute("aria-label"));
         IElement cell = Assert.Single(cut.FindAll(".day-pick td[aria-selected]"));
         Assert.Equal("true", cell.GetAttribute("aria-selected"));
-        Assert.Same(selected, cell.QuerySelector("button.day"));
+        // Both found in one dispatcher call: a render in between would give the same markup new DOM nodes.
+        await cut.InvokeAsync(() => Assert.Same(
+            cut.FindAll(".day-pick button.day.selected")[0],
+            cut.FindAll(".day-pick td[aria-selected]")[0].QuerySelector("button.day")));
     }
 
     // 213 AC-6: Today == Selected puts both marks on one button; no Selected selects nothing.
@@ -1089,7 +1092,10 @@ public sealed class TopBarTests : IDisposable
         Assert.Equal("9 notes found", count.TextContent);
         Assert.Equal("status", count.GetAttribute("role"));
         Assert.True(count.ClassList.Contains("grey"));
-        Assert.Same(list, count.NextElementSibling);
+        // Both found in one dispatcher call: a render in between would give the same markup new DOM nodes.
+        await cut.InvokeAsync(() => Assert.Same(
+            cut.FindAll(".search-pop ul.search-pop-hits")[0],
+            cut.FindAll(".search-pop p.search-pop-count")[0].NextElementSibling));
         IElement more = list.NextElementSibling!;
         Assert.Equal("Press Return to see all 9.", more.TextContent);
         Assert.True(more.ClassList.Contains("grey"));

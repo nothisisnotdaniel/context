@@ -1079,7 +1079,7 @@ public sealed class MainTests : IDisposable
         data.AddTodo("Due #work", DesktopFixture.Today);
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        SortedDictionary<string, string> before = LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
         await Open(cut, js, "Plan");
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".links-panel .link-row")), Wait);
@@ -1091,7 +1091,7 @@ public sealed class MainTests : IDisposable
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".links-panel .link-row")), Wait);
 
         Assert.Equal("Plan", cut.Find(".note-title").TextContent);
-        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+        Assert.Equal(before, LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, RecentNotesStore.FileName));
     }
 
     // 138 AC-1: the Settings button and /settings show the settings at the top of the main region (140: right under
@@ -1335,13 +1335,13 @@ public sealed class MainTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
         js.EditUnsavable("# Plan\n\nUnsaved\n");
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, "context.db");
+        SortedDictionary<string, string> before = LayoutSnapshot.Take(cut, data.Root, "context.db");
 
         await StaleClick.ClickAsync(cut, "button.settings-open");
         await StaleClick.ClickAsync(cut, ".page > .panel-bar button.close");
 
         Assert.Empty(cut.FindAll("[role=dialog]"));
-        Assert.Equal(before, FileSnapshot.Take(data.Root, "context.db"));
+        Assert.Equal(before, LayoutSnapshot.Take(cut, data.Root, "context.db"));
         Assert.Single(cut.FindAll(".note-editor"));
 
         await StaleClick.ClickAsync(cut, "button.tags-open");
@@ -1407,14 +1407,14 @@ public sealed class MainTests : IDisposable
         }
 
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        SortedDictionary<string, string> before = LayoutSnapshot.Take(cut, data.Root);
         int requests = data.Http.Requests;
 
         await StaleClick.ClickAsync(cut, "button.settings-open");
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal), Wait);
         await StaleClick.ClickAsync(cut, ".settings-panel button.close");
 
-        Assert.Equal(before, FileSnapshot.Take(data.Root));
+        Assert.Equal(before, LayoutSnapshot.Take(cut, data.Root));
         Assert.Equal(requests, data.Http.Requests);
         Assert.Equal(0, data.Keys.Agrees);
     }
@@ -1940,7 +1940,9 @@ public sealed class MainTests : IDisposable
         IElement current = nav.QuerySelector("[aria-current=page]")!;
         Assert.Equal("Notes", current.TextContent);
         Assert.Equal("SPAN", current.TagName);
-        Assert.Equal(nav, cut.Find(".note-area").FirstElementChild);
+        // Both found in one dispatcher call: a render in between would give the same markup new DOM nodes.
+        await cut.InvokeAsync(() => Assert.Same(
+            cut.FindAll("nav[aria-label=Breadcrumb]")[0], cut.FindAll(".note-area")[0].FirstElementChild));
         Assert.Empty(cut.FindAll(".note-toolbar"));
 
         await StaleClick.ClickAsync(cut, "nav.breadcrumb button.crumb[title='Meetings/Meeting 1']");
@@ -5167,9 +5169,10 @@ public sealed class MainTests : IDisposable
         Assert.Empty(cut.FindAll(".decisions-panel"));
     }
 
-    // 804 AC-5: every start begins with the view closed, also after a run that ended with it open.
+    // 804 AC-5: a run that ended with the view closed starts without it. 1156 AC-2: one that ended with it
+    // open starts with it again, over the start note.
     [Fact]
-    public async Task DecisionsView_NewStart_BeginsClosed()
+    public async Task DecisionsView_NewStart_BackOnlyWhenItWasOpen()
     {
         WriteDecisionNotes();
         EditorJs js = new EditorJs(data.Bunit);
@@ -5177,14 +5180,26 @@ public sealed class MainTests : IDisposable
         await Open(cut, js, "Plan");
         await ClickSettled(cut, "button.decisions-open");
         WaitForDecisionsView(cut, "Decisions");
+        LayoutSnapshot.WaitSaved(cut);
         await data.Bunit.DisposeComponentsAsync();
 
         IRenderedComponent<Main> again = data.Bunit.Render<Main>();
 
         again.WaitForAssertion(() => Assert.Single(again.FindAll(".layout")), Wait);
         again.WaitForAssertion(() => Assert.DoesNotContain("Loading…", again.Find(".layout").TextContent, StringComparison.Ordinal), Wait);
-        Assert.Empty(again.FindAll(".decisions-panel"));
-        Assert.False(again.Find(".note-area").HasAttribute("hidden"));
+        WaitForDecisionsView(again, "Decisions");
+
+        await StaleClick.ClickAsync(again, ".decisions-panel .panel-bar button.close");
+        again.WaitForAssertion(() => Assert.Empty(again.FindAll(".decisions-panel")), Wait);
+        LayoutSnapshot.WaitSaved(again);
+        await data.Bunit.DisposeComponentsAsync();
+
+        IRenderedComponent<Main> last = data.Bunit.Render<Main>();
+
+        last.WaitForAssertion(() => Assert.Single(last.FindAll(".layout")), Wait);
+        last.WaitForAssertion(() => Assert.DoesNotContain("Loading…", last.Find(".layout").TextContent, StringComparison.Ordinal), Wait);
+        Assert.Empty(last.FindAll(".decisions-panel"));
+        Assert.False(last.Find(".note-area").HasAttribute("hidden"));
     }
 
     // 804 AC-8: Back from the list to another note than the open one saves first; when that save fails the discard
@@ -5584,7 +5599,7 @@ public sealed class MainTests : IDisposable
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".appointment-page")), Wait);
         Assert.Equal(mounts, js.Calls("ContextEditor.mount").Count);
         js.EditUnsavable("# 2026-10-29\n\nUnsaved\n");
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        SortedDictionary<string, string> before = LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
         await StaleClick.ClickAsync(cut, "button.settings-open");
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".settings-panel")), Wait);
@@ -5608,7 +5623,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal(mounts, js.Calls("ContextEditor.mount").Count);
         Assert.True(js.Dirty);
         Assert.Empty(cut.FindAll("[role=dialog]"));
-        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+        Assert.Equal(before, LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, RecentNotesStore.FileName));
     }
 
     // 216 AC-2: another dirty note is saved first, then today's note opens.

@@ -259,7 +259,9 @@ public sealed class KeyBindingSettingsTests : IDisposable
         await StaleClick.KeyDownAsync(cut, FocusKey, new KeyboardEventArgs { Key = "F", CtrlKey = true, ShiftKey = true });
         cut.WaitForAssertion(() => Assert.Equal("Cmd+Shift+F", cut.Find(FocusKey).TextContent), Wait);
         Assert.NotEqual(Main.FocusNeedsNoteText, data.StatusBar.Text);
-        Assert.False(File.Exists(SettingsPath));
+        // Only the open Settings page is saved (job 1156).
+        LayoutSnapshot.WaitSaved(cut);
+        Assert.Equal("{}", LayoutSnapshot.Settings(data.Root));
 
         await StaleClick.KeyDownAsync(cut, PaletteKey, new KeyboardEventArgs { Key = "k", CtrlKey = true });
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".palette")), Wait);

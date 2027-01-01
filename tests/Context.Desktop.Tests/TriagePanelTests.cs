@@ -549,6 +549,8 @@ public sealed class TriagePanelTests : IDisposable
         js.EditUnsavable("# Plan\n\nUnsaved\n");
         await StaleClick.ClickAsync(cut, "button.triage-open");
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".triage-panel .triage-item")), Wait);
+        // Opening the page saves the layout: only when that is done do two snapshots show what the steps between write.
+        LayoutSnapshot.WaitSaved(cut);
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
         await StaleClick.KeyDownAsync(cut, ".triage-panel", new KeyboardEventArgs { Key = "a" });

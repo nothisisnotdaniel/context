@@ -1,12 +1,12 @@
 @* The quick switcher (default Ctrl/Cmd+P, job 364): a text field and the notes whose name matches it (NoteSwitcher:
    recent, then pinned, then the rest). Up/Down pick a row, Enter or a click opens it through OnOpen; a query that
    matches nothing offers Create "<query>" through OnCreate. Esc or a click on the backdrop closes it. It changes
-   nothing itself. *@
+   nothing itself. Job 1156: the Split view list also gets Pages, whose rows say "page" and go to OnOpenPage. *@
 
 <div class="dialog-backdrop" @onclick="Backdrop">
-    <div class="dialog switcher" role="dialog" aria-modal="true" aria-label="Open note" @onclick:stopPropagation="true">
+    <div class="dialog switcher" role="dialog" aria-modal="true" aria-label="@(HasPages ? "Open note or page" : "Open note")" @onclick:stopPropagation="true">
         <input type="text" class="switcher-input" value="@typed" maxlength="400" spellcheck="false"
-               aria-label="Note name" placeholder="Type a note name" aria-controls="@(ActiveRow() is null ? null : "switcher-list")"
+               aria-label="@(HasPages ? "Note or page name" : "Note name")" placeholder="@(HasPages ? "Type a note or page name" : "Type a note name")" aria-controls="@(ActiveRow() is null ? null : "switcher-list")"
                aria-activedescendant="@ActiveRow()" @ref="input" @oninput="Typed" @onkeydown="Key" />
         @if (createName is { } create)
         {
@@ -22,15 +22,19 @@
         }
         else
         {
-            <ul class="switcher-list" id="switcher-list" role="listbox" aria-label="Notes">
+            <ul class="switcher-list" id="switcher-list" role="listbox" aria-label="@(HasPages ? "Notes and pages" : "Notes")">
                 @for (int i = 0; i < rows.Count; i++)
                 {
-                    string row = rows[i];
+                    SwitcherRow row = rows[i];
                     bool picked = i == selected;
                     <li class="switcher-row @(picked ? "selected" : string.Empty)" id="switcher-row-@i" role="option" aria-selected="@(picked ? "true" : "false")"
-                        @key="row" @onclick="() => OnOpen.InvokeAsync(row)">
-                        <span class="name cut" title="@DesktopText.OneLine(row)">@DesktopText.OneLine(row)</span>
-                        @if (Locked.Contains(row))
+                        @key="row" @onclick="() => Open(row)">
+                        <span class="name cut" title="@DesktopText.OneLine(row.Name)">@DesktopText.OneLine(row.Name)</span>
+                        @if (row.IsPage)
+                        {
+                            <span class="is-page grey">page</span>
+                        }
+                        else if (Locked.Contains(row.Name))
                         {
                             <span class="locked grey">locked</span>
                         }
@@ -48,8 +52,8 @@
     private string? ActiveRow() => createName is not null ? "switcher-create" : rows.Count == 0 ? null : $"switcher-row-{selected}";
     private string typed = string.Empty;
     private int selected;
-    private IReadOnlyList<string> rows = [];
-    // The trimmed query when it is not blank and matches no note: the one Create row.
+    private IReadOnlyList<SwitcherRow> rows = [];
+    // The trimmed query when it is not blank and matches no note and no page: the one Create row.
     private string? createName;
 
     /// <summary>Every plain and sensitive note by its full name.</summary>
@@ -65,6 +69,14 @@
 
     [Parameter]
     public IReadOnlyList<string> Pinned { get; set; } = [];
+
+    /// <summary>The titles of the pages the Split view list offers (job 1156); empty: a list of notes only.</summary>
+    [Parameter]
+    public IReadOnlyList<string> Pages { get; set; } = [];
+
+    /// <summary>Called with the picked page's title.</summary>
+    [Parameter]
+    public EventCallback<string> OnOpenPage { get; set; }
 
     /// <summary>Called with the picked note's full name.</summary>
     [Parameter]
@@ -87,9 +99,13 @@
         }
     }
 
+    private bool HasPages => Pages.Count > 0;
+
+    private Task Open(SwitcherRow row) => row.IsPage ? OnOpenPage.InvokeAsync(row.Name) : OnOpen.InvokeAsync(row.Name);
+
     private void Find()
     {
-        rows = NoteSwitcher.Match(Names, Recent, Pinned, typed);
+        rows = NoteSwitcher.MatchWithPages(Names, Recent, Pinned, Pages, typed);
         string trimmed = typed.Trim();
         createName = rows.Count == 0 && trimmed.Length > 0 ? trimmed : null;
         selected = 0;
@@ -117,7 +133,7 @@
                     return OnCreate.InvokeAsync(create);
                 }
 
-                return rows.Count == 0 ? Task.CompletedTask : OnOpen.InvokeAsync(rows[Math.Min(selected, rows.Count - 1)]);
+                return rows.Count == 0 ? Task.CompletedTask : Open(rows[Math.Min(selected, rows.Count - 1)]);
             case "Escape":
                 return OnClose.InvokeAsync();
             default:

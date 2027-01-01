@@ -371,6 +371,32 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"align-items:\s*flex-start;", group);
     }
 
+    // 1156 AC-4, AC-12, AC-13: in a narrow pane Settings, Search and Triage move their groups below each other instead of
+    // scrolling sideways, only the board's columns do that, and no rule makes the pane a containing block (container-type),
+    // which would keep a confirmation inside it. The widths were measured in a web view (the job's build.md).
+    [Theory]
+    [InlineData(".settings-panel .theme-row", @"flex-wrap:\s*wrap;")]
+    [InlineData(".settings-panel .theme-row-buttons", @"flex-wrap:\s*wrap;")]
+    [InlineData(".settings-panel .theme-row .theme-name", @"flex:\s*1 1 160px;")]
+    [InlineData(".settings-panel .theme-row .theme-rename-field", @"min-width:\s*0;")]
+    [InlineData(".settings-panel .theme-name-field", @"max-width:\s*100%;")]
+    [InlineData(".settings-panel .theme-card-colours", @"minmax\(min\(200px, 100%\), 1fr\)")]
+    [InlineData(".settings-panel .theme-editor-buttons", @"flex-wrap:\s*wrap;")]
+    [InlineData(".graph-row .graph-name", @"overflow-wrap:\s*anywhere;")]
+    [InlineData(".search-panel .search-dates", @"flex-wrap:\s*wrap;")]
+    [InlineData(".triage-item", @"flex-wrap:\s*wrap;")]
+    [InlineData(".triage-form", @"flex-wrap:\s*wrap;")]
+    [InlineData(".triage-form input", @"flex:\s*1 1 120px;")]
+    [InlineData(".board-columns", @"overflow-x:\s*auto;")]
+    [InlineData(".board-column", @"min-width:\s*180px;")]
+    public void NarrowPane_Rules(string selector, string rule)
+    {
+        List<(string Selector, string Body)> rules = CssRules(Read(RepoFiles.Root(), "src/Context.Desktop/wwwroot/app.css")).ToList();
+
+        Assert.Contains(rules, r => r.Selector.Split(',').Select(s => s.Trim()).Contains(selector) && Regex.IsMatch(r.Body, rule));
+        Assert.DoesNotContain(rules, r => Regex.IsMatch(r.Body, @"(^|[;\s])container(-type)?:"));
+    }
+
     // 1125 AC-17: every colour token of the package's stylesheet, and the shadows made of one, is set on the screen from
     // Context's theme variables only, so the screen follows the theme and never the system's mode on its own.
     [Fact]

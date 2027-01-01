@@ -124,7 +124,7 @@ public sealed class SearchPageTests : IDisposable
         await js.Change(cut, "# Plan\n\nTyped, not saved\n");
         js.EditUnsavable("# Plan\n\nTyped, not saved\n");
         int mounts = js.Calls("ContextEditor.mount").Count;
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        SortedDictionary<string, string> before = LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
         await TopBarSearch(cut, "budget");
         WaitForHits(cut, 2);
@@ -135,7 +135,7 @@ public sealed class SearchPageTests : IDisposable
         Assert.Equal(mounts, js.Calls("ContextEditor.mount").Count);
         Assert.True(await cut.FindComponent<NoteEditor>().Instance.IsDirtyAsync());
         Assert.Equal("# Plan\n\nTyped, not saved\n", js.Markdown[..("# Plan\n\nTyped, not saved\n".Length)]);
-        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+        Assert.Equal(before, LayoutSnapshot.Take(cut, data.Root, TagIndex.FileName, RecentNotesStore.FileName));
     }
 
     // AC-6, AC-7: a result opens in place of the page with Back to search above it; Back shows the page again for the

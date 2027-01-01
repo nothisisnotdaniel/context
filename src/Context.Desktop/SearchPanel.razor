@@ -320,7 +320,7 @@
         saveName = string.Empty;
         Bar.Clear(savedId);
         focusNote = Focus;
-        focusInput = Focus is null;
+        focusInput = Focus is null && !Quiet;
         if (restored is { } kept)
         {
             restored = null;

@@ -1,0 +1,1 @@
+After a restart, Context brings back the pages you had open, alone or in a split view, without search text or filters. Split view now also offers pages, and Settings, Search and Triage fit a narrow pane.

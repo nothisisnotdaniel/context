@@ -16,9 +16,18 @@ public sealed class SplitPageTests : IDisposable
 
     private const string Question = "Question 9";
 
-    private readonly DesktopFixture data = new();
+    // The app now running; RestartAsync puts the one before it into earlier, whose first one owns the folder.
+    private DesktopFixture data = new();
+    private readonly List<DesktopFixture> earlier = [];
 
-    public void Dispose() => data.Dispose();
+    public void Dispose()
+    {
+        data.Dispose();
+        foreach (DesktopFixture before in Enumerable.Reverse(earlier))
+        {
+            before.Dispose();
+        }
+    }
 
     private SplitLayout? Saved() => new SettingsStore(data.Root).ReadSplit();
 
@@ -562,25 +571,28 @@ public sealed class SplitPageTests : IDisposable
         Assert.Null(Saved());
     }
 
-    // AC-10, AC-15: a pane with a page and no note closes with its page; the split was never saved.
+    // AC-10, AC-15: a pane with a page and no note closes with its page. Job 1156 AC-9: the split is saved with its page,
+    // and closing it removes it.
     [Fact]
     public async Task PaneWithoutNote_ClosesWithItsPage()
     {
         (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha", "Beta");
         await ClickAsync(cut, "button.settings-open", mod: true);
         await WaitForPanes(cut, 1, "Alpha", "Settings");
-        await SettledAsync(cut);
-        Assert.Null(Saved());
+        await SavedAsync(cut);
+        Assert.Equal(new SplitLayout("Alpha", [], null, [Page("settings")], 50), Saved());
 
         await ClickAsync(cut, ".settings-panel button.close");
 
         await WaitForSingle(cut);
+        Assert.Null(Saved());
         Assert.Equal("Alpha", cut.Find(".note-title").GetAttribute("title"));
         Assert.False(cut.Find(".note-area").HasAttribute("hidden"));
         Assert.Single(js.Calls("ContextEditor.mount"));
     }
 
     // AC-10: a note deleted or locked behind a page leaves the page open in its pane; closing the page closes the pane.
+    // Job 1156 AC-9: the saved split then has the note on the left and the page alone on the right.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -610,10 +622,12 @@ public sealed class SplitPageTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Empty(Panes(cut)[1].QuerySelectorAll(".note-title")), Wait);
         await WaitForPanes(cut, 1, "Alpha", "Settings");
-        cut.WaitForAssertion(() => Assert.Null(Saved()), Wait);
+        await SavedAsync(cut);
+        Assert.Equal(new SplitLayout("Alpha", [], null, [Page("settings")], 50), Saved());
 
         await ClickAsync(cut, ".settings-panel button.close");
         await WaitForSingle(cut);
+        Assert.Null(Saved());
         Assert.Equal("Alpha", cut.Find(".note-title").GetAttribute("title"));
     }
 
@@ -762,22 +776,23 @@ public sealed class SplitPageTests : IDisposable
         Assert.Single(cut.FindAll(".settings-panel"));
     }
 
-    // AC-15: the saved split holds both notes while a page covers one, and a restart shows the two notes.
+    // AC-15, job 1156 AC-1: the saved split holds both notes and the page over one of them; a restart brings the page back
+    // over its note, the left pane active, and closing it shows the note.
     [Fact]
-    public async Task Restart_ShowsBothNotes_PageCovered()
+    public async Task Restart_PageBackOverItsNote()
     {
         (IRenderedComponent<Main> cut, _) = await SplitAlphaBetaAsync();
         await ClickAsync(cut, "button.settings-open");
         await WaitForPanes(cut, 1, "Alpha", "Settings");
-        cut.WaitForAssertion(() => Assert.Equal(new SplitLayout("Alpha", "Beta", 50), Saved()), Wait);
+        await SavedAsync(cut);
+        Assert.Equal(new SplitLayout("Alpha", [], "Beta", [Page("settings")], 50), Saved());
 
-        using DesktopFixture again = new DesktopFixture(data);
-        _ = new EditorJs(again.Bunit);
-        IRenderedComponent<Main> second = await again.RenderAsync<Main>();
+        (cut, _) = await RestartAsync(cut);
 
-        second.WaitForAssertion(
-            () => Assert.Equal(["Alpha", "Beta"], second.FindAll(".note-pane .note-title").Select(t => t.GetAttribute("title"))), Wait);
-        Assert.Empty(second.FindAll(".settings-panel"));
+        await WaitForPanes(cut, 0, "Alpha", "Settings");
+        Assert.Single(Panes(cut)[1].QuerySelectorAll(".settings-panel"));
+        await ClickAsync(cut, ".settings-panel button.close");
+        await WaitForPanes(cut, 1, "Alpha", "Beta");
     }
 
     // AC-17 and the spec review's nit: leaving a question's page with Decisions in the other pane closes the page there;
@@ -942,6 +957,682 @@ public sealed class SplitPageTests : IDisposable
         Assert.Empty(cut.FindAll(".journal-panel"));
     }
 
+    // 1156 AC-1, AC-5, AC-8: each page over the right note comes back over it after a restart, fresh: Search and the filters
+    // empty; a Find result is not saved, so its note shows. The restart writes neither the layout nor recent.json, and
+    // nothing takes the focus of the active left pane. Closing the page shows the note.
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task Restart_PageOverNote_ComesBack(string open, string panel, string label)
+    {
+        WriteEverything();
+        (IRenderedComponent<Main> cut, _) = await SplitAlphaBetaAsync();
+        await OpenPageAsync(cut, open);
+        await WaitForPanes(cut, 1, "Alpha", label);
+
+        (cut, EditorJs js) = await RestartAsync(cut);
+
+        await WaitForPanes(cut, 0, "Alpha", Fresh(panel, label));
+        await SavedAsync(cut);
+        Assert.Equal(0, EditorFocusCount(js, "Beta"));
+        string layout = ElementRefs.Id<Main, Main>(cut, "layout");
+        Assert.DoesNotContain(
+            data.JsCalls(), i => i.Identifier == "Blazor._internal.domWrapper.focus" && i.Arguments[0] is ElementReference e && e.Id != layout);
+        Assert.Equal(0, writes);
+        Assert.Equal(folder, FolderState());
+        Assert.Equal(panel == ".find-panel" ? 0 : 1, Panes(cut)[1].QuerySelectorAll(panel).Length);
+        Assert.Empty(Panes(cut)[0].QuerySelectorAll(panel));
+        if (panel != ".find-panel")
+        {
+            await ClickAsync(cut, $"{panel} button.close");
+            if (open == "question")
+            {
+                await WaitForPanes(cut, 1, "Alpha", "Decisions");
+                await ClickAsync(cut, ".decisions-panel button.close");
+            }
+
+            await WaitForPanes(cut, 1, "Alpha", "Beta");
+        }
+    }
+
+    // 1156 AC-1, AC-5: two pages side by side come back, each in its pane; a Find result leaves its note.
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task Restart_PageBesidePage_BothComeBack(string open, string panel, string label)
+    {
+        WriteEverything();
+        (string selector, string title) = label == "Settings" ? ("button.people-open", "People") : ("button.settings-open", "Settings");
+        (IRenderedComponent<Main> cut, _) = await SplitAlphaBetaAsync();
+        await OpenPageAsync(cut, open);
+        await WaitForPanes(cut, 1, "Alpha", label);
+        await ActivateAsync(cut, 0);
+        await ClickAsync(cut, selector);
+        await WaitForPanes(cut, 0, title, label);
+
+        (cut, _) = await RestartAsync(cut);
+
+        await WaitForPanes(cut, 0, title, Fresh(panel, label));
+        Assert.Equal(panel == ".find-panel" ? 0 : 1, Panes(cut)[1].QuerySelectorAll(panel).Length);
+        Assert.Equal(0, writes);
+    }
+
+    // 1156 AC-1, AC-5: a pane with a page and no note comes back; one with only a Find result is left out, so the note in
+    // the other pane is the single page as after any start.
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task Restart_PaneWithoutNote(string open, string panel, string label)
+    {
+        WriteEverything();
+        (IRenderedComponent<Main> cut, _) = await SplitAlphaBetaAsync();
+        await OpenPageAsync(cut, open);
+        await WaitForPanes(cut, 1, "Alpha", label);
+        File.Delete(PathOf("Beta"));
+        await data.State!.Refresh();
+        cut.WaitForAssertion(() => Assert.Empty(Panes(cut)[1].QuerySelectorAll(".note-title")), Wait);
+        await SavedAsync(cut);
+
+        if (panel == ".find-panel")
+        {
+            Assert.Null(Saved());
+            return;
+        }
+
+        (cut, _) = await RestartAsync(cut);
+
+        await WaitForPanes(cut, 0, "Alpha", Fresh(panel, label));
+        Assert.Single(Panes(cut)[1].QuerySelectorAll(panel));
+        Assert.Empty(Panes(cut)[1].QuerySelectorAll(".note-title"));
+    }
+
+    // 1156 AC-5: several panels above one note all come back; a Find result among them doesn't.
+    [Fact]
+    public async Task Restart_SeveralPanels_AllComeBack()
+    {
+        WriteEverything();
+        (IRenderedComponent<Main> cut, _) = await SplitAlphaBetaAsync();
+        foreach (string open in new[] { "/review", "/tags work", "/similar", "/find role writer" })
+        {
+            await OpenPageAsync(cut, open);
+            await SettledAsync(cut);
+        }
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".find-panel")), Wait);
+        await SavedAsync(cut);
+        Assert.Equal(new SplitLayout("Alpha", [], "Beta", [Page("review"), Page("tag", "work"), Page("similar")], 50), Saved());
+
+        (cut, _) = await RestartAsync(cut);
+
+        await WaitForPanes(cut, 0, "Alpha", "Week review");
+        IElement right = Panes(cut)[1];
+        Assert.Equal((1, 1, 1, 0), (Count(".review-panel"), Count(".tag-panel"), Count(".similar-panel"), Count(".find-panel")));
+        Assert.Equal("Beta", right.QuerySelector(".note-title")!.GetAttribute("title"));
+        int Count(string selector) => right.QuerySelectorAll(selector).Length;
+    }
+
+    // 1156 AC-5: the Journal over another page comes back without that page: closing it shows the note.
+    [Fact]
+    public async Task Restart_Journal_WithoutThePageItWasOver()
+    {
+        WriteEverything();
+        (IRenderedComponent<Main> cut, _) = await SplitAlphaBetaAsync();
+        await ClickAsync(cut, "button.decisions-open");
+        await WaitForPanes(cut, 1, "Alpha", "Decisions");
+        await ClickAsync(cut, "button.journal-page-open");
+        await WaitForPanes(cut, 1, "Alpha", "Journal");
+
+        (cut, _) = await RestartAsync(cut);
+        await WaitForPanes(cut, 0, "Alpha", "Journal");
+        await ClickAsync(cut, ".journal-panel button.close");
+
+        await WaitForPanes(cut, 1, "Alpha", "Beta");
+    }
+
+    // 1156 AC-5: what is typed into a page never reaches settings.json, and the page comes back with empty fields.
+    [Theory]
+    [InlineData("/search question", "input.search-input")]
+    [InlineData("/glossary", "input.glossary-filter")]
+    [InlineData("/triage", "input.triage-title")]
+    [InlineData("button.settings-open", "input.theme-name-field")]
+    public async Task Restart_TypedText_NotSaved_FieldsEmpty(string open, string field)
+    {
+        const string Marker = "zzmarker";
+        WriteEverything();
+        data.WriteNote("inbox", "# inbox\n- call Anna\n");
+        (IRenderedComponent<Main> cut, _) = await SplitAlphaBetaAsync();
+        await OpenPageAsync(cut, open);
+        await SettledAsync(cut);
+        cut.WaitForAssertion(() => Assert.All(Panes(cut), AssertLoaded), Wait);
+        await ShowFieldAsync(cut, field);
+        await StaleClick.InputAsync(cut, field, new ChangeEventArgs { Value = Marker });
+        if (open.StartsWith("/search", StringComparison.Ordinal))
+        {
+            await StaleClick.ChangeAsync(cut, "input.search-from", new ChangeEventArgs { Value = "2026-10-01" });
+            await StaleClick.KeyDownAsync(cut, field, new KeyboardEventArgs { Key = "Enter" });
+        }
+
+        await SettledAsync(cut);
+        cut.WaitForAssertion(() => Assert.Equal(Marker, cut.Find(field).GetAttribute("value")), Wait);
+        string label = Label(cut, 1);
+        await SavedAsync(cut);
+        string json = File.ReadAllText(Path.Combine(data.Root, SettingsStore.FileName));
+        Assert.DoesNotContain(Marker, json, StringComparison.Ordinal);
+        Assert.DoesNotContain("2026-10-01", json, StringComparison.Ordinal);
+
+        (cut, _) = await RestartAsync(cut);
+
+        await WaitForPanes(cut, 0, "Alpha", open.StartsWith("/search", StringComparison.Ordinal) ? "Search" : label);
+        Assert.DoesNotContain(Marker, cut.Markup, StringComparison.Ordinal);
+        if (open.StartsWith("/search", StringComparison.Ordinal))
+        {
+            Assert.Equal(string.Empty, cut.Find("input.search-from").GetAttribute("value") ?? string.Empty);
+            Assert.Empty(cut.FindAll(".search-hits"));
+        }
+
+        await ShowFieldAsync(cut, field);
+        // Triage proposes the inbox line as the new note's title.
+        Assert.Equal(open == "/triage" ? "call Anna" : string.Empty, cut.Find(field).GetAttribute("value") ?? string.Empty);
+    }
+
+    // 1156 AC-5: Decisions comes back without its tag, and the file doesn't hold it.
+    [Fact]
+    public async Task Restart_DecisionsTag_NotSaved()
+    {
+        WriteEverything();
+        (IRenderedComponent<Main> cut, _) = await SplitAlphaBetaAsync();
+        await OpenPageAsync(cut, "/decisions #work");
+        await WaitForPanes(cut, 1, "Alpha", "Decisions: #work");
+        await SavedAsync(cut);
+        Assert.Equal(new SplitLayout("Alpha", [], "Beta", [Page("decisions")], 50), Saved());
+
+        (cut, _) = await RestartAsync(cut);
+
+        await WaitForPanes(cut, 0, "Alpha", "Decisions");
+    }
+
+    // 1156 AC-2, AC-8: a page open alone comes back alone; today's start note goes under it and its close button shows it.
+    // A note alone starts as before, with today's note.
+    [Theory]
+    [InlineData("button.settings-open", ".settings-panel", false)]
+    [InlineData("button.settings-open", ".settings-panel", true)]
+    [InlineData("/review", ".review-panel", true)]
+    [InlineData(null, null, true)]
+    public async Task Restart_PageAlone_StartNoteUnderIt(string? open, string? panel, bool today)
+    {
+        (IRenderedComponent<Main> cut, _) = await OpenAsync("Alpha");
+        if (open is not null)
+        {
+            await OpenPageAsync(cut, open);
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(panel!)), Wait);
+        }
+
+        await SavedAsync(cut);
+        Assert.Equal(open is null ? null : SplitLayout.Alone([Page(open == "/review" ? "review" : "settings")]), Saved());
+
+        (cut, EditorJs js) = await RestartAsync(cut, today);
+
+        if (today)
+        {
+            cut.WaitForAssertion(() => Assert.Equal("2026-10-29", cut.Find(".note-title").GetAttribute("title")), Wait);
+            WaitForReady(cut);
+            Assert.Equal("2026-10-29", js.MountedName());
+        }
+
+        if (panel is not null)
+        {
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(panel)), Wait);
+            await SavedAsync(cut);
+            Assert.True(Saved() is { IsSplit: false });
+            await ClickAsync(cut, $"{panel} button.close");
+            cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(panel)), Wait);
+        }
+
+        await SavedAsync(cut);
+        Assert.Null(Saved());
+        Assert.Empty(cut.FindAll(".note-pane"));
+        Assert.False(cut.Find(".note-area").HasAttribute("hidden") && today);
+        Assert.Equal(today ? 0 : 1, cut.FindAll(".no-note").Count);
+    }
+
+    // 1156 AC-1, AC-2: after a restart the keyboard works at once, whatever came back in the active pane: a page that
+    // focuses itself or the note under a panel takes the focus, for every other page the window does.
+    [Theory]
+    [MemberData(nameof(PagesAloneAndSplit))]
+    public async Task Restart_ActivePage_KeyboardWorks(string open, string panel, string label, bool split)
+    {
+        WriteEverything();
+        (IRenderedComponent<Main> cut, _) = split ? await SplitAlphaBetaAsync() : await OpenAsync("Alpha");
+        if (split)
+        {
+            await ActivateAsync(cut, 0);
+        }
+
+        await OpenPageAsync(cut, open);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(panel)), Wait);
+
+        (cut, EditorJs js) = await RestartAsync(cut, today: true);
+
+        if (split)
+        {
+            await WaitForPanes(cut, 0, panel == ".find-panel" ? "Alpha" : Fresh(panel, label), "Beta");
+        }
+
+        if (IsPanel(panel))
+        {
+            cut.WaitForAssertion(() => Assert.Equal(1, EditorFocusCount(js, split ? "Alpha" : "2026-10-29")), Wait);
+            Assert.Equal(0, LayoutFocusCount(cut));
+        }
+        else if (panel is ".triage-panel" or ".mail-digest-panel" or ".search-panel")
+        {
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(panel)), Wait);
+            string own = panel switch
+            {
+                ".triage-panel" => ElementRefs.Id<TriagePanel, Main>(cut, "panel"),
+                ".mail-digest-panel" => ElementRefs.Id<MailDigestPanel, Main>(cut, "panel"),
+                _ => ElementRefs.Id<SearchPanel, Main>(cut, "input"),
+            };
+            cut.WaitForAssertion(() => Assert.True(FocusCount(own) > 0), Wait);
+            await SavedAsync(cut);
+            Assert.Equal(0, LayoutFocusCount(cut));
+        }
+        else
+        {
+            cut.WaitForAssertion(() => Assert.Equal(1, LayoutFocusCount(cut)), Wait);
+        }
+    }
+
+    // Every page alone, and in the left pane of a split.
+    public static TheoryData<string, string, string, bool> PagesAloneAndSplit()
+    {
+        TheoryData<string, string, string, bool> rows = new();
+        foreach (object[] page in Pages)
+        {
+            rows.Add((string)page[0], (string)page[1], (string)page[2], false);
+            rows.Add((string)page[0], (string)page[1], (string)page[2], true);
+        }
+
+        return rows;
+    }
+
+    // 1156 AC-8: the briefing doesn't take the place of a page that came back: the status line points to it. Once the page
+    // is closed, or when none came back, it opens as before.
+    [Theory]
+    [InlineData("shown")]
+    [InlineData("closed")]
+    [InlineData("none")]
+    public async Task Restart_Briefing_LeavesRestoredPage(string state)
+    {
+        (IRenderedComponent<Main> cut, _) = await OpenAsync("Alpha");
+        if (state != "none")
+        {
+            await ClickAsync(cut, "button.settings-open");
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".settings-panel")), Wait);
+        }
+
+        (cut, EditorJs js) = await RestartAsync(cut, today: true);
+        cut.WaitForAssertion(() => Assert.Equal("2026-10-29", js.MountedName()), Wait);
+        WaitForReady(cut);
+        await SavedAsync(cut);
+        if (state == "closed")
+        {
+            await ClickAsync(cut, ".settings-panel button.close");
+            await SavedAsync(cut);
+        }
+
+        ActionResult briefing = await data.Actions!.AutoBriefing();
+
+        Assert.Equal(ActionReason.None, briefing.Reason);
+        if (state == "shown")
+        {
+            cut.WaitForAssertion(() => Assert.Equal(Main.BriefingReadyText("briefings/2026-10-29"), cut.Find(".main-status").TextContent), Wait);
+            Assert.Single(cut.FindAll(".settings-panel"));
+            Assert.Equal("2026-10-29", js.MountedName());
+        }
+        else
+        {
+            cut.WaitForAssertion(() => Assert.Equal("briefings/2026-10-29", js.MountedName()), Wait);
+        }
+    }
+
+    // 1156 AC-7: a page that can't come back leaves its pane's note; the same page in both panes stays on the left; a
+    // missing note leaves its pane's page, or the other pane alone; a broken file is a plain start. Expected is the
+    // panes' labels, or the single note or page.
+    [Theory]
+    [InlineData("""{"split":{"left":"Alpha","right":"Beta","divider":30,"rightPages":[{"page":"nonsense"}]}}""", "Alpha|Beta")]
+    [InlineData("""{"split":{"left":"Alpha","right":"Beta","divider":30,"rightPages":[{"page":"board"}]}}""", "Alpha|Beta")]
+    [InlineData("""{"split":{"left":"Alpha","right":"Beta","divider":30,"leftPages":[{"page":"people"}],"rightPages":[{"page":"people"}]}}""", "People|Beta")]
+    [InlineData("""{"split":{"left":"Gone","right":"Beta","divider":30,"leftPages":[{"page":"people"}]}}""", "People|Beta")]
+    [InlineData("""{"split":{"left":"Gone","right":"Beta","divider":30,"rightPages":[{"page":"people"}]}}""", "People")]
+    [InlineData("""{"split":{"left":"Alpha","divider":30,"rightPages":[{"page":"nonsense"}]}}""", "Alpha")]
+    [InlineData("""{"split":{"left":"Gone","divider":30,"rightPages":[{"page":"nonsense"}]}}""", "")]
+    [InlineData("""{"split":{"pages":[{"page":"nonsense"}]}}""", "")]
+    [InlineData("""{"split":{"left":""", "")]
+    public async Task Start_BadLayout_LeavesThatPageOut(string json, string expected)
+    {
+        data.WriteNote("Alpha", "# Alpha\n");
+        data.WriteNote("Beta", "# Beta\n");
+        data.WriteFile(SettingsStore.FileName, json);
+        _ = new EditorJs(data.Bunit);
+
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        string[] labels = expected.Split('|');
+        if (labels.Length == 2)
+        {
+            await WaitForPanes(cut, 0, labels[0], labels[1]);
+            Assert.Equal("30", cut.Find(".pane-divider").GetAttribute("aria-valuenow"));
+            return;
+        }
+
+        cut.WaitForAssertion(
+            () => Assert.Single(cut.FindAll(expected switch { "" => ".no-note", "People" => ".people-panel", _ => ".note-title[title='Alpha']" })), Wait);
+        await SettledAsync(cut);
+        Assert.Empty(cut.FindAll(".note-pane"));
+    }
+
+    // 1156 AC-7: a page whose subject is gone comes back with the page's own empty or closed text, and blocks nothing.
+    [Theory]
+    [InlineData("""{"page":"board","subject":"gone"}""", "Board #gone", ".board-panel", "No board for #gone")]
+    [InlineData("""{"page":"question","subject":"77"}""", "Question 77", ".decision-panel", "This question is no longer open.")]
+    [InlineData("""{"page":"appointment","subject":"Old call","day":"2026-10-20"}""", "Old call", ".appointment-page", "No related notes.")]
+    public async Task Start_SubjectGone_OwnEmptyState(string page, string label, string panel, string text)
+    {
+        data.WriteNote("Alpha", "# Alpha\n");
+        data.WriteNote("Beta", "# Beta\n");
+        data.WriteFile(SettingsStore.FileName, "{\"split\":{\"left\":\"Alpha\",\"right\":\"Beta\",\"divider\":50,\"rightPages\":[" + page + "]}}");
+        _ = new EditorJs(data.Bunit);
+
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await WaitForPanes(cut, 0, "Alpha", label);
+        cut.WaitForAssertion(() => Assert.Contains(text, cut.Find(panel).TextContent, StringComparison.Ordinal), Wait);
+    }
+
+    // 1156 AC-9: opening, changing and closing a page saves the layout each time and keeps the other settings.
+    [Fact]
+    public async Task PageChanges_SavedEachTime_OthersKept()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"other\":[1,2]}");
+        (IRenderedComponent<Main> cut, _) = await OpenAsync("Alpha");
+        foreach ((string open, string word) in new[] { ("button.settings-open", "settings"), ("button.people-open", "people") })
+        {
+            await ClickAsync(cut, open);
+            await SettledAsync(cut);
+            await SavedAsync(cut);
+            Assert.Equal(SplitLayout.Alone([Page(word)]), Saved());
+        }
+
+        await ClickAsync(cut, ".people-panel button.close");
+        await SettledAsync(cut);
+        await SavedAsync(cut);
+
+        string json = File.ReadAllText(Path.Combine(data.Root, SettingsStore.FileName));
+        Assert.DoesNotContain("split", json, StringComparison.Ordinal);
+        Assert.Contains("\"other\"", json, StringComparison.Ordinal);
+    }
+
+    // 1156 AC-9: the layout's save and another action that meet both succeed, whichever began, and no error shows.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LayoutSave_MeetsAction_BothDone(bool saveFirst)
+    {
+        (IRenderedComponent<Main> cut, _) = await OpenAsync("Alpha");
+        await SavedAsync(cut);
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        int held = 0;
+        data.Actions!.BeforeWrite = () =>
+        {
+            if (Interlocked.Increment(ref held) == 1)
+            {
+                entered.Set();
+                release.Wait(Wait);
+            }
+        };
+
+        Task<ActionResult> action;
+        if (saveFirst)
+        {
+            await ClickAsync(cut, "button.settings-open");
+            Assert.True(entered.Wait(Wait));
+            action = data.Actions.CaptureText("ring Bob");
+        }
+        else
+        {
+            action = data.Actions.CaptureText("ring Bob");
+            Assert.True(entered.Wait(Wait));
+            await StaleClick.ClickAsync(cut, "button.settings-open");
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".settings-panel")), Wait);
+        }
+
+        Assert.False(action.IsCompleted);
+        Assert.False(cut.Instance.SplitSaved);
+        release.Set();
+
+        Assert.Equal(ActionKind.Done, (await action.WaitAsync(Wait)).Kind);
+        await SavedAsync(cut);
+        await SettledAsync(cut);
+        Assert.Equal(SplitLayout.Alone([Page("settings")]), Saved());
+        Assert.Contains("ring Bob", File.ReadAllText(PathOf("inbox")), StringComparison.Ordinal);
+        Assert.DoesNotContain(DesktopActions.SplitNotSavedText, cut.Markup, StringComparison.Ordinal);
+        Assert.NotEqual("red", data.StatusBar.Css);
+    }
+
+    // 1156 AC-3, AC-10, AC-11: the Split view list offers every page that needs no subject, marked as a page; a click or
+    // Return on one opens it in the right pane, active, 50/50, with the open note on the left and its text saved first.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SplitList_PagePicked_OpensRight(bool click)
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha", "Todos");
+        await js.Change(cut, "# Alpha\n\nTyped\n");
+        await OpenListAsync(cut);
+        Assert.Equal("Open note or page", cut.Find(".dialog.switcher").GetAttribute("aria-label"));
+        Assert.Equal("Note or page name", cut.Find(".switcher-input").GetAttribute("aria-label"));
+        Assert.Equal("Type a note or page name", cut.Find(".switcher-input").GetAttribute("placeholder"));
+        Assert.Equal(
+            [
+                "Inbox triage", "People", "Tags", "Settings", "Search", "Mail digest", "Journal", "Done log", "Todos", "Glossary",
+                "Decisions", "On this day", "Week review", "Similar notes",
+            ],
+            cut.FindAll(".switcher-row").Where(r => r.QuerySelector(".is-page") is not null).Select(r => r.QuerySelector(".name")!.TextContent));
+        Assert.All(cut.FindAll(".switcher-row .is-page"), m => Assert.Equal("page", m.TextContent));
+
+        await StaleClick.InputAsync(cut, ".switcher-input", new ChangeEventArgs { Value = "todos" });
+        Assert.Equal(["page", null], cut.FindAll(".switcher-row").Select(r => r.QuerySelector(".is-page")?.TextContent));
+        if (click)
+        {
+            await StaleClick.ClickAsync(cut, ".switcher-row");
+        }
+        else
+        {
+            await StaleClick.KeyDownAsync(cut, ".switcher-input", new KeyboardEventArgs { Key = "Enter" });
+        }
+
+        await WaitForPanes(cut, 1, "Alpha", "Todos");
+        Assert.Single(Panes(cut)[1].QuerySelectorAll(".all-todos-panel"));
+        Assert.Contains("Typed", File.ReadAllText(PathOf("Alpha")), StringComparison.Ordinal);
+        await SavedAsync(cut);
+        Assert.Equal(new SplitLayout("Alpha", [], null, [Page("todos")], 50), Saved());
+
+        await ClickAsync(cut, click ? ".all-todos-panel button.close" : ".note-pane.active .pane-close");
+        await WaitForSingle(cut);
+        Assert.Equal("Alpha", cut.Find(".note-title").GetAttribute("title"));
+        Assert.Null(Saved());
+    }
+
+    // 1156 AC-3, AC-11: each offered page opens beside the note.
+    [Theory]
+    [InlineData("Inbox triage", ".triage-panel")]
+    [InlineData("People", ".people-panel")]
+    [InlineData("Tags", ".tags-panel")]
+    [InlineData("Settings", ".settings-panel")]
+    [InlineData("Search", ".search-panel")]
+    [InlineData("Mail digest", ".mail-digest-panel")]
+    [InlineData("Journal", ".journal-panel")]
+    [InlineData("Done log", ".done-panel")]
+    [InlineData("Glossary", ".glossary-panel")]
+    [InlineData("Decisions", ".decisions-panel")]
+    [InlineData("On this day", ".on-this-day-panel")]
+    [InlineData("Week review", ".review-panel")]
+    [InlineData("Similar notes", ".similar-panel")]
+    public async Task SplitList_EachPage_Opens(string title, string panel)
+    {
+        WriteEverything();
+        (IRenderedComponent<Main> cut, _) = await OpenAsync("Alpha");
+        await OpenListAsync(cut);
+
+        IElement Row() => cut.FindAll(".switcher-row")
+            .Single(r => r.QuerySelector(".is-page") is not null && r.QuerySelector(".name")!.TextContent == title);
+        await StaleClick.FireAsync(cut, Row, e => e.ClickAsync(new MouseEventArgs()));
+
+        await WaitForPanes(cut, 1, "Alpha", title);
+        Assert.Single(Panes(cut)[1].QuerySelectorAll(panel));
+    }
+
+    // 1156 AC-11: a note that can't be saved splits nothing and stays as typed; Esc splits and saves nothing.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SplitList_FailedSaveOrEsc_NoSplit(bool failed)
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha");
+        await SavedAsync(cut);
+        if (failed)
+        {
+            js.EditUnsavable("# Alpha\n\nUnsaved\n");
+        }
+
+        await OpenListAsync(cut);
+        await StaleClick.InputAsync(cut, ".switcher-input", new ChangeEventArgs { Value = "people" });
+        await StaleClick.KeyDownAsync(cut, ".switcher-input", new KeyboardEventArgs { Key = failed ? "Enter" : "Escape" });
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".switcher-input")), Wait);
+        await SettledAsync(cut);
+
+        if (failed)
+        {
+            cut.WaitForAssertion(() => Assert.Contains("Alpha", data.StatusBar.Text + cut.Find(".main-status").TextContent, StringComparison.Ordinal), Wait);
+            Assert.True(js.Dirty);
+        }
+
+        Assert.Empty(cut.FindAll(".note-pane"));
+        Assert.Empty(cut.FindAll(".people-panel"));
+        Assert.Equal("# Alpha\n", File.ReadAllText(PathOf("Alpha")));
+        Assert.Null(Saved());
+    }
+
+    // 1156 AC-11: Create is offered only when the text matches neither a note nor a page.
+    [Fact]
+    public async Task SplitList_Create_OnlyWithoutAMatch()
+    {
+        (IRenderedComponent<Main> cut, _) = await OpenAsync("Alpha");
+        await OpenListAsync(cut);
+
+        await StaleClick.InputAsync(cut, ".switcher-input", new ChangeEventArgs { Value = "glossary" });
+        Assert.Empty(cut.FindAll("#switcher-create"));
+        Assert.Single(cut.FindAll(".switcher-row .is-page"));
+
+        await StaleClick.InputAsync(cut, ".switcher-input", new ChangeEventArgs { Value = "xyzzy" });
+        Assert.Contains("xyzzy", cut.Find("#switcher-create").TextContent, StringComparison.Ordinal);
+        Assert.Empty(cut.FindAll(".switcher-row .is-page"));
+    }
+
+    // 1156 AC-11: a panel that already stands above the open note opens no second time: no split, the pane takes the
+    // focus and the saved layout stays.
+    [Theory]
+    [InlineData("/review", ".review-panel", "Week review")]
+    [InlineData("/similar", ".similar-panel", "Similar notes")]
+    public async Task SplitList_PanelAlreadyShown_NoSplit(string open, string panel, string title)
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha");
+        await OpenPageAsync(cut, open);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(panel)), Wait);
+        await SettledAsync(cut);
+        await SavedAsync(cut);
+        string before = File.ReadAllText(Path.Combine(data.Root, SettingsStore.FileName));
+        int focused = EditorFocusCount(js, "Alpha");
+
+        await OpenListAsync(cut);
+        await StaleClick.InputAsync(cut, ".switcher-input", new ChangeEventArgs { Value = title });
+        await StaleClick.KeyDownAsync(cut, ".switcher-input", new KeyboardEventArgs { Key = "Enter" });
+
+        cut.WaitForAssertion(() => Assert.True(EditorFocusCount(js, "Alpha") > focused), Wait);
+        await SettledAsync(cut);
+        await SavedAsync(cut);
+        Assert.Empty(cut.FindAll(".note-pane"));
+        Assert.Single(cut.FindAll(panel));
+        Assert.Equal(before, File.ReadAllText(Path.Combine(data.Root, SettingsStore.FileName)));
+    }
+
+    private static SplitPage Page(string word, string? subject = null) => SplitPage.Of(word, subject)!;
+
+    // The label of a page's pane after a restart: without its search text, and the note's for a Find result.
+    private static string Fresh(string panel, string label) => panel switch
+    {
+        ".search-panel" => "Search",
+        ".find-panel" => "Beta",
+        _ => label,
+    };
+
+    private async Task OpenListAsync(IRenderedComponent<Main> cut)
+    {
+        await SettledAsync(cut);
+        await StaleClick.ClickAsync(cut, ".top-bar button.split-open");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".switcher-input")), Wait);
+    }
+
+    // The triage form for a new note and the form for a new theme are shown by a button first.
+    private async Task ShowFieldAsync(IRenderedComponent<Main> cut, string field)
+    {
+        if (field == "input.triage-title")
+        {
+            cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("button.triage-note")), Wait);
+            await ClickAsync(cut, "button.triage-note");
+        }
+        else if (field == "input.theme-name-field")
+        {
+            await ClickAsync(cut, "button.theme-new");
+        }
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(field)), Wait);
+    }
+
+    // Waits until settings.json holds the layout shown.
+    private static async Task SavedAsync(IRenderedComponent<Main> cut)
+    {
+        cut.WaitForAssertion(() => Assert.True(cut.Instance.SplitSaved), Wait);
+        await cut.InvokeAsync(() => { });
+    }
+
+    // How many actions wrote since the restart, and what the two files a restore could touch held then.
+    private int writes;
+    private string folder = string.Empty;
+
+    private string FolderState() => string.Join(
+        '\n',
+        new[] { SettingsStore.FileName, "recent.json" }.Select(f => Path.Combine(data.Root, f)).Select(p => File.Exists(p) ? File.ReadAllText(p) : "none"));
+
+    // Quits and starts the app again over the same folder, with today's note as its start note when asked.
+    private async Task<(IRenderedComponent<Main> Cut, EditorJs Js)> RestartAsync(IRenderedComponent<Main> cut, bool today = false)
+    {
+        await SettledAsync(cut);
+        await SavedAsync(cut);
+        earlier.Add(data);
+        data = new DesktopFixture(data);
+        EditorJs js = new EditorJs(data.Bunit);
+        data.Bunit.JSInterop.SetupVoid("ContextJournal.watch", _ => true).SetVoidResult();
+        data.Bunit.JSInterop.SetupVoid("ContextJournal.stop", _ => true).SetVoidResult();
+        await data.RefreshAsync();
+        if (today)
+        {
+            await data.Actions!.AutoOpenToday();
+        }
+
+        folder = FolderState();
+        data.Actions!.BeforeWrite = () => Interlocked.Increment(ref writes);
+        return (await data.RenderAsync<Main>(), js);
+    }
+
     private static bool IsPanel(string panel) => panel is ".review-panel" or ".tag-panel" or ".find-panel" or ".similar-panel";
 
     private static Task Follow(EditorInterop page, string raw, bool other) => raw[0] switch
@@ -1075,7 +1766,9 @@ public sealed class SplitPageTests : IDisposable
         await StaleClick.ClickAsync(cut, ".top-bar button.split-open");
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".switcher-input")), Wait);
         await StaleClick.InputAsync(cut, ".switcher-input", new ChangeEventArgs { Value = name });
-        await StaleClick.KeyDownAsync(cut, ".switcher-input", new KeyboardEventArgs { Key = "Enter" });
+        // The note's own row: a page that matches the name stands above it (job 1156).
+        IElement Row() => cut.FindAll(".switcher-row").First(r => r.QuerySelector(".is-page") is null);
+        await StaleClick.FireAsync(cut, Row, e => e.ClickAsync(new MouseEventArgs()));
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".note-pane").Count), Wait);
         cut.WaitForAssertion(() => Assert.Equal(name, js.MountedName()), Wait);
         WaitForReady(cut);
@@ -1592,9 +2285,12 @@ public sealed class SplitPageTests : IDisposable
     // How often the layout, or the named note's editor, was given the focus so far.
     private int LayoutFocusCount(IRenderedComponent<Main> cut)
     {
-        string id = ElementRefs.Id<Main, Main>(cut, "layout");
-        return data.JsCalls().Count(i => i.Identifier == "Blazor._internal.domWrapper.focus" && i.Arguments[0] is ElementReference r && r.Id == id);
+        return FocusCount(ElementRefs.Id<Main, Main>(cut, "layout"));
     }
+
+    // How often the element with this id was given the focus so far.
+    private int FocusCount(string id) =>
+        data.JsCalls().Count(i => i.Identifier == "Blazor._internal.domWrapper.focus" && i.Arguments[0] is ElementReference r && r.Id == id);
 
     private static int EditorFocusCount(EditorJs js, string name)
     {
@@ -1730,7 +2426,8 @@ public sealed class SplitPageTests : IDisposable
     private async Task WaitForSingle(IRenderedComponent<Main> cut)
     {
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".note-pane")), Wait);
-        // The window then saves that there is no split; an action a click starts meanwhile waits for that save.
+        // The window then saves the layout: a test that reads settings.json next sees it there, and an action a click
+        // starts meanwhile waits for that save.
         cut.WaitForAssertion(() => Assert.True(cut.Instance.SplitSaved), Wait);
         await SettledAsync(cut);
         cut.WaitForAssertion(() => AssertLoaded(cut.Find("main")), Wait);

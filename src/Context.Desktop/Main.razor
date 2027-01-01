@@ -39,7 +39,7 @@
                     CanGoBack="@CanGoBack" CanGoForward="@CanGoForward"
                     OnBack="GoBack" OnForward="GoForward" SearchKeyHint="@keyBindings.Of(KeyAction.Search).Text(State.IsMac)"
                     CanSplit="@CanSplit" OnSplit="OpenSplitPicker" />
-            @* Job 806: saves the split view whenever its two notes or its divider changed since the last save. *@
+            @* Job 806: saves the layout whenever a pane's note or page or the divider changed since the last save. *@
             <SplitWatch Changed="@SplitChanged" Key="@SplitKey" OnChange="SaveSplitAsync" />
             <main class="current-region@(!split && page == Page.Journal ? " journal-region" : null)" @ref="region">
                 @if (onThisDayShown)
@@ -93,7 +93,7 @@
                             }
                             @if (pane.Page == Page.Triage)
                             {
-                                <TriagePanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" Guard="TriageHeld" OnTriaged="Triaged" OnClose="() => In(pane, CloseTriage)" />
+                                <TriagePanel @key="pane.Slot" Slot="pane.Slot" Quiet="pane.Quiet" OnShown="() => PageShown(pane)" Guard="TriageHeld" OnTriaged="Triaged" OnClose="() => In(pane, CloseTriage)" />
                             }
                             @if (pane.Page == Page.Journal)
                             {
@@ -113,7 +113,7 @@
                             }
                             @if (pane.Page == Page.MailDigest)
                             {
-                                <MailDigestPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" OnClose="() => In(pane, CloseMailDigest)" />
+                                <MailDigestPanel @key="pane.Slot" Slot="pane.Slot" Quiet="pane.Quiet" OnShown="() => PageShown(pane)" OnClose="() => In(pane, CloseMailDigest)" />
                             }
                             @if (pane.Page == Page.Settings)
                             {
@@ -154,7 +154,7 @@
                             }
                             @if (pane.Page == Page.Search && pane.SearchShown is { } search)
                             {
-                                <SearchPanel @key="pane.Slot" Slot="pane.Slot" OnShown="() => PageShown(pane)" Text="@search" Request="@pane.SearchRequest" Focus="@pane.SearchFocus" OnOpen="((string Note, string Text) hit) => In(pane, () => OpenFromSearch(hit))" OnSearched="text => pane.SearchTitle = text" OnClose="() => In(pane, CloseSearch)" />
+                                <SearchPanel @key="pane.Slot" Slot="pane.Slot" Quiet="pane.Quiet" OnShown="() => PageShown(pane)" Text="@search" Request="@pane.SearchRequest" Focus="@pane.SearchFocus" OnOpen="((string Note, string Text) hit) => In(pane, () => OpenFromSearch(hit))" OnSearched="text => pane.SearchTitle = text" OnClose="() => In(pane, CloseSearch)" />
                             }
                             @if (pane.Page == Page.Decisions && pane.DecisionsShown is { } decisionsTag)
                             {
@@ -237,7 +237,7 @@
                                                 Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
                                                 OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                                 OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
-                                                OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="() => EditorLoaded(pane)"
+                                                OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="() => EditorLoaded(pane)" Quiet="pane.Quiet"
                                                 PageActions="@(active ? PageActionsFor(snapshot) : [])" PageActionsDisabled="PageActionsDisabled" OnPageAction="RunPageAction" OnMenuOpen="CloseTopBarPopovers" />
                                     @if (active)
                                     {
@@ -462,7 +462,8 @@
         @if (switcherOpen)
         {
             <QuickSwitcher Names="switcherNames" Locked="switcherLocked" Recent="State.Recent" Pinned="State.Pinned"
-                           OnOpen="@(name => PaneClick.During(false, () => SwitchTo(name)))" OnCreate="@(title => PaneClick.During(false, () => SwitchCreate(title)))" OnClose="CloseSwitcher" />
+                           Pages="@(splitPicking ? OfferedPages : [])"
+                           OnOpen="@(name => PaneClick.During(false, () => SwitchTo(name)))" OnOpenPage="@(title => PaneClick.During(false, () => SwitchToPage(title)))" OnCreate="@(title => PaneClick.During(false, () => SwitchCreate(title)))" OnClose="CloseSwitcher" />
         }
     }
 }
@@ -866,7 +867,7 @@ else
         TakeOnThisDay();
         if (!ChangelogWaits && State.TakeBriefing() is { } offered)
         {
-            if (ChangelogOpen)
+            if (ChangelogOpen || RestoredShown)
             {
                 ShowStatus(BriefingReadyText(offered), "accent");
             }
@@ -1027,7 +1028,8 @@ else
 
     // The start note (today's note, or a new release's changelog note) offered at start opens only while no note is open
     // and no page, dialog or edit field is shown; otherwise the offer is dropped. Before the first snapshot the offer
-    // waits (a sensitive note must be known as one before its editor opens). True when the note was opened.
+    // waits (a sensitive note must be known as one before its editor opens). Job 1156: a page that came back alone and
+    // still shows stays, with the note under it. True when the note was opened.
     private bool TakeStartNote()
     {
         if (Snapshot is null || State.TakeStartNote() is not { } start)
@@ -1035,8 +1037,9 @@ else
             return false;
         }
 
-        bool shown = split || openName is not null || page != Page.None || reviewShown || tagShown is not null
-            || findShown is not null || searchShown is not null || decisionsShown is not null || similarShown || paletteOpen || switcherOpen
+        bool under = !split && RestoredShown;
+        bool shown = split || openName is not null
+            || (!under && (view.Covered || searchShown is not null || decisionsShown is not null)) || paletteOpen || switcherOpen
             || discarding || renaming || subpaging || moving || deleting || renameAsk is not null || marking
             || unsealing || sharing || AiDialogOpen || restoring is not null || thinPreview is not null || running;
         if (shown)
@@ -1044,7 +1047,15 @@ else
             return false;
         }
 
-        ShowNote(start);
+        if (under)
+        {
+            PutUnder(start);
+        }
+        else
+        {
+            ShowNote(start);
+        }
+
         if (string.Equals(start, State.ChangelogNote, StringComparison.Ordinal))
         {
             openedChangelog = start;
@@ -1054,8 +1065,8 @@ else
     }
 
     // The start note opens as in TakeStartNote. A briefing the automatic write offered opens when no note has unsaved
-    // changes, the open note is not this start's changelog note and nothing is being asked or typed; otherwise the
-    // editor is left alone and the status line points to /briefing.
+    // changes, the open note is not this start's changelog note, no page this start brought back still shows (job 1156) and
+    // nothing is being asked or typed; otherwise the editor is left alone and the status line points to /briefing.
     protected override async Task OnStateChangedAsync()
     {
         FollowTheme();
@@ -1084,7 +1095,7 @@ else
             return;
         }
 
-        bool busy = ChangelogOpen || discarding || renaming || subpaging || moving || deleting || marking || unsealing || sharing || running
+        bool busy = ChangelogOpen || RestoredShown || discarding || renaming || subpaging || moving || deleting || marking || unsealing || sharing || running
             || AiDialogOpen || thinPreview is not null
             || (editor is not null && openName is not null && await editor.IsDirtyAsync());
         if (busy)
@@ -1161,6 +1172,14 @@ else
                 focusLayout = false;
                 focusEditor = false;
             }
+        }
+
+        // Job 1156: after a start with a saved layout the window takes the focus, so the app shortcuts work at once, unless
+        // the active pane's note or page takes it as it opens. Without a readable folder there is no layout yet.
+        if (focusRestored && layout.Id is not null)
+        {
+            focusRestored = false;
+            focusLayout |= page == Page.None ? openName is null : page is not (Page.Triage or Page.MailDigest or Page.Search);
         }
 
         if (focusLayout && !switcherOpen)
@@ -1312,6 +1331,15 @@ else
 
         focusEditor = string.Equals(name, openName, StringComparison.Ordinal);
         return RequestOpen(name);
+    }
+
+    // Job 1156: a picked page row of the Split view list.
+    private Task SwitchToPage(string title)
+    {
+        switcherOpen = false;
+        bool picking = splitPicking;
+        splitPicking = false;
+        return picking ? OpenSplitPage(PaneShown.Offered.First(p => p.Title == title).Shown) : Task.CompletedTask;
     }
 
     // The Create row: the switcher closes, then the note is made through the same path as /new.
@@ -3164,6 +3192,7 @@ else
         view.Slot = entry.Slot;
         view.Stepped++;
         entry.Shown = PaneShown.Of(view, openName) ?? shown;
+        ForgetRestored();
         view.StepWaits = 0;
         if (!view.Covered)
         {
@@ -3198,6 +3227,7 @@ else
     private void Record()
     {
         view.StepWaits = 0;
+        ForgetRestored();
         PaneShown? before = trail.Current?.Shown;
         PageSlot? mounted = view.Slot;
         if (PaneShown.Of(view, openName) is not { } shown)
@@ -3223,6 +3253,7 @@ else
     private void Settle()
     {
         view.StepWaits = 0;
+        ForgetRestored();
         PaneShown? before = trail.Current?.Shown;
         PageSlot? mounted = view.Slot;
         if (PaneShown.Of(view, openName) is not { } shown)
@@ -3763,7 +3794,7 @@ else
             journalNote = link;
         }
 
-        if (record && name is not null && !string.Equals(name, openName, StringComparison.Ordinal))
+        if (record && !layoutReturns && name is not null && !string.Equals(name, openName, StringComparison.Ordinal))
         {
             // Never throws, never Busy; the sidebar lists the note first (job 240).
             _ = Actions.RecordOpened(name);
@@ -5675,7 +5706,7 @@ else
     private int divider = SplitLayout.Default;
     private int generations;
 
-    // The split the last save settled (written, or refused and kept for the session), whether the saved split was
+    // The layout the last save settled (written, or refused and kept for the session), whether the saved one was
     // looked at, a split whose divider still has to reach the page, and the save in progress.
     private SplitLayout? splitSettled;
     private bool splitTaken;
@@ -5689,6 +5720,16 @@ else
     private bool splitPicking;
     private bool pendingPaneClose;
     private (double Left, double Width)? dividerDrag;
+
+    // Job 1156: the pages this start brought back, each until its pane shows something else; and true while they and their
+    // notes are put back, which writes nothing.
+    private List<(PaneView Pane, SplitPage Page)> restoredPages = [];
+    private bool layoutReturns;
+
+    // Job 1156: the saved layout came back at this start, and the first render of it has to see to the keyboard focus.
+    private bool focusRestored;
+
+    private static readonly IReadOnlyList<string> OfferedPages = PaneShown.Offered.Select(p => p.Title).ToList();
 
     // Job 1144: a pane that got its page by a click elsewhere takes the focus, so the next key goes there.
     private bool focusPane;
@@ -5918,22 +5959,39 @@ else
     // The Split view button shows while a note is open, no page shows and the view is not split.
     private bool CanSplit => openName is not null && !split && page == Page.None;
 
-    // Whether the split shown differs from the one the last save settled, and both of them as SplitWatch's key.
+    // Whether the layout shown differs from the one the last save settled, and both of them as SplitWatch's key.
     private bool SplitChanged => !Equals(CurrentSplit(), splitSettled);
 
-    /// <summary>Whether no save of the split runs or is due, so <c>settings.json</c> has the split shown; for tests.</summary>
+    /// <summary>Whether no save of the layout runs or is due, so <c>settings.json</c> has what is shown; for tests.</summary>
     internal bool SplitSaved => !splitSaving && !SplitChanged;
 
-    private string SplitKey => $"{CurrentSplit()}\n{splitSettled}";
+    private (SplitLayout? Shown, SplitLayout? Settled) SplitKey => (CurrentSplit(), splitSettled);
 
-    // The split as it would be saved now: null when not split, or while a pane has no note (job 1144).
-    private SplitLayout? CurrentSplit() => split && openName is { } active && otherName is { } other
-        ? new SplitLayout(activeLeft ? active : other, activeLeft ? other : active, divider)
-        : null;
+    // The layout as it would be saved now (job 1156): both panes, or the pages of the only one; null for a note alone. A
+    // pane with nothing to save (a Find result without a note) is left out.
+    private SplitLayout? CurrentSplit()
+    {
+        IReadOnlyList<SplitPage> pages = view.SavedPages();
+        if (split)
+        {
+            IReadOnlyList<SplitPage> others = otherView.SavedPages();
+            bool saved = openName is not null || pages.Count > 0;
+            if (saved && (otherName is not null || others.Count > 0))
+            {
+                return activeLeft
+                    ? new SplitLayout(openName, pages, otherName, others, divider)
+                    : new SplitLayout(otherName, others, openName, pages, divider);
+            }
 
-    // The saved split, once the first snapshot is there (before today's start note is offered): both notes still there
-    // bring it back with the left pane active; one of them opens as the single page (SplitWatch then saves no split);
-    // neither changes nothing. True when a note was opened.
+            pages = saved ? pages : others;
+        }
+
+        return pages.Count == 0 ? null : SplitLayout.Alone(pages);
+    }
+
+    // The saved layout, once the first snapshot is there (before today's start note is offered): each pane with its pages
+    // and its note, if that still exists, the left one active. A pane left with neither is left out, and the other one is
+    // the single pane (SplitWatch then saves that); with none nothing changes. True when something was opened.
     private bool TakeSplit()
     {
         if (splitTaken || Snapshot is null)
@@ -5942,30 +6000,108 @@ else
         }
 
         splitTaken = true;
-        if (openName is not null || State.SplitSetting() is not { } saved)
+        if (openName is not null || view.Covered || State.SplitSetting() is not { } saved)
         {
             return false;
         }
 
-        bool left = NoteExists(saved.Left);
-        bool right = NoteExists(saved.Right);
-        if (!left && !right)
+        string? left = saved.Left is { } leftName && NoteExists(leftName) ? leftName : null;
+        string? right = saved.Right is { } rightName && NoteExists(rightName) ? rightName : null;
+        bool hasLeft = left is not null || saved.LeftPages.Count > 0;
+        bool hasRight = right is not null || saved.RightPages.Count > 0;
+        if (!hasLeft && !hasRight)
         {
             return false;
         }
 
         splitSettled = saved;
-        if (left && right)
+        layoutReturns = true;
+        List<(PaneView Pane, SplitPage Page)> back = [];
+        try
         {
-            ShowNote(saved.Right);
-            OpenSecondPane(saved.Left, newOnLeft: true, saved.Divider);
+            if (hasRight)
+            {
+                PutBack(right, saved.RightPages);
+                back.AddRange(saved.RightPages.Select(p => (view, p)));
+            }
+
+            if (hasLeft)
+            {
+                if (hasRight)
+                {
+                    view.Quiet = true;
+                    OpenEmptyPane(newOnLeft: true, saved.Divider);
+                }
+
+                PutBack(left, saved.LeftPages);
+                back.AddRange(saved.LeftPages.Select(p => (view, p)));
+            }
         }
-        else
+        finally
         {
-            ShowNote(left ? saved.Left : saved.Right);
+            layoutReturns = false;
         }
 
+        restoredPages = back;
+        focusRestored = true;
         return true;
+    }
+
+    // Shows a note with fresh pages over it in the active pane; either may be missing. A question comes back over the
+    // Decisions view, as when it was opened there, so its close button leads to that view and on to the note.
+    private void PutBack(string? note, IReadOnlyList<SplitPage> pages)
+    {
+        if (note is not null)
+        {
+            ShowNote(note);
+        }
+
+        if (pages.Count == 0)
+        {
+            return;
+        }
+
+        PaneShown shown = PaneShown.Fresh(pages);
+        if (shown.Page == Page.Decide)
+        {
+            (shown with { Page = Page.Decisions, Question = null, Decisions = string.Empty }).ApplyTo(view);
+            Record();
+        }
+
+        shown.ApplyTo(view);
+        Record();
+    }
+
+    // Today's start note goes under the pages that came back alone: they stay mounted, and closing them shows it.
+    private void PutUnder(string start)
+    {
+        PaneShown shown = PaneShown.Of(view, null)!;
+        PageSlot? slot = view.Slot;
+        List<(PaneView Pane, SplitPage Page)> back = restoredPages;
+        trail = new NoteTrail();
+        PutBack(start, view.SavedPages());
+        shown.ApplyTo(view);
+        Record();
+        restoredPages = back;
+        if (slot is not null && trail.Current is { } entry)
+        {
+            entry.Slot = slot;
+            view.Slot = slot;
+        }
+    }
+
+    // Whether a page this start brought back still shows; the automatic briefing then doesn't take its place.
+    private bool RestoredShown => restoredPages.Exists(StillShown);
+
+    private bool StillShown((PaneView Pane, SplitPage Page) back) => Panes.Contains(back.Pane) && back.Pane.SavedPages().Contains(back.Page);
+
+    // A page that gave way to something else no longer counts, also when it is opened again.
+    private void ForgetRestored()
+    {
+        if (restoredPages.Count > 0)
+        {
+            restoredPages = restoredPages.FindAll(StillShown);
+        }
     }
 
     // A state change took a shown plain note away (deleted, or renamed outside the app): its pane closes. A note the
@@ -6028,6 +6164,34 @@ else
         OpenSecondPane(name, newOnLeft: false, SplitLayout.Default);
     }
 
+    // Job 1156: a page picked in Split view: the open note on the left, the page on the right and active, 50/50, after the
+    // note's unsaved text was saved as above. A panel that stands above the open note already stays there.
+    private async Task OpenSplitPage(PaneShown picked)
+    {
+        if (openName is null || split || page != Page.None)
+        {
+            return;
+        }
+
+        if ((picked.Review && reviewShown) || (picked.Similar && similarShown))
+        {
+            focusEditor = true;
+            return;
+        }
+
+        if (await KeptUnsaved(other: true) || disposed || openName is null || split || page != Page.None)
+        {
+            return;
+        }
+
+        OpenEmptyPane(newOnLeft: false, SplitLayout.Default);
+        proFocusRequest = 0;
+        picked.ApplyTo(view);
+        Record();
+        focusPane = true;
+        ShowStatus(string.Empty, string.Empty);
+    }
+
     // The open note goes into the other pane and name opens in the new active pane, with a trail of its own.
     private void OpenSecondPane(string name, bool newOnLeft, int percent)
     {
@@ -6065,6 +6229,7 @@ else
         }
 
         Exchange();
+        view.Quiet = false;
         LeavePaneEdits();
     }
 
@@ -6154,6 +6319,7 @@ else
     {
         journalNote?.Dispose();
         Exchange();
+        view.Quiet = false;
         otherName = null;
         otherSensitive = false;
         otherLink = null;
@@ -6187,9 +6353,9 @@ else
         ShowStatus(string.Empty, string.Empty);
     }
 
-    // The one place the split is saved (SplitWatch calls it when the split changed since the last save): the latest
-    // split is written, also after changes made while a save runs. A refused or failed save keeps the split for the
-    // session and shows the red line.
+    // The one place the layout is saved (SplitWatch calls it when it changed since the last save): the latest one is
+    // written, also after changes made while a save runs. A refused or failed save keeps the layout for the session and
+    // shows the red line.
     private async Task SaveSplitAsync()
     {
         if (splitSaving)
