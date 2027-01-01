@@ -38,7 +38,8 @@ Read this before you change a `context` command, its output, its exit codes or i
   still printed; any argument is a usage
   error before the folder is read), `today` (the daily note, see Daily
   note: prints it like `note show`, creating it first when it is missing; a sensitive one is `Cli.SensitiveText`,
-  exit 1; a failed write is `Can't write <name>.`, exit 1; no arguments, `--json` is a usage error),
+  exit 1; a failed write is `Can't write <name>.`, exit 1; no arguments, `--json` is a usage error; job 1181: a missing
+  note comes from the daily template, and a template problem is one stderr line, exit 0),
   `search [--from yyyy-MM-dd] [--to yyyy-MM-dd] <text...>` (job 379: the options, any case and order, come
   before the text; a bad or missing date or a repeated `--from`/`--to` is the usage error `Type: context search [--from
   yyyy-MM-dd] [--to yyyy-MM-dd] <text>.`, a start after the end the usage error `The start date is after the
@@ -59,7 +60,8 @@ Read this before you change a `context` command, its output, its exit codes or i
   <reference>.` before the folder is read; bad db `Can't read context.db.`, exit 1; `--json` is a usage error;
   `decisions` creates a missing `decision-folder.json`), `capture`, `dayend`, `new` and `import` number the written
   note's `!d` and `?d` markers (jobs 349, 1110, see Decision log), `dayend [today|yyyy-MM-dd]` (job 171, see Day's end:
-  `DayEnd.CloseDay` for today or that day, printing `Updated <D>.` and `Moved <n> todo(s) to <D+1>.`, exit 0; a
+  `DayEnd.CloseDay` for today or that day, printing `Updated <D>.` and `Moved <n> todo(s) to <D+1>.`, exit 0, with a
+  template problem as one stderr line (job 1181); a
   sensitive D or D+1 note `Cli.SensitiveText`, a bad `todos.json` `Can't read todos.json.`, a failed write `Can't write
   <name>.`, all stderr only, exit 1; any other or a second argument, or `--json`, is a usage error before the folder is
   read; never reads or writes `settings.json`), `standup` (job 265, see Standup: prints `Standup.Compose` for today and
@@ -85,7 +87,8 @@ Read this before you change a `context` command, its output, its exit codes or i
   `import <path>` (job 602: every todo line outside fences saved as a global `GLATER`/`GNOW`/`GDONE` todo, see
   Logseq notation in [storage.md](storage.md); a file that grows past 5 MB by that rewrite is refused, exit 1,
   `Can't import a file over 5 MB with its todos as global todos: <path>`; job 927: the source is opened no-follow, so a
-  path whose last part is a symbolic link is a special file, `Can't import an empty or special file: <path>`, exit 1),
+  path whose last part is a symbolic link is a special file, `Can't import an empty or special file: <path>`, exit 1;
+  job 1181: a daily template goes to `templates/<title>`, a second one or a sensitive `templates` is refused, exit 1),
   `export <note> <path>` (paths relative to the current directory, no
   `~`). When `Migrate(out n)`
   replaced bad todo ids, `todos`, `todo add`, `todo done`, `current` and `review` first write one extra stderr line,

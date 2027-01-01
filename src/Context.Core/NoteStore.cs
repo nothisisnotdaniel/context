@@ -1212,6 +1212,96 @@ internal sealed class NoteStore
     }
 
     /// <summary>
+    /// Job 1181: <see cref="Save"/> for the subpage <paramref name="title"/> of <paramref name="parent"/> (found like
+    /// <see cref="TryFind"/>, never used as a path): <paramref name="content"/>'s bytes exactly as they are (no
+    /// <c># </c> line is added), through a temp file in the parent's child folder (created when missing) and a move.
+    /// An existing subpage with that title (ignoring case) is replaced, keeping its file name; with
+    /// <paramref name="createOnly"/> it never is and <see cref="NoteTakenException"/> (with its name) is thrown, also
+    /// when it appeared between the check and the move. Throws <see cref="ArgumentException"/> for an invalid title, a
+    /// full name over <see cref="MaxNameLength"/>, a missing parent or one that can't hold subpages.
+    /// </summary>
+    public (NoteInfo Note, bool Replaced) SaveChild(string parent, string title, byte[] content, bool createOnly = false)
+    {
+        title = NormalizeTitle(title);
+        string? error = ValidateStoredTitle(title);
+        if (error is not null)
+        {
+            throw new ArgumentException(error, nameof(title));
+        }
+
+        List<Entry> entries = ListEntries();
+        Entry owner = FindEntry(entries, (NoteReference)parent)
+            ?? throw new ArgumentException($"No note called {parent.Trim()}.", nameof(parent));
+        CheckCanHoldSubpages(owner);
+        Entry? existing = entries.FirstOrDefault(e => string.Equals(e.Note.Parent, owner.Note.Name, StringComparison.Ordinal)
+            && string.Equals(e.Note.Title, title, StringComparison.OrdinalIgnoreCase));
+        if (createOnly && existing is not null)
+        {
+            throw new NoteTakenException(existing.Note.Name);
+        }
+
+        error = existing is null ? ValidateTitle(title) : null;
+        if (error is not null)
+        {
+            throw new ArgumentException(error, nameof(title));
+        }
+
+        string name = existing?.Note.Name ?? owner.Note.Name + "/" + title;
+        if (name.Length > MaxNameLength)
+        {
+            throw new ArgumentException(NameTooLongText, nameof(title));
+        }
+
+        string folder = ChildFolderFor(owner);
+        RequirePlainNote(owner.Note.Path, owner.Note.Name);
+        bool created = !Directory.Exists(folder);
+        PrivateFile.CreateFolder(folder);
+        string path = existing?.Note.Path ?? Path.Combine(folder, title + Extension);
+        string temp = TempPath(folder, title);
+        try
+        {
+            try
+            {
+                using (FileStream stream = PrivateFile.OpenNew(temp))
+                {
+                    stream.Write(content);
+                }
+
+                // Re-checked right before the move: nothing is ever written through a swapped-in link.
+                RequirePlainNote(owner.Note.Path, owner.Note.Name);
+                RequireRealFolder(folder, owner.Note.Name);
+                try
+                {
+                    File.Move(temp, path, overwrite: existing is not null);
+                }
+                catch (IOException) when (existing is null && File.Exists(path))
+                {
+                    if (!createOnly)
+                    {
+                        throw;
+                    }
+
+                    throw new NoteTakenException(name);
+                }
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+        }
+        catch (Exception) when (created)
+        {
+            RemoveIfEmptyInside(folder);
+            throw;
+        }
+
+        return (new NoteInfo(name, File.GetLastWriteTime(path), path), existing is not null);
+    }
+
+    /// <summary>
     /// Creates the note <paramref name="title"/> (normalized and validated like <see cref="Create"/>) with
     /// <paramref name="text"/> (UTF-8, no BOM) through a private temp file in the
     /// root and a move that never overwrites, so the note appears whole or not at all. Throws

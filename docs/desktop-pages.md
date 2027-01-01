@@ -437,7 +437,10 @@ written.`; `<name> no longer exists. Nothing was done.`; `<name> is sensitive. M
 without any `Agree`; an existing file or directory: `That file already exists; choose a new name: <path>`;
 `Can't read <name>.`; `NoteStore.WritePlainCopy` with `FileMode.CreateNew`: `Exported <name> to <path>` or `Can't
 write <path>.`; no refresh). Only the replace question carries `NotConfirmed`, no answer holds an exception message, and
-every path and name shown goes through `DesktopText.OneLine`. `NotesPanel` has `Import` (or `/import`, which
+every path and name shown goes through `DesktopText.OneLine`. Job 1181: a file that declares a daily template is
+imported as `templates/<title>` (`NoteTemplates.Save`), refused with the second-template text when the graph has
+one, and with `templates is sensitive, so its templates can't be used.` when `templates` is sensitive.
+`NotesPanel` has `Import` (or `/import`, which
 `Main` passes to `NotesPanel.Import()`; a typed argument is ignored): at most 100 files (`Choose at most 100
 files.`), one line per file in the chosen order in a `role="status"` region that is always in the page (a cancelled picker
 clears the previous lines, job 385) (accent Done, red otherwise, cut by
@@ -499,7 +502,8 @@ region with a visible focus outline): `<n> notes, <d> daily notes, <a> assets` (
 each note to create, the clashes in red (`Already in Context: <name>`, any case, sensitive notes too; `Same name as
 <file>: <name>` for a later page whose name an earlier one in ordinal file order already took), and the skipped
 files in grey (`Not a journal date`, `Not a Markdown page`, `Not a regular file`, `Not a valid note name: <file>
-(<ValidateTitle text>)`, `Not UTF-8 text`, `Over 5 MB`, `Its parent is a sensitive note`, `Can't read <file>.`).
+(<ValidateTitle text>)`, `Not UTF-8 text`, `Over 5 MB`, `Its parent is a sensitive note`, `Can't read <file>.`, job
+1181: the second-template text then `Skipped: <file>` for a `templates/` page that would be a second daily template).
 Cancel or Esc writes nothing. Every line goes through `DesktopText.OneLine`.
 
 Scan rules: only top-level files of `pages/` and `journals/` (no subfolders, dot files ignored, links and special

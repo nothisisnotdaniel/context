@@ -605,6 +605,224 @@ public sealed class DesktopActionsTests : IDisposable
 
     private string CollapsedPath => Path.Combine(data.Root, CollapsedBulletsStore.FileName);
 
+    // 1181 ----------------------------------------------------------------------------------------------------
+
+    private const string DailyLine = "template-for:: daily notes\n";
+
+    private const string SecondA =
+        "Template A is already for daily notes, and a graph has only one. Change or remove the template-for:: daily notes line.";
+
+    // A template below the templates note, which has only its heading, as NoteTemplates.Save makes it.
+    private void WriteTemplate(string title, string text)
+    {
+        data.WriteNote(NoteTemplates.FolderName, "# " + NoteTemplates.FolderName + "\n");
+        WriteNested(Path.Combine(NoteTemplates.FolderName, title), text);
+    }
+
+    private void WriteNested(string name, string text)
+    {
+        string path = Path.Combine(data.Root, name + ".md");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+    }
+
+    private SortedDictionary<string, string> AllFiles() => FileSnapshot.Take(data.Root, TagIndex.FileName, TodoStore.LockFileName);
+
+    private void AssertSecondRefused(ActionResult result, SortedDictionary<string, string> before)
+    {
+        Assert.Equal((ActionKind.Refused, ActionReason.SecondTemplate, SecondA), (result.Kind, result.Reason, result.Text));
+        Assert.Equal(before, AllFiles());
+    }
+
+    // 1181 AC-1: the daily note opened in the app is the filled template; no problem.
+    [Fact]
+    public async Task OpenDailyNote_WithTemplate_CreatesFromIt()
+    {
+        data.AddTodo("call Anna", DesktopFixture.Today);
+        WriteTemplate("Day", DailyLine + "# {{date}}\n## Plan\n{{todos}}\n");
+        SortedDictionary<string, string> template = FileSnapshot.Take(Path.Combine(data.Root, NoteTemplates.FolderName));
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.OpenDailyNote();
+
+        Assert.Equal((ActionKind.Done, "2026-10-29", null), (result.Kind, result.Text, result.TemplateProblem));
+        Assert.Equal("# 2026-10-29\n## Plan\n- call Anna\n", File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md")));
+        Assert.Equal(template, FileSnapshot.Take(Path.Combine(data.Root, NoteTemplates.FolderName)));
+    }
+
+    // 1181 AC-4, AC-10: two templates written straight to the folder: the standard note, and the problem text.
+    [Fact]
+    public async Task OpenDailyNote_TwoTemplates_StandardNoteAndProblem()
+    {
+        WriteTemplate("A", DailyLine);
+        WriteTemplate("B", DailyLine);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.OpenDailyNote();
+
+        Assert.Equal((ActionKind.Done, "2026-10-29"), (result.Kind, result.Text));
+        Assert.Equal("Templates A and B are both for daily notes, so 2026-10-29 got the standard sections.", result.TemplateProblem);
+        Assert.StartsWith("# 2026-10-29\n- ## Appointments\n", File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md")), StringComparison.Ordinal);
+    }
+
+    // 1181 AC-1, AC-7: the start note gets the template, and a problem waits in the state for Main.
+    [Fact]
+    public async Task AutoOpenToday_Template_AndProblemOffered()
+    {
+        WriteTemplate("Day", DailyLine + "# {{date}}\nfrom template\n");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.AutoOpenToday();
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal("# 2026-10-29\nfrom template\n", File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md")));
+        Assert.Null(data.State!.TakeStartProblem());
+
+        data.LocalNow = data.LocalNow.AddDays(1);
+        WriteTemplate("W", "template-for:: weekly notes\n");
+        File.Delete(Path.Combine(data.Root, NoteTemplates.FolderName, "Day.md"));
+        await data.Actions.AutoOpenToday();
+
+        Assert.Equal(
+            "Template W is for something Context doesn't know, so 2026-10-30 got the standard sections.",
+            data.State.TakeStartProblem());
+    }
+
+    // 1181 AC-7: the desktop texts keep the names; the status bar cleans them.
+    [Fact]
+    public void DailyTemplateText_EveryKind()
+    {
+        Assert.Equal(
+            "Can't read templates a, b and c, so d got the standard sections.",
+            DesktopActions.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.Unreadable, ["a", "b", "c"], "d")));
+        Assert.Equal(
+            "Templates a, b and c are all for daily notes, so d got the standard sections.",
+            DesktopActions.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.Several, ["a", "b", "c"], "d")));
+        Assert.Equal(
+            "Templates a and b are for something Context doesn't know, so d got the standard sections.",
+            DesktopActions.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.UnknownValue, ["a", "b"], "d")));
+        Assert.Equal(
+            "Can't read template a, so d got the standard sections.",
+            DesktopActions.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.Unreadable, ["a"], "d")));
+        Assert.Equal(
+            "templates is sensitive, so its templates can't be used and d got the standard sections.",
+            DesktopActions.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.TemplatesSensitive, [], "d")));
+        Assert.Equal(SecondA, DesktopActions.SecondTemplateText("A"));
+    }
+
+    // 1181 AC-5, AC-9: a save and an auto save that add the line to a second template are refused, nothing written.
+    [Fact]
+    public async Task SaveNote_SecondTemplate_Refused()
+    {
+        WriteTemplate("A", DailyLine);
+        WriteTemplate("B", "plain\n");
+        await data.RefreshAsync();
+        EditableNote opened = (await data.State!.ReadForEdit("templates/B"))!;
+        SortedDictionary<string, string> before = AllFiles();
+
+        AssertSecondRefused(await data.Actions!.SaveNote(opened, DailyLine + "plain\n"), before);
+        AssertSecondRefused(await data.Actions.SaveNote(opened, DailyLine + "plain\n", auto: true), before);
+        Assert.Equal(ActionKind.Done, (await data.Actions.SaveNote(opened, "plain, changed\n", auto: true)).Kind);
+    }
+
+    // 1181 AC-5: a declaring note outside templates and an edit of one of two templates are not refused.
+    [Fact]
+    public async Task SaveNote_OutsideTemplatesOrOneOfTwo_Saved()
+    {
+        WriteTemplate("A", DailyLine);
+        WriteTemplate("B", DailyLine);
+        data.WriteNote("Notes", "n\n");
+        await data.RefreshAsync();
+
+        EditableNote notes = (await data.State!.ReadForEdit("Notes"))!;
+        Assert.Equal(ActionKind.Done, (await data.Actions!.SaveNote(notes, DailyLine + "n\n")).Kind);
+        EditableNote a = (await data.State.ReadForEdit("templates/A"))!;
+        Assert.Equal(ActionKind.Done, (await data.Actions.SaveNote(a, DailyLine + "changed\n")).Kind);
+        Assert.Equal(DailyLine + "changed\n", File.ReadAllText(Path.Combine(data.Root, "templates", "A.md")));
+    }
+
+    // 1181 AC-5, AC-9: restoring a version that declares, while another template does, is refused.
+    [Fact]
+    public async Task RestoreVersion_SecondTemplate_Refused()
+    {
+        WriteTemplate("B", DailyLine + "old\n");
+        await data.RefreshAsync();
+        EditableNote opened = (await data.State!.ReadForEdit("templates/B"))!;
+        ActionResult saved = await data.Actions!.SaveNote(opened, "new\n");
+        Assert.True(data.Notes!.TryFind("templates/B", out NoteInfo? note));
+        string id = Assert.Single(data.State.HistoryStore.Versions(note!)).Id;
+        WriteTemplate("A", DailyLine);
+        SortedDictionary<string, string> before = AllFiles();
+
+        AssertSecondRefused(await data.Actions.RestoreVersion("templates/B", id, saved.Note!, new Confirmation()), before);
+    }
+
+    // 1181 AC-5, AC-9: a merge whose target in templates would declare a second time is refused.
+    [Fact]
+    public async Task MergeNotes_SecondTemplate_Refused()
+    {
+        WriteTemplate("A", DailyLine);
+        WriteTemplate("B", "b\n");
+        data.WriteNote("Old", DailyLine + "old\n");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = AllFiles();
+
+        AssertSecondRefused(await data.Actions!.MergeNotes("templates/B", "Old", new Confirmation()), before);
+    }
+
+    // 1181 AC-5, AC-9: renaming a note with declaring subpages to templates is refused before any question.
+    [Fact]
+    public async Task RenameNote_ToTemplatesWithTwoDeclaringSubpages_Refused()
+    {
+        data.WriteNote("Stuff", "# Stuff\n");
+        WriteNested(Path.Combine("Stuff", "A"), DailyLine);
+        WriteNested(Path.Combine("Stuff", "B"), DailyLine);
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = AllFiles();
+
+        AssertSecondRefused(await data.Actions!.RenameNote("Stuff", "templates", null), before);
+    }
+
+    // 1181 AC-5, AC-9: moving a declaring note under templates next to a template is refused.
+    [Fact]
+    public async Task MoveNote_UnderTemplates_SecondTemplate_Refused()
+    {
+        WriteTemplate("A", DailyLine);
+        data.WriteNote("B", DailyLine);
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = AllFiles();
+
+        AssertSecondRefused(await data.Actions!.MoveNote("B", "templates"), before);
+    }
+
+    // 1181 AC-5, AC-9: an imported template for daily notes lands in templates; a second one is refused.
+    [Fact]
+    public async Task ImportNote_DailyTemplate_FirstToTemplates_SecondRefused()
+    {
+        string first = data.Outside("A.md");
+        File.WriteAllText(first, DailyLine + "a\n");
+        string second = data.Outside("B.md");
+        File.WriteAllText(second, DailyLine + "b\n");
+        await data.RefreshAsync();
+
+        ActionResult imported = await data.Actions!.ImportNote(first, null);
+
+        Assert.Equal(ActionKind.Done, imported.Kind);
+        Assert.Equal(DailyLine + "a\n", File.ReadAllText(Path.Combine(data.Root, "templates", "A.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "A.md")));
+        SortedDictionary<string, string> before = AllFiles();
+        AssertSecondRefused(await data.Actions.ImportNote(second, null), before);
+    }
+
+    // 1181 AC-5, AC-9: the LogSeq plan's skip reads the refusal text.
+    [Fact]
+    public void LogseqSkipText_SecondDailyTemplate()
+    {
+        Assert.Equal(
+            SecondA + " Skipped: pages/templates___B.md",
+            DesktopActions.LogseqSkipText(new LogseqSkip(LogseqSkipKind.SecondDailyTemplate, "pages/templates___B.md", "templates/B", "A")));
+    }
+
     private string OutlinePath => Path.Combine(data.Root, OutlineNotesStore.FileName);
 
     private IReadOnlyList<string> Outline() => new OutlineNotesStore(data.Root).Read();

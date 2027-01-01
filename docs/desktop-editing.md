@@ -26,7 +26,10 @@ the one save path, serialized by a `SemaphoreSlim` (cancels the pending pause, w
 `Saving…`, then grey `Saved.` (auto) or accent `Saved <name>.` (the save key, default Ctrl/Cmd+S,
 see docs/key-bindings.md; `/save`; `LockOpen`); a
 refusal or failure shows its red text, keeps the text (no remount) and starts no new save without a new edit; an
-auto save refused as `Busy` restores the previous status and waits for the next pause. After `Done` the editor is
+auto save refused as `Busy` restores the previous status and waits for the next pause. Job 1181: after a
+save refused as `SecondTemplate` no auto save runs while the text still declares a daily template (the red text
+stays); an edit that drops or changes the line saves after the next pause, and an explicit save always tries.
+After `Done` the editor is
 marked clean only through `ContextEditor.markCleanIf(element, markdown)` (compare and mark in one JS turn), so text
 typed during a save stays dirty and saves after the next pause. The pause is cancelled on reload, `ShowSavedAsync`,
 an explicit save and dispose; an unedited note is never saved. `SaveFirstAsync()` (true when nothing unsaved is
@@ -261,6 +264,15 @@ created name to `outline-notes.json` (see storage), so the desktop opens it as a
 `Sensitive` note is not added, and a failed flag write still returns `Created` (the note then opens as prose).
 `AppendSections(text, …, form)` writes either form; the briefing passes `Prose`, so the old "same bytes as the daily
 note" rule now holds per form. Notes written before job 584 stay prose and are never converted.
+**Template** (job 1181, see storage.md): `EnsureText(notes, day, compose)` creates a missing note from
+`ComposeFor(notes, todos, calendar, feed, day, localNow)`: the graph's daily template filled for that day (its exact
+text, not flagged as an outline note), or the standard note above with a `DailyNoteResult.Problem`. The app shows
+the problem in red in the status bar once the note is open (`ActionResult.TemplateProblem`; the start note through
+`DesktopState.OfferStartProblem`); the texts are `Template <name> is for something Context doesn't know, so <day>
+got the standard sections.`, `Templates <a> and <b> are for something Context doesn't know, …`, `Can't read
+template <name>, …`, `Can't read templates <a> and <b>, …`, `Templates <a> and <b> are both for daily notes, …`
+(`all` for three or more, listed `<a>, <b> and <c>`) and `templates is sensitive, so its templates can't be used and
+<day> got the standard sections.` Adding, changing or removing a template never touches an existing daily note.
 
 ## Day's end
 
@@ -285,7 +297,9 @@ and `calendarUnreadable` is true; the exception is never read, so no message, ty
 `MoveTodos(D)` calls `TodoStore.MoveDue(D, D+1)` (open todos due on or before D get due D+1, id/created/repeat
 kept, one write, none when nothing is due) and appends `- <text>` lines to `## Moved to tomorrow` in D's note and
 `## Moved from <D>` in D+1's (created after the move; in a prose note the moved section still goes after an existing
-`## Worked`); `CloseDay(D)` is exactly `MoveTodos(D)`, so nothing due writes nothing. Every edit is `ReadForEdit` +
+`## Worked`); `CloseDay(D)` is exactly `MoveTodos(D)`, so nothing due writes nothing. Job 1181: a missing note is
+created from the daily template (one lookup per close, DayEnd's injected `localNow` clock) and
+`DayEndResult.TemplateProblem` names the day's note when both notes are created. Every edit is `ReadForEdit` +
 `SaveIfUnchanged` with 3 retries; a sensitive D (or D+1 for the move) is never read or written.
 **Forms** (job 584): `DayEnd.DailyForm(text)` is `Bullet` when the body after the `# ` title line is non-empty and
 every non-blank line starts with `- ` or two spaces, else `Prose`, chosen per note. A prose note gets every section

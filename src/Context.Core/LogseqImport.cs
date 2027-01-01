@@ -63,6 +63,12 @@ internal enum LogseqSkipKind
 
     /// <summary>A clash: an earlier graph file (<see cref="LogseqSkip.Detail"/>) has the same name.</summary>
     SameName,
+
+    /// <summary>
+    /// Job 1181: the page would be a second template for daily notes in <c>templates/</c>; <see cref="LogseqSkip.Detail"/>
+    /// holds the name of the template already for daily notes (in Context or planned earlier).
+    /// </summary>
+    SecondDailyTemplate,
 }
 
 /// <summary>Why a planned note was not created by <see cref="LogseqImport.ImportGraph"/>.</summary>
@@ -145,7 +151,10 @@ internal sealed record LogseqSkip
     /// <summary>The note name it would have had, when known.</summary>
     public string? Name { get; }
 
-    /// <summary>The <see cref="NoteStore.ValidateTitle"/> text, or the earlier file of a <see cref="LogseqSkipKind.SameName"/>.</summary>
+    /// <summary>
+    /// The <see cref="NoteStore.ValidateTitle"/> text, the earlier file of a <see cref="LogseqSkipKind.SameName"/>, or
+    /// the first template's name of a <see cref="LogseqSkipKind.SecondDailyTemplate"/>.
+    /// </summary>
     public string? Detail { get; }
 
     public override string ToString() => nameof(LogseqSkip);
@@ -375,7 +384,7 @@ internal static class LogseqImport
 
             // Only the asset paths are kept, never the text: the import reads each file again.
             List<string> assets = FindAssets(graph, info.FullName, global).Select(a => a.Path).Distinct(StringComparer.Ordinal).ToList();
-            candidates.Add(new Candidate(rel, info.FullName, journal, segments, assets));
+            candidates.Add(new Candidate(rel, info.FullName, journal, segments, assets, DailyNoteTemplate.Declares(global)));
         }
 
         return Plan(graph, notes, candidates, skipped);
@@ -617,6 +626,12 @@ internal static class LogseqImport
             }
         }
 
+        // Job 1181: the template for daily notes a declaring page under templates/ would be the second of; looked up
+        // once, only when such a page is planned.
+        Lazy<string?> firstTemplate = new Lazy<string?>(
+            () => DailyNoteTemplate.FirstDeclaring(notes, new HashSet<string>(StringComparer.OrdinalIgnoreCase)));
+        string? plannedTemplate = null;
+
         // Final names by the as-written key: an existing note's, a planned page's or a new parent's spelling.
         Dictionary<string, string> named = new(StringComparer.OrdinalIgnoreCase);
         List<LogseqPlannedNote> planned = [];
@@ -674,6 +689,17 @@ internal static class LogseqImport
             {
                 skipped.Add(new LogseqSkip(LogseqSkipKind.InvalidName, candidate.Rel, candidate.Key, NameTooLong));
                 continue;
+            }
+
+            if (candidate.Declares && DailyNoteTemplate.TemplateTitle(name) is { } templateTitle)
+            {
+                if ((plannedTemplate ?? firstTemplate.Value) is { } first)
+                {
+                    skipped.Add(new LogseqSkip(LogseqSkipKind.SecondDailyTemplate, candidate.Rel, candidate.Key, first));
+                    continue;
+                }
+
+                plannedTemplate = templateTitle;
             }
 
             named[candidate.Key] = name;
@@ -909,8 +935,9 @@ internal static class LogseqImport
     // One page or journal file that may become a note.
     private sealed class Candidate
     {
-        public Candidate(string rel, string source, bool journal, string[] segments, IReadOnlyList<string> assets)
+        public Candidate(string rel, string source, bool journal, string[] segments, IReadOnlyList<string> assets, bool declares)
         {
+            Declares = declares;
             Rel = rel;
             Source = source;
             Journal = journal;
@@ -927,6 +954,9 @@ internal static class LogseqImport
         public string[] Segments { get; }
 
         public IReadOnlyList<string> Assets { get; }
+
+        /// <summary>Job 1181: the page's text declares a template for daily notes.</summary>
+        public bool Declares { get; }
 
         public string Key => string.Join('/', Segments);
     }
