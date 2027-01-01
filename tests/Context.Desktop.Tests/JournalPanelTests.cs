@@ -408,6 +408,7 @@ public sealed class JournalPanelTests : IDisposable
         Assert.True(final);
         if (refuseOriginalName)
         {
+            LayoutSnapshot.WaitSaved(cut);
             string kept = Assert.Single(Directory.GetFiles(data.Root, ".*.tmp"));
             string status = cut.Find(".main-status.red").TextContent;
             Assert.Contains("Recovery is incomplete", status);
@@ -536,6 +537,7 @@ public sealed class JournalPanelTests : IDisposable
         if (refused == "history directory")
         {
             string fallback = Assert.Single(paths, file => File.ReadAllBytes(file).SequenceEqual("owner:: Earlier"u8.ToArray()));
+            LayoutSnapshot.WaitSaved(cut);
             Assert.Equal(Path.GetFileName(fallback), Path.GetFileName(Assert.Single(Directory.GetFiles(data.Root, ".*.tmp"))));
         }
         else

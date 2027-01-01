@@ -552,6 +552,8 @@ public sealed class SettingsPanelTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         void Clean()
         {
+            // Opening or closing the page saves the layout in the background, through a temp file.
+            LayoutSnapshot.WaitSaved(cut);
             Assert.DoesNotContain(Marker, cut.Markup, StringComparison.Ordinal);
             foreach (string path in Directory.EnumerateFiles(data.Root, "*", SearchOption.AllDirectories))
             {
