@@ -67,7 +67,9 @@ Every factory agent reads this file before working on Context. Keep it short and
 - **Test command:** `dotnet test`
 - **Run:** `dotnet run --project src/Context -- help` (command line; any `Cli` command after `--`),
   `dotnet run --project src/Context.Desktop -f net10.0` (desktop window; on Windows
-  `-f net10.0-windows10.0.19041.0` for the Windows build with its own title bar)
+  `-f net10.0-windows10.0.19041.0` for the Windows build with its own title bar).
+  To check a change by eye, start the app only on a throwaway folder: set `CONTEXT_DESKTOP_HOME` to a new folder (see
+  `docs/testing.md`).
 - **Style:**
   - `Cli` writes plain text through injected `TextWriter`s (stdout, stderr) and mentions no `Console.` (checked by
     `CliTests`); only `Program.cs` names `Console`. The desktop shows text through Blazor components only.
