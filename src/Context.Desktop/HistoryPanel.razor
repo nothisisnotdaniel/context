@@ -2,8 +2,9 @@
 @using System.Globalization
 @* The kept versions of the open note (DesktopState.History), newest first, in local time. Choosing one reads it
    (DesktopState.ReadVersion, one key-store call for a sealed version) and shows its line diff to the saved text
-   (TextDiff): removed lines red with "-", added lines accent with "+", unchanged lines grey. A protected version's row
-   says so, with its name. Restoring and changing a protection only ask the parent (OnRestore, OnProtect, OnUnprotect);
+   (TextDiff) under a heading that says what is compared: removed lines red with "-", added lines accent with "+",
+   unchanged lines grey. Inside a changed line the changed words (WordDiff) are crossed out (del) or underlined (ins);
+   lines too long or too different for that have no marks. A protected version's row says so, with its name. Restoring and changing a protection only ask the parent (OnRestore, OnProtect, OnUnprotect);
    this panel reads only, and reloads its list whenever the state changes. While the graph's answer to thinning by age
    is Not now (job 1092), Thin out by age… asks the parent for the preview of the whole graph (OnThin). *@
 
@@ -69,17 +70,42 @@
             }
             else
             {
+                string heading = $"Changes from {TimeText(shown.SavedUtc, State.Zone)} to the saved text";
+                <p class="diff-heading">@heading</p>
                 @if (diff.TooDifferent)
                 {
                     <p class="grey too-different" role="status">Too many changes to show.</p>
                 }
                 else
                 {
-                    <ol class="diff-lines" tabindex="0" aria-label="Changes from @TimeText(shown.SavedUtc, State.Zone) to the saved text">
-                        @foreach (DiffLine line in diff.Lines)
+                    <ol class="diff-lines" tabindex="0" aria-label="@heading">
+                        @for (int i = 0; i < diff.Lines.Count; i++)
                         {
-                            string text = LineText(line);
-                            <li class="@LineClass(line)" title="@text">@text</li>
+                            DiffLine line = diff.Lines[i];
+                            string text = LinePrefix(line) + DesktopText.OneLine(line.Text);
+                            @if (words[i] is { } pieces)
+                            {
+                                <li class="@LineClass(line)" title="@text">@LinePrefix(line)@foreach (WordPiece piece in pieces)
+                                    {
+                                        string part = DesktopText.OneLine(piece.Text);
+                                        @if (!piece.Changed)
+                                        {
+                                            @part
+                                        }
+                                        else if (line.Kind == DiffKind.Removed)
+                                        {
+                                            <del class="diff-word">@part</del>
+                                        }
+                                        else
+                                        {
+                                            <ins class="diff-word">@part</ins>
+                                        }
+                                    }</li>
+                            }
+                            else
+                            {
+                                <li class="@LineClass(line)" title="@text">@text</li>
+                            }
                         }
                     </ol>
                 }
@@ -93,6 +119,9 @@
     private HistoryView? view;
     private NoteVersion? selected;
     private TextDiffResult? diff;
+
+    // The word marks of diff's lines, one entry per line; set together with diff.
+    private IReadOnlyList<IReadOnlyList<WordPiece>?> words = [];
     private string? selectedText;
     private bool versionUnreadable;
     private string? loaded;
@@ -175,16 +204,12 @@
         StateHasChanged();
     }
 
-    private static string LineText(DiffLine line)
+    private static string LinePrefix(DiffLine line) => line.Kind switch
     {
-        string prefix = line.Kind switch
-        {
-            DiffKind.Removed => "- ",
-            DiffKind.Added => "+ ",
-            _ => "  ",
-        };
-        return prefix + DesktopText.OneLine(line.Text);
-    }
+        DiffKind.Removed => "- ",
+        DiffKind.Added => "+ ",
+        _ => "  ",
+    };
 
     private static string LineClass(DiffLine line) => line.Kind switch
     {
@@ -320,10 +345,15 @@
     // The version's text is read once; a new saved text only makes the diff again.
     private async Task ShowDiff(int mine, string text, string current)
     {
-        TextDiffResult result = await Task.Run(() => TextDiff.Lines(text, current));
+        (TextDiffResult result, IReadOnlyList<IReadOnlyList<WordPiece>?> marks) = await Task.Run(() =>
+        {
+            TextDiffResult lines = TextDiff.Lines(text, current);
+            return (lines, WordDiff.Pieces(lines.Lines));
+        });
         if (mine == choice)
         {
             diff = result;
+            words = marks;
         }
     }
 }
