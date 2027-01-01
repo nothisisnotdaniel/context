@@ -55,13 +55,16 @@ Read this before you add a test class or a test helper, or a test that waits on 
 
 ## Looking at the real app without your own data
 
-`CONTEXT_DESKTOP_HOME=<folder>` starts the desktop app on that folder (job 1173, `DesktopHome`). Everything outside it is
-off (keys, licences, Outlook, Verdict, system-wide shortcuts, notifications, updates, other graphs; `OutsideParts`) and
-the title is `Context (test folder)`. A calendar link or page titles in the folder's own settings still use the network,
-without cookies or sign-ins. A folder that can't be used, or an empty value, gives a message and exit code 1.
+`CONTEXT_DESKTOP_HOME=<folder>` starts the desktop app on that folder (job 1173, `DesktopHome`). Keys, licences,
+Outlook, Verdict, system-wide shortcuts, notifications, updates and other graphs are off (`OutsideParts`) and the title
+is `Context (test folder)`. Not everything outside the folder is off: file dialogs, the clipboard and opening links or
+files still work on a click, and git, backup and screenshot folders or a calendar link named in the test folder's settings
+are used. That link and page titles use the network, without cookies or sign-ins. A folder that can't be used, or an
+empty value, gives a message and exit code 1.
 
 - Always give it a new folder from `mktemp -d`, with made-up notes: never a copy of your own folder and never a link.
-- Start it and keep its pid. `settings.json` picks the theme (`light`, `dark`, `preset:dim-cream`):
+- Run `dotnet build` first: a build from before job 1173 ignores the variable and opens your own folder.
+- From the repository root, start it and keep its pid. `settings.json` picks the theme (`light`, `dark`, `preset:dim-cream`):
 
   ```sh
   folder=$(mktemp -d)
@@ -72,6 +75,21 @@ without cookies or sign-ins. A folder that can't be used, or an empty value, giv
   ```
 
 - `lsof -p $pid` must list nothing in your own Context, Verdict or SuitePro folder; if it does, quit at once.
-- Take the picture of that window only (`screencapture -x -l <window id>`), then quit only that copy: `kill $pid`.
-  macOS refuses it (`could not create image from window`) until the terminal may record the screen; only you grant that.
+- Wait until the window is there with the title `Context (test folder)`. If it says just `Context`, quit at once.
+- Get the id of that copy's window. It prints nothing while there is no window; take no picture with an empty id:
+
+  ```sh
+  window=$(swift - "$pid" <<'SWIFT'
+  import CoreGraphics
+  let pid = Int(CommandLine.arguments[1])!
+  let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  let own = all.first { $0[kCGWindowOwnerPID as String] as? Int == pid && $0[kCGWindowLayer as String] as? Int == 0 }
+  if let id = own?[kCGWindowNumber as String] as? Int { print(id) }
+  SWIFT
+  )
+  ```
+
+- Take the picture of that window only (`screencapture -x -l "$window" picture.png`), then quit only that copy:
+  `kill $pid`. macOS refuses the picture (`could not create image from window`) until the terminal may record the screen;
+  only you grant that.
 - Take a new folder for each picture: a copy ended this way shows the crash hint at its next start.

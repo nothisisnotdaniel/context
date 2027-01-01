@@ -118,7 +118,8 @@ public sealed class DesktopHomeTests : IDisposable
 
             foreach (string file in written)
             {
-                Assert.Equal((file, UnixFileMode.UserRead | UnixFileMode.UserWrite), (file, File.GetUnixFileMode(Path.Combine(home.Folder, file))));
+                UnixFileMode mode = File.GetUnixFileMode(Path.Combine(home.Folder, file));
+                Assert.Equal((file, UnixFileMode.UserRead | UnixFileMode.UserWrite), (file, mode));
             }
         }
 
@@ -263,6 +264,18 @@ public sealed class DesktopHomeTests : IDisposable
     public void MacSecondNames_AreRefused(string prefix)
     {
         if (OperatingSystem.IsMacOS())
+        {
+            AssertRefused(prefix + normal, DesktopHome.UnresolvableText);
+        }
+    }
+
+    // AC-6: Windows' network and device paths name a folder a second time without a link, the NT form too.
+    [Theory]
+    [InlineData(@"\\?\")]
+    [InlineData(@"\??\")]
+    public void WindowsSecondNames_AreRefused(string prefix)
+    {
+        if (OperatingSystem.IsWindows())
         {
             AssertRefused(prefix + normal, DesktopHome.UnresolvableText);
         }

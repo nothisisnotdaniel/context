@@ -15,7 +15,7 @@ internal sealed class DesktopHome
         VariableName + " is set but empty. Give it the full path of a new folder, or unset it to start Context as usual.";
 
     public const string RelativeText = VariableName + " needs the full path of a folder.";
-    public const string UnresolvableText = VariableName + " names a path Context can't resolve. Use a new, empty folder.";
+    public const string UnresolvableText = VariableName + " names a path Context can't use. Use a new, empty folder.";
     public const string OwnFolderText =
         VariableName + " names your own Context folder, or a folder inside or around it. Use a new, empty folder.";
 
@@ -110,12 +110,12 @@ internal sealed class DesktopHome
     }
 
     // Paths that can name the user's own folder a second time without a link, so comparing paths would miss it: the
-    // macOS data volume and file number paths, and Windows network shares and device paths.
+    // macOS data volume and file number paths, and Windows network shares and device paths (\\ and the NT form \??\).
     private static bool HasSecondName(string real)
     {
         if (OperatingSystem.IsWindows())
         {
-            return real.StartsWith(@"\\", StringComparison.Ordinal);
+            return real.StartsWith(@"\\", StringComparison.Ordinal) || real.StartsWith(@"\?", StringComparison.Ordinal);
         }
 
         string inside = real + "/";
