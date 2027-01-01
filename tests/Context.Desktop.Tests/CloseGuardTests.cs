@@ -274,5 +274,94 @@ public sealed class CloseGuardTests
         Assert.Equal(1, Volatile.Read(ref closes));
     }
 
+    // 1167 AC-1, AC-6: while the question (or the red line after a save that threw) is still being shown, closing again
+    // saves and reports a second time, so the close right after Cancel is never ignored.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Closing_CallbackNotCompleted_NextCloseReportsAgain(bool saveThrows)
+    {
+        TaskCompletionSource[] entered =
+        [
+            new(TaskCreationOptions.RunContinuationsAsynchronously),
+            new(TaskCreationOptions.RunContinuationsAsynchronously),
+        ];
+        TaskCompletionSource release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int saves = 0;
+        int reports = 0;
+        int others = 0;
+        Task Report()
+        {
+            entered[Interlocked.Increment(ref reports) - 1].TrySetResult();
+            return release.Task;
+        }
+
+        Task Other()
+        {
+            Interlocked.Increment(ref others);
+            return Task.CompletedTask;
+        }
+
+        CloseGuard guard = new CloseGuard(() => Interlocked.Increment(ref closes));
+        guard.Attach(
+            () => true,
+            () =>
+            {
+                Interlocked.Increment(ref saves);
+                return saveThrows
+                    ? Task.FromException<bool>(new InvalidOperationException("page gone"))
+                    : Task.FromResult(false);
+            },
+            saveThrows ? Other : Report,
+            saveThrows ? Report : Other);
+        try
+        {
+            Assert.True(guard.Closing());
+            await entered[0].Task.WaitAsync(Wait);
+
+            Assert.True(guard.Closing());
+            await entered[1].Task.WaitAsync(Wait);
+
+            Assert.Equal((2, 2, 0, 0), (saves, reports, others, closes));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    // 1167 AC-6: while a save runs, and after it succeeded (the window's own closing event included), closing again
+    // starts no second save or question, and the window closes once.
+    [Fact]
+    public async Task Closing_WhileSavingAndAfterSuccess_OneSaveNoQuestionClosesOnce()
+    {
+        TaskCompletionSource<bool> save = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int saves = 0;
+        int reports = 0;
+        Task Report()
+        {
+            Interlocked.Increment(ref reports);
+            return Task.CompletedTask;
+        }
+
+        CloseGuard? guard = null;
+        guard = new CloseGuard(() =>
+        {
+            Interlocked.Increment(ref closes);
+            cancelled.TrySetResult(guard!.Closing());
+        });
+        guard.Attach(() => true, () => { Interlocked.Increment(ref saves); return save.Task; }, Report, Report);
+
+        Assert.True(guard.Closing());
+        Assert.True(guard.Closing());
+        Assert.Equal((1, 0, 0), (saves, reports, closes));
+        save.SetResult(true);
+
+        Assert.False(await cancelled.Task.WaitAsync(Wait));
+        Assert.False(guard.Closing());
+        Assert.Equal((1, 0, 1), (saves, reports, closes));
+    }
+
     private static Task NoFail() => Task.CompletedTask;
 }

@@ -41,3 +41,14 @@ Read this before you add a test class or a test helper, or a test that waits on 
     `LayoutSnapshot.Take`: the page change saves the layout in the background, through a temp file next to
     `settings.json` (job 1165). The wait comes before the first read, the "before" snapshot included: a save that ends
     between two reads changes the second one.
+    So a test that compares files waits for every background write that could still run, before both snapshots (job
+    1167): `OutlookSettled()` first when it reads Outlook (each read ends with a refresh that syncs `context.db`), then
+    `ReloadsSettled()`, `WaitForRecentWrites()` after opening a note, and the saved layout. A snapshot that holds
+    `context.db` is taken with `SnapshotUnderIndexGate`, or with `LayoutSnapshot.TakeUnderIndexGate` when it leaves the
+    saved layout out; wait for the layout before the gate is taken, never inside it. A save that renders nothing when
+    it ends (the sidebars) is polled on disk with a bounded `SpinWait.SpinUntil`, as in `FocusModeTests`.
+    **Speed tests count work, not time** (job 1167): a test that proves that hostile input stays cheap counts the steps
+    the code took and compares them with a number written in the test, as
+    `CalendarStoreTests.Day_HostileRules_FastAndReadable` does with `RecurrenceBudget.Used`; a busy machine then changes
+    nothing. The existing `ScaledTiming` checks ([docs/release.md](release.md), Tests under load) are the exception that
+    stays.

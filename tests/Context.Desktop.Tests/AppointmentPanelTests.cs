@@ -547,7 +547,7 @@ public sealed class AppointmentPanelTests : IDisposable
         IRenderedComponent<Main> cut = await BudgetPage();
         // Opening the page saves the layout: only when that is done do two snapshots show what the steps between write.
         LayoutSnapshot.WaitSaved(cut);
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, ".desktop");
+        SortedDictionary<string, string> before = data.SnapshotUnderIndexGate(syncFirst: true, ".desktop");
 
         await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
         await WaitForTitleField(cut);
@@ -564,7 +564,7 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.Equal("Create note", cut.Find(".create-note-entry button.create-note-confirm").TextContent);
         Assert.Equal("Cancel", cut.Find(".create-note-entry button.create-note-cancel").TextContent);
         Assert.True(await Before(cut, CreateLink, ".appointment-page .create-note-entry"));
-        Assert.Equal(before, FileSnapshot.Take(data.Root, ".desktop"));
+        Assert.Equal(before, data.SnapshotUnderIndexGate(syncFirst: false, ".desktop"));
 
         await Click(cut, () => cut.Find(".create-note-entry button.create-note-confirm"));
 
@@ -665,7 +665,7 @@ public sealed class AppointmentPanelTests : IDisposable
         IRenderedComponent<Main> cut = await BudgetPage();
         // Opening the page saves the layout: only when that is done do two snapshots show what the steps between write.
         LayoutSnapshot.WaitSaved(cut);
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, ".desktop");
+        SortedDictionary<string, string> before = data.SnapshotUnderIndexGate(syncFirst: true, ".desktop");
         await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
         await WaitForTitleField(cut);
         await TypeTitle(cut, "Typed", how == "Escape" ? "Escape" : null);
@@ -676,7 +676,7 @@ public sealed class AppointmentPanelTests : IDisposable
 
         await WaitForLinkFocus(cut);
         Assert.Single(cut.FindAll(".appointment-page"));
-        Assert.Equal(before, FileSnapshot.Take(data.Root, ".desktop"));
+        Assert.Equal(before, data.SnapshotUnderIndexGate(syncFirst: false, ".desktop"));
     }
 
     // 395 AC-3, 397 AC-3: a sibling under Meetings/Budget (any case, the dated meeting note too), an invalid title or a
@@ -696,7 +696,7 @@ public sealed class AppointmentPanelTests : IDisposable
         await WaitForTitleField(cut);
         // Opening the page saves the layout: only when that is done do two snapshots show what the steps between write.
         LayoutSnapshot.WaitSaved(cut);
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, ".desktop");
+        SortedDictionary<string, string> before = data.SnapshotUnderIndexGate(syncFirst: true, ".desktop");
 
         await TypeTitle(cut, title, "Enter");
 
@@ -706,7 +706,7 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.Equal(text ?? NoteStore.ValidateTitle(title), line.TextContent);
         Assert.Equal(title, cut.Find(TitleField).GetAttribute("value"));
         Assert.Single(cut.FindAll(".appointment-page"));
-        Assert.Equal(before, FileSnapshot.Take(data.Root, ".desktop"));
+        Assert.Equal(before, data.SnapshotUnderIndexGate(syncFirst: false, ".desktop"));
     }
 
     // 395 AC-3: with a dirty editor whose save fails, the note is made and the discard question asks, as for the notes

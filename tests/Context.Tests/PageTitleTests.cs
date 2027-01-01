@@ -13,6 +13,10 @@ public sealed class PageTitleTests
 
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
 
+    // The fetch limit of the loopback listener tests, longer than Wait: on a busy machine the app's 3 s ran out first,
+    // which ended the fetch before it connected, or gave the expected null for the wrong reason (job 1167).
+    private static readonly TimeSpan FetchLimit = TimeSpan.FromSeconds(30);
+
     // One GET of the URL, no Cookie or Authorization header, and the first title, cleaned.
     [Fact]
     public async Task Ok_OneGetWithoutCookies_FirstTitle()
@@ -247,7 +251,7 @@ public sealed class PageTitleTests
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
             using SocketsHttpHandler handler = PageTitleFetcher.CreateHandler();
 
-            string? title = await new PageTitleFetcher(handler, TimeSpan.FromSeconds(3))
+            string? title = await new PageTitleFetcher(handler, FetchLimit)
                 .FetchAsync("http://" + host + ":" + port + "/", CancellationToken.None)
                 .WaitAsync(Wait);
 
@@ -276,7 +280,7 @@ public sealed class PageTitleTests
             using SocketsHttpHandler handler =
                 PageTitleFetcher.CreateHandler(ep => ep.Port != firstPort && TitleAddress.IsRefused(ep.Address));
 
-            string? title = await new PageTitleFetcher(handler, TimeSpan.FromSeconds(3))
+            string? title = await new PageTitleFetcher(handler, FetchLimit)
                 .FetchAsync("http://127.0.0.1:" + firstPort + "/", CancellationToken.None)
                 .WaitAsync(Wait);
 
@@ -306,11 +310,19 @@ public sealed class PageTitleTests
             Task<int> served = ServeRedirect(first, "http://127.0.0.1:" + targetPort + "/");
             using SocketsHttpHandler handler = PageTitleFetcher.CreateHandler(_ => false);
 
-            Task<string?> fetch = new PageTitleFetcher(handler, TimeSpan.FromSeconds(3))
+            Task<string?> fetch = new PageTitleFetcher(handler, FetchLimit)
                 .FetchAsync("http://127.0.0.1:" + firstPort + "/", CancellationToken.None);
-            using (TcpClient reached = await target.AcceptTcpClientAsync().WaitAsync(Wait))
+            Task<TcpClient> accept = target.AcceptTcpClientAsync();
+            // The target never answers, so a fetch that ends first has failed before it got there.
+            Assert.True(
+                await Task.WhenAny(accept, fetch).WaitAsync(Wait) == accept,
+                "The fetch ended before the redirect target got a connection.");
+            using (TcpClient reached = await accept)
             {
                 Assert.True(reached.Connected);
+                // The handler connects again when a server closes without an answer. Stopped first, the target refuses
+                // that; else the new connection would wait unanswered in the backlog until the fetch's limit (job 1167).
+                target.Stop();
             }
 
             Assert.Null(await fetch.WaitAsync(Wait));

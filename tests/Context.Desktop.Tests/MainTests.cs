@@ -1335,6 +1335,7 @@ public sealed class MainTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
         js.EditUnsavable("# Plan\n\nUnsaved\n");
+        data.WaitForRecentWrites();
         SortedDictionary<string, string> before = LayoutSnapshot.Take(cut, data.Root, "context.db");
 
         await StaleClick.ClickAsync(cut, "button.settings-open");
@@ -1407,14 +1408,14 @@ public sealed class MainTests : IDisposable
         }
 
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        SortedDictionary<string, string> before = LayoutSnapshot.Take(cut, data.Root);
+        SortedDictionary<string, string> before = LayoutSnapshot.TakeUnderIndexGate(cut, data, syncFirst: true);
         int requests = data.Http.Requests;
 
         await StaleClick.ClickAsync(cut, "button.settings-open");
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal), Wait);
         await StaleClick.ClickAsync(cut, ".settings-panel button.close");
 
-        Assert.Equal(before, LayoutSnapshot.Take(cut, data.Root));
+        Assert.Equal(before, LayoutSnapshot.TakeUnderIndexGate(cut, data, syncFirst: false));
         Assert.Equal(requests, data.Http.Requests);
         Assert.Equal(0, data.Keys.Agrees);
     }

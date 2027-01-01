@@ -366,7 +366,8 @@ public sealed class BackForwardTests : IDisposable
         await OpenNote(cut, js, "B");
         await OpenNote(cut, js, "C");
         await data.State!.ReloadsSettled().WaitAsync(Wait);
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, RecentNotesStore.FileName);
+        LayoutSnapshot.WaitSaved(cut);
+        SortedDictionary<string, string> before = data.SnapshotUnderIndexGate(syncFirst: true, RecentNotesStore.FileName);
 
         await Step(cut, js, "button.note-back", "B");
         await Step(cut, js, "button.note-back", "A");
@@ -376,7 +377,8 @@ public sealed class BackForwardTests : IDisposable
         WaitForNote(cut, js, mounts, "C");
         await data.State!.ReloadsSettled().WaitAsync(Wait);
 
-        Assert.Equal(before, FileSnapshot.Take(data.Root, RecentNotesStore.FileName));
+        LayoutSnapshot.WaitSaved(cut);
+        Assert.Equal(before, data.SnapshotUnderIndexGate(syncFirst: false, RecentNotesStore.FileName));
     }
 
     private void WriteNotes(params string[] names)

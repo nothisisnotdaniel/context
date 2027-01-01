@@ -38,8 +38,9 @@ Window close: `Program`'s
 closing handler asks the singleton `CloseGuard` (wired by `Main` through `Attach`/`Detach`, `HasUnsaved` read
 without the dispatcher): with unsaved changes it cancels the close, saves first asynchronously and closes once
 through the window thread (`PhotinoWindow.Invoke`), or shows `Discard changes to <name>?` (Discard closes, Cancel
-keeps the window). When that save throws (job 616, for example the page's `getMarkdown` call fails), the guard
-calls `Attach`'s fourth callback: `Main.ShowCloseSaveFailed` has the editor show the fixed red
+keeps the window). A close while the save runs starts nothing; once the save has failed, the next close saves and asks
+again, even right after Cancel (job 1167). When that save throws (job 616, for example the page's `getMarkdown` call
+fails), the guard calls `Attach`'s fourth callback: `Main.ShowCloseSaveFailed` has the editor show the fixed red
 `Can't save <name>. The window stays open.` (`DesktopActions.CloseSaveFailedText`, never the exception's message) in
 place of its `Saving…`; the window stays open and the next close tries again.
 `DesktopActions.SaveNote(opened, text, auto)`: an auto save keeps a history version only when the note has none or

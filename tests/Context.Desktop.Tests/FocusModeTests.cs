@@ -250,11 +250,18 @@ public sealed class FocusModeTests : IDisposable
         IRenderedComponent<Main> cut = await OpenPlan(new EditorJs(data.Bunit));
         await StaleClick.ClickAsync(cut, "button.right-toggle");
         cut.WaitForAssertion(() => Assert.Contains("right-collapsed", cut.Find(".layout").ClassName), Wait);
+        // The click saves the sidebars in the background and nothing renders after it, so poll the file itself: the
+        // save moves the finished file into place, so the new value means it is on disk (job 1167).
+        Assert.True(
+            SpinWait.SpinUntil(() => new SettingsStore(data.Root).ReadSidebars().RightCollapsed, Wait),
+            "The collapsed right sidebar was not saved in time.");
+        LayoutSnapshot.WaitSaved(cut);
+        data.WaitForRecentWrites();
         await data.State!.ReloadsSettled().WaitAsync(Wait);
         string layoutBefore = cut.Find(".layout").ClassName!;
         string[] resizersBefore = Resizers(cut);
         string[] childrenBefore = cut.Find(".layout").Children.Select(c => c.ClassName ?? string.Empty).ToArray();
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        SortedDictionary<string, string> before = data.SnapshotUnderIndexGate(syncFirst: true);
         Assert.True(File.Exists(Path.Combine(data.Root, SettingsStore.FileName)));
 
         await RunPalette(cut, "/focus");
@@ -270,7 +277,7 @@ public sealed class FocusModeTests : IDisposable
         Assert.False(cut.Find("aside.todos-region").HasAttribute("hidden"));
         Assert.False(cut.Find("nav.activity-strip").HasAttribute("hidden"));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".links-panel")), Wait);
-        Assert.Equal(before, FileSnapshot.Take(data.Root));
+        Assert.Equal(before, data.SnapshotUnderIndexGate(syncFirst: false));
     }
 
     // AC-7: /focus with no note open, or with a page shown, changes nothing and shows the red hint.
