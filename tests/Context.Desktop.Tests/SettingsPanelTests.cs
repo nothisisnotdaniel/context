@@ -1167,6 +1167,8 @@ public sealed class SettingsPanelTests : IDisposable
     {
         data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"dark\"}}");
         IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        // The open Settings page is saved as the layout in the background (job 1156).
+        LayoutSnapshot.WaitSaved(cut);
         byte[] before = File.ReadAllBytes(SettingsPath);
         int builds = data.State!.Builds;
 

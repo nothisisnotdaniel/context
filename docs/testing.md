@@ -36,6 +36,8 @@ Read this before you add a test class or a test helper, or a test that waits on 
     A test that opens a note and then compares folder snapshots first calls `DesktopFixture.WaitForRecentWrites()`,
     because opening a note writes `recent.json` on a pool thread. It then takes both snapshots with
     `SnapshotUnderIndexGate` (`syncFirst: true` before, `syncFirst: false` after; job 1064).
-    A test that renders `Main`, opens or closes a page and then looks at the files of the data folder first calls
-    `LayoutSnapshot.WaitSaved(cut)`, or takes its snapshots with `LayoutSnapshot.Take`: the page change saves the layout
-    in the background, through a temp file next to `settings.json` (job 1165).
+    A test that renders `Main`, opens or closes a page and then looks at the files of the data folder, or compares the
+    bytes of `settings.json`, first calls `LayoutSnapshot.WaitSaved(cut)`, or takes its snapshots with
+    `LayoutSnapshot.Take`: the page change saves the layout in the background, through a temp file next to
+    `settings.json` (job 1165). The wait comes before the first read, the "before" snapshot included: a save that ends
+    between two reads changes the second one.

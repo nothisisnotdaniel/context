@@ -317,6 +317,8 @@ public sealed class MailDigestPanelTests : IDisposable
         data.Outlook.Mails.Add(Mail("Please send it.\nOk?", "Budget"));
         data.Outlook.Mails.Add(Mail(string.Empty, "Planning", messageClass: "IPM.Schedule.Meeting.Request"));
         IRenderedComponent<Main> cut = await Open();
+        // The open page is saved as the layout in the background (job 1156).
+        LayoutSnapshot.WaitSaved(cut);
         // While a reload runs, context.db can be in use, and reading it then fails.
         await data.State!.ReloadsSettled().WaitAsync(Wait);
         SortedDictionary<string, byte[]> before = Files();
