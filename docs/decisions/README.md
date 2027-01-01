@@ -34,3 +34,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [757](757-requests-answered-in-either-app.md) | Decision requests can be answered in Verdict or Context, with one shared identity | accepted | #687 |
 | [758](758-verdict-page-always-visible-inactive-until-setup.md) | The Verdict page is always visible, but nothing starts before setup | accepted | #687 |
 | [759](759-verdict-keys-stay-in-verdict-folder.md) | Verdict keys, contacts and relay settings stay in Verdict's folder | accepted | #687 |
+| [760](760-desktop-test-folder.md) | CONTEXT_DESKTOP_HOME starts the desktop app on a separate folder, cut off from the user's keys and other apps | accepted | #568 |
