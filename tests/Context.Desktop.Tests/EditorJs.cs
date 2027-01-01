@@ -237,7 +237,13 @@ internal sealed class EditorJs
     }
 
     /// <summary>A held <c>ContextEditor.headings</c> plan.</summary>
-    internal sealed class HeldHeadings() : HeldCall<string>("ContextEditor.headings");
+    internal sealed class HeldHeadings : HeldCall<string>
+    {
+        public HeldHeadings()
+            : base("ContextEditor.headings")
+        {
+        }
+    }
 
     /// <summary>
     /// Job 1174: holds every later <c>ContextEditor.setAttributes</c> call until the returned plan's <c>SetResult</c>,
@@ -268,12 +274,16 @@ internal sealed class EditorJs
     /// <see cref="BunitContext.DefaultWaitTimeout"/> (1 s), which a loaded machine can reach before the test answers
     /// (job 537: <c>OutlinePanelTests.Main_StaleReportFromOldEditor_Ignored</c>).
     /// </summary>
-    internal class HeldCall<T>(string identifier) : JSRuntimeInvocationHandlerBase<T>(
-        i => i.Identifier == identifier, isCatchAllHandler: false)
+    internal class HeldCall<T> : JSRuntimeInvocationHandlerBase<T>
     {
         private readonly TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private readonly TaskCompletionSource<T> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public HeldCall(string identifier)
+            : base(i => i.Identifier == identifier, isCatchAllHandler: false)
+        {
+        }
 
         /// <summary>Completes once a call came in.</summary>
         public Task Asked => asked.Task;
