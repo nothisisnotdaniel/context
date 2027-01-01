@@ -68,9 +68,29 @@ public sealed class GraphStartTests : IDisposable
 
         Assert.Equal(("work", work), (opened?.Name, opened?.Root));
         Assert.Empty(prompt.Asked);
-        Assert.Equal("Context · work", GraphStart.Title(opened!.Name!));
-        Assert.Equal("Context", GraphStart.Title("default"));
-        Assert.Equal("Context", GraphStart.Title("DEFAULT"));
+        Assert.Equal("Context · work", GraphStart.Title(opened!.Name!, testStart: false));
+        Assert.Equal("Context", GraphStart.Title("default", testStart: false));
+        Assert.Equal("Context", GraphStart.Title("DEFAULT", testStart: false));
+    }
+
+    // 1173 AC-8, AC-9: in a test start the saved graph isn't opened or asked about, and the title never changes.
+    [Fact]
+    public void TestStart_OpensOnlyDefault_TitleSaysTestFolder()
+    {
+        (_, string work) = SavedWork();
+        byte[] before = File.ReadAllBytes(FilePath);
+        FakeGraphPrompt prompt = new FakeGraphPrompt(GraphPromptChoice.Quit);
+
+        GraphResolution? opened = new GraphStart(new GraphRegistry(app) { OnlyDefault = true }).Resolve(prompt);
+        Directory.Delete(work);
+        GraphResolution? without = new GraphStart(new GraphRegistry(app) { OnlyDefault = true }).Resolve(prompt);
+
+        Assert.Equal(("default", app), (opened?.Name, opened?.Root));
+        Assert.Equal(("default", app), (without?.Name, without?.Root));
+        Assert.Empty(prompt.Asked);
+        Assert.Equal(before, File.ReadAllBytes(FilePath));
+        Assert.Equal("Context (test folder)", GraphStart.Title("default", testStart: true));
+        Assert.Equal("Context (test folder)", GraphStart.Title("work", testStart: true));
     }
 
     // AC-12: a saved graph that fails its checks asks; Open default saves default and starts on it.
@@ -87,7 +107,7 @@ public sealed class GraphStartTests : IDisposable
         Assert.Equal(("default", app), (opened?.Name, opened?.Root));
         Assert.Equal("default", registry.Read().Saved);
         Assert.Equal(["work"], registry.Read().Graphs.Select(g => g.Name).ToArray());
-        Assert.Equal("Context", GraphStart.Title(opened!.Name!));
+        Assert.Equal("Context", GraphStart.Title(opened!.Name!, testStart: false));
     }
 
     // AC-12: Quit exits with nothing written.

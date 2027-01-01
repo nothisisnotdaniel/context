@@ -1462,6 +1462,14 @@ public sealed class DesktopSourceTests
                 text = text.Replace(CrashLogDelete, string.Empty, StringComparison.Ordinal);
             }
 
+            // 1173: a test start tries writing in its folder with a new file of its own and deletes exactly that file.
+            if (file == "src/Context.Desktop/DesktopHome.cs")
+            {
+                const string Call = "File.Delete(probe);";
+                Assert.Single(Regex.Matches(text, Regex.Escape(Call)));
+                text = text.Replace(Call, string.Empty, StringComparison.Ordinal);
+            }
+
             // 663: the window icon moves its own new temp file over <app>/.desktop/app-icon.* and deletes the temp
             // file when the move failed; nothing else (see Sources_WindowIconWritesOnlyUnderDesktop_AndNothingWritesToAssets).
             if (file == RealWindowIconFile)
@@ -1555,7 +1563,7 @@ public sealed class DesktopSourceTests
         Assert.Equal(2, Regex.Matches(program, @"SetTitle\(GraphStart\.Title\(").Count);
         Assert.Equal(2, Regex.Matches(program, @"SetTitle\(").Count);
         Assert.Contains("new OpenRequestWatcher(appFolder)", program, StringComparison.Ordinal);
-        Assert.Contains("DesktopStartup.Begin(NoteStore.DefaultFolder(),", program, StringComparison.Ordinal);
+        Assert.Contains("DesktopStartup.Begin(appFolder,", program, StringComparison.Ordinal);
     }
 
     // AC-8: DesktopActions is named only by .razor files, Program.cs and StateComponent.cs, never by the state,
@@ -2413,7 +2421,20 @@ public sealed class DesktopSourceTests
     {
         string program = File.ReadAllText(Path.Combine(RepoFiles.Root(), ProgramFile)).ReplaceLineEndings("\n");
 
-        Assert.Matches(@"private static void Main\(string\[\] args\)\n    \{\n(?:        //[^\n]*\n)*        using RunningCopies copies = RunningCopies\.Enter\(Environment\.ProcessPath\);\n        VelopackApp\.Build\(\)\.SetAutoApplyOnStartup\(copies\.AloneAtStart && MacAppBundle\.CanReplaceRunning\(\)\)\.Run\(\);\n", program);
+        // 1173: before that only the start's folder is decided and a refusal ends the app; a test start has no hooks.
+        Assert.Matches(
+            @"private static int Main\(string\[\] args\)\n    \{\n(?:        //[^\n]*\n)*        DesktopHome home = DesktopHome\.Resolve\(\n"
+                + @"            Environment\.GetEnvironmentVariable\(DesktopHome\.VariableName\), NoteStore\.DefaultFolder\(\)\);\n"
+                + @"        if \(home\.Refusal is string refusal\)\n        \{\n"
+                + @"            if \(OperatingSystem\.IsWindows\(\)\)\n            \{\n                ParentConsole\.Attach\(\);\n            \}\n\n"
+                + @"            Console\.Error\.WriteLine\(refusal\);\n            return 1;\n        \}\n\n"
+                + @"(?:        //[^\n]*\n)*        string appFolder = home\.Folder;\n"
+                + @"        OutsideParts outside = new OutsideParts\(off: home\.IsTest\);\n\n"
+                + @"(?:        //[^\n]*\n)*        using RunningCopies copies = RunningCopies\.Enter\(Environment\.ProcessPath\);\n"
+                + @"        if \(!home\.IsTest\)\n        \{\n"
+                + @"            VelopackApp\.Build\(\)\.SetAutoApplyOnStartup\(copies\.AloneAtStart && MacAppBundle\.CanReplaceRunning\(\)\)\.Run\(\);\n"
+                + @"        \}\n",
+            program);
         Assert.Single(Regex.Matches(program, @"VelopackApp"));
         Assert.Contains(
             "new " + RealUpdateSource + "(StartupUpdate.IncludePrereleases(StartupUpdate.CurrentVersion))",
@@ -2447,7 +2468,7 @@ public sealed class DesktopSourceTests
         string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
         Assert.Equal(2, Regex.Matches(program, @"\bupdate\.Closing\b").Count);
         Assert.Matches(
-            @"\n        app\.Run\(\);\n        crashLog\.End\(\);\n        data\?\.Dispose\(\);\n\n(?:        //[^\n]*\n)*        update\.Closing\(\);\n    \}\n",
+            @"\n        app\.Run\(\);\n        crashLog\.End\(\);\n        data\?\.Dispose\(\);\n\n(?:        //[^\n]*\n)*        update\.Closing\(\);\n        return 0;\n    \}\n",
             program);
         // The session is marked clean before the updater can end or replace anything, on macOS too.
         Assert.Matches(
@@ -2486,7 +2507,7 @@ public sealed class DesktopSourceTests
         Assert.True(handOver >= 0);
         Assert.True(program.IndexOf("new StartupUpdate(", StringComparison.Ordinal) > handOver);
         Assert.Single(Regex.Matches(program, @"new UpdateLog\("));
-        Assert.Matches(@"new UpdateLog\(\s*NoteStore\.DefaultFolder\(\),", program);
+        Assert.Matches(@"new UpdateLog\(\s*appFolder,", program);
         Assert.Contains("builder.Services.AddSingleton(updateStatus);", program, StringComparison.Ordinal);
     }
 
@@ -2824,7 +2845,7 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(source, Regex.Escape(CrashLogDelete)));
 
         string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
-        Assert.Matches(@"VelopackApp\.Build\(\)[^\n]*\.Run\(\);\n\n(?:        //[^\n]*\n)*        CrashLog crashLog = new CrashLog\(", program);
+        Assert.Matches(@"VelopackApp\.Build\(\)[^\n]*\.Run\(\);\n        \}\n\n(?:        //[^\n]*\n)*        CrashLog crashLog = new CrashLog\(", program);
         Assert.Contains("AppDomain.CurrentDomain.UnhandledException +=", program, StringComparison.Ordinal);
         Assert.Contains("TaskScheduler.UnobservedTaskException +=", program, StringComparison.Ordinal);
         Assert.Contains("e.SetObserved();", program, StringComparison.Ordinal);
@@ -2934,7 +2955,7 @@ public sealed class DesktopSourceTests
             program);
         Assert.Contains("crashLog, OperatingSystem.IsWindows(), allowForeground);", program, StringComparison.Ordinal);
         Assert.DoesNotContain("BringToFront", program, StringComparison.Ordinal);
-        Assert.Matches(@"if \(start\.HandOver\)\n\s*\{\n\s*return;\n\s*\}", program);
+        Assert.Matches(@"if \(start\.HandOver\)\n\s*\{\n\s*return 0;\n\s*\}", program);
     }
 
     // 178 AC-11: the real notifier is named only by itself and Program.cs, which hands it to the actions.
@@ -2958,7 +2979,7 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(program, @"new " + RealNotifier + @"\("));
         Assert.Contains("new " + RealNotifier + "(notifyLog.Write);", program, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(program, @"new NotifyLog\("));
-        Assert.Single(Regex.Matches(program, @"new NotifyLog\(NoteStore\.DefaultFolder\(\),"));
+        Assert.Single(Regex.Matches(program, @"new NotifyLog\(appFolder,"));
         Assert.True(
             program.IndexOf("new " + RealNotifier + "(", StringComparison.Ordinal)
                 < program.IndexOf("GraphData StartData(", StringComparison.Ordinal));
@@ -3275,6 +3296,7 @@ public sealed class DesktopSourceTests
                 RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile, RealMacProStoreFile,
                 RealWindowsProStoreFile, JournalFile, RealDockIconFile, WindowFrameFile, RealWindowsFrontFile,
                 RegularFileFile, RealMacPdfFile, RealWindowsPdfFile, MacAppBundleFile, MacAppQuitFile,
+                "src/Context.Desktop/ParentConsole.cs",
             }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
 
@@ -3286,6 +3308,13 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             Regex.Matches(regular, @"\bextern\b").Count,
             Regex.Matches(regular, @"\[DllImport\(""libc"", EntryPoint = ""[\w$]+"", SetLastError = true\)\]\s*private static extern").Count);
+
+        // 1173: the refusal's terminal joins its parent's console and does nothing else.
+        string console = File.ReadAllText(Path.Combine(root, "src/Context.Desktop/ParentConsole.cs"));
+        Assert.Single(Regex.Matches(console, @"\bextern\b"));
+        Assert.Single(Regex.Matches(console, "DllImport"));
+        Assert.Contains("[DllImport(\"kernel32.dll\", ExactSpelling = true, EntryPoint = \"AttachConsole\")]", console, StringComparison.Ordinal);
+        Assert.Contains("[SupportedOSPlatform(\"windows\")]", console, StringComparison.Ordinal);
 
         // 1066: the bundle check calls only libc's access, which changes nothing.
         string bundle = File.ReadAllText(Path.Combine(root, MacAppBundleFile));
@@ -4106,7 +4135,7 @@ public sealed class DesktopSourceTests
             "oldLicenceStore: LicenceStore(LicenceStoreNames.OldMacService, LicenceStoreNames.OldWindowsTarget))\n",
             program,
             StringComparison.Ordinal);
-        Assert.Contains("static ILicenceStore LicenceStore(string macService, string windowsTarget)", program, StringComparison.Ordinal);
+        Assert.Contains("        ILicenceStore LicenceStore(string macService, string windowsTarget)\n", program, StringComparison.Ordinal);
         Assert.Contains("return new " + RealWindowsProStore + "(windowsTarget);", program, StringComparison.Ordinal);
         Assert.Contains("return new " + RealMacProStore + "(macService, Environment.ProcessPath);", program, StringComparison.Ordinal);
         Assert.Equal(2, Regex.Matches(program, @"\bLicenceStore\(LicenceStoreNames\.").Count);

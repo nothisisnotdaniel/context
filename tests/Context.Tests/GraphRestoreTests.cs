@@ -124,6 +124,30 @@ public sealed class GraphRestoreTests : IDisposable
     private static UnixFileMode Mode(string path) =>
         OperatingSystem.IsWindows() ? throw new PlatformNotSupportedException() : File.GetUnixFileMode(path);
 
+    // 1173 AC-9: on a test start's registry a restore is refused before it writes, also with a check that passed on a
+    // normal registry.
+    [Fact]
+    public void TestStart_RefusesTheRestore_WritesNothing()
+    {
+        WriteZip(new Packed("Plan.md"));
+        string other = Path.Combine(parent, "Other");
+        PrivateFile.CreateFolder(other);
+        Assert.Equal(GraphChangeKind.Done, registry.Register("other", other).Kind);
+        byte[] saved = File.ReadAllBytes(registry.FilePath);
+        string[] before = Listing(parent);
+        GraphRegistry onlyDefault = new GraphRegistry(app) { OnlyDefault = true };
+
+        GraphRestoreCheck refused = GraphRestore.Check(zip, target, onlyDefault, null);
+        GraphRestoreCheck passed = Check();
+        GraphRestoreResult result = GraphRestore.RestoreBackup(passed, Name, onlyDefault, null);
+
+        Assert.Equal((GraphRestoreKind.FolderRefused, GraphRegistry.OnlyDefaultText), (refused.Kind, refused.Refusal));
+        Assert.Equal(GraphRestoreKind.Done, passed.Kind);
+        Assert.Equal((GraphRestoreKind.NameRefused, GraphRegistry.OnlyDefaultText), (result.Kind, result.Refusal));
+        Assert.Equal(before, Listing(parent));
+        Assert.Equal(saved, File.ReadAllBytes(registry.FilePath));
+    }
+
     // AC-1, AC-6: a backup of a graph comes back with the same paths, bytes and modified times (2 seconds, the ZIP's
     // precision), files of unknown name or type and sealed ones included.
     [Fact]

@@ -23,7 +23,8 @@ locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`. The journal (j
 `EditorInterop.PreventKeys`/`ReleaseKeys`) prevents the browser default for the keys a list handles itself on one
 element: the `DayPicker` grid and the search page's results.
 Graphs (job 666, see [graphs.md](graphs.md)): `Program.cs` builds `GraphRegistry` on the app folder
-(`NoteStore.DefaultFolder()`) and calls `GraphStart.TryOpen()` before any store is built. `StartData(GraphResolution)`
+(`NoteStore.DefaultFolder()`, or the folder of `CONTEXT_DESKTOP_HOME` in a test start: `DesktopHome`, `OutsideParts`,
+[testing.md](testing.md)) and calls `GraphStart.TryOpen()` before any store is built. `StartData(GraphResolution)`
 builds the stores, `DesktopState` (with `Graphs` and `ActiveGraph`), `DesktopActions`, the migrations, timers,
 `DataWatcher`, the screenshot watcher and `OpenRequestWatcher(appFolder)` on the graph root, and its owned objects are
 disposed after `app.Run()` (`GraphData`); `StartHotkeys` registers the hotkeys. `DesktopState` and `DesktopActions` are
