@@ -1,5 +1,5 @@
-@* An in-window confirmation: the question, a confirm button and Cancel. Focus starts on Cancel and Esc cancels.
-   It is the only place a Confirmation is created; the parent gets it through OnConfirm. *@
+@* An in-window confirmation: the question, a confirm button, an optional second one (job 1170) and Cancel. Focus starts on Cancel and Esc cancels.
+   It is the only place a Confirmation is created; the parent gets it through OnConfirm or OnSecond. *@
 
 <div class="dialog-backdrop">
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-question" tabindex="-1"
@@ -7,8 +7,12 @@
         <DialogMark />
         <p id="confirm-question" class="question">@DesktopText.OneLine(Question)</p>
         @ChildContent
-        <div class="dialog-buttons">
+        <div class="@(WrapLabels ? "dialog-buttons wrap-labels" : "dialog-buttons")">
             <button type="button" class="confirm" disabled="@Busy" @onclick="Confirm">@ConfirmLabel</button>
+            @if (SecondLabel is not null)
+            {
+                <button type="button" class="second" disabled="@Busy" @onclick="Second">@SecondLabel</button>
+            }
             <button type="button" class="cancel" disabled="@Busy" @onclick="Cancel" @ref="cancelButton">Cancel</button>
         </div>
     </div>
@@ -27,7 +31,15 @@
     [EditorRequired]
     public string ConfirmLabel { get; set; } = string.Empty;
 
-    /// <summary>While true both buttons are disabled and Esc does nothing.</summary>
+    /// <summary>The text of a second confirm button, between the first one and Cancel; null (the default) shows none.</summary>
+    [Parameter]
+    public string? SecondLabel { get; set; }
+
+    /// <summary>Whether long button texts wrap inside the dialog, for labels with a note's name in them.</summary>
+    [Parameter]
+    public bool WrapLabels { get; set; }
+
+    /// <summary>While true all buttons are disabled and Esc does nothing.</summary>
     [Parameter]
     public bool Busy { get; set; }
 
@@ -37,6 +49,10 @@
 
     [Parameter]
     public EventCallback<Confirmation> OnConfirm { get; set; }
+
+    /// <summary>The second confirm button was clicked.</summary>
+    [Parameter]
+    public EventCallback<Confirmation> OnSecond { get; set; }
 
     [Parameter]
     public EventCallback OnCancel { get; set; }
@@ -50,6 +66,8 @@
     }
 
     private Task Confirm() => Busy ? Task.CompletedTask : OnConfirm.InvokeAsync(new Confirmation());
+
+    private Task Second() => Busy ? Task.CompletedTask : OnSecond.InvokeAsync(new Confirmation());
 
     private Task Cancel() => Busy ? Task.CompletedTask : OnCancel.InvokeAsync();
 

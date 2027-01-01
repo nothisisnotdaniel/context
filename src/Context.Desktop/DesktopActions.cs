@@ -397,6 +397,36 @@ internal sealed record MeetingHeadingsChange
 }
 
 /// <summary>
+/// What a <c>[[link]]</c> with a <c>#</c> to a missing note can do (job 1170, <see cref="DesktopActions.CheckLinkedNote"/>):
+/// open a note that exists by now, create one of the allowed names, or nothing.
+/// </summary>
+internal sealed record LinkedNoteCheck
+{
+    public LinkedNoteCheck(NoteLinkTarget? existing, string? whole, string? part, string? problem)
+    {
+        Existing = existing;
+        Whole = whole;
+        Part = part;
+        Problem = problem;
+    }
+
+    /// <summary>The note the link names by now, with the heading to open it at; else <c>null</c>.</summary>
+    public NoteLinkTarget? Existing { get; }
+
+    /// <summary>The full name the whole target would create (raw); <c>null</c> when it isn't allowed.</summary>
+    public string? Whole { get; }
+
+    /// <summary>The full name the part before the first <c>#</c> would create (raw); <c>null</c> when it isn't allowed.</summary>
+    public string? Part { get; }
+
+    /// <summary>The status line when no note exists and no name is allowed; else <c>null</c>.</summary>
+    public string? Problem { get; }
+
+    /// <summary>Returns only the type name: the names are raw note text, so formatting this record must never print them.</summary>
+    public override string ToString() => nameof(LinkedNoteCheck);
+}
+
+/// <summary>
 /// The only place the desktop app changes data. Every action calls the same Core stores and checks as the console,
 /// never throws, runs one at a time (a call made while another runs is refused as <see cref="ActionReason.Busy"/>) and
 /// refreshes <see cref="DesktopState"/> after a change. Components call it only from event handlers.
@@ -432,6 +462,7 @@ internal sealed class DesktopActions
     public const string NoMeetingTodosText = "This appointment can't hold todos.";
     public const string MeetingTodosChangedText = "The todo list changed. Nothing was moved.";
     public const string CreateFailedText = "Can't create that note. Nothing was done.";
+    public const string NoNoteCreatedText = "No note was created.";
     public const string ChildSensitiveText = "Only top-level notes can be sensitive.";
     public const string ParentSensitiveText = "A note with subpages can't be sensitive.";
     public const string NameTooLongText = "A note's full name can be at most 400 characters.";
@@ -2131,9 +2162,47 @@ internal sealed class DesktopActions
     /// spelling kept). A note that already exists is Done/<see cref="ActionReason.Unchanged"/> with its name and nothing
     /// written. A failed write is Failed with <see cref="CreateFailedText"/>; parents created before it stay. The
     /// result's text is the note's full name when done. Job 584: the note it creates (not its new parents, not an
-    /// existing note) is an outline note, as with <see cref="CreateNote"/>.
+    /// existing note) is an outline note, as with <see cref="CreateNote"/>. Job 1170: with <paramref name="whole"/> the
+    /// name is the whole target, <c>#</c> included (<c>C# notes</c>), by the same rules.
     /// </summary>
-    public Task<ActionResult> CreateLinkedNote(string target) => Run(() => FlagCreated(CreateLinkedNoteNow(target)));
+    public Task<ActionResult> CreateLinkedNote(string target, bool whole = false) =>
+        Run(() => FlagCreated(CreateLinkedNoteNow(target, whole)));
+
+    /// <summary>
+    /// What a clicked <c>[[link]]</c> with a <c>#</c> to a missing note can do (job 1170), by the rules of
+    /// <see cref="CreateLinkedNote"/>: the note that exists by now (the whole target first, then the part before the first
+    /// <c>#</c> with its heading), else the full names the two would create, each only when it is allowed, else
+    /// <see cref="NoNoteCreatedText"/> with the refusal of the part before the <c>#</c>. Reads only: it writes nothing,
+    /// asks for no key and is never Busy.
+    /// </summary>
+    public Task<LinkedNoteCheck> CheckLinkedNote(string target) => Task.Run(() =>
+    {
+        try
+        {
+            (ActionResult? wholeAnswer, _, string wholeName) = PlanLinkedNote(target, whole: true);
+            if (wholeAnswer is { Kind: ActionKind.Done })
+            {
+                return new LinkedNoteCheck(new NoteLinkTarget(wholeAnswer.Text, null), null, null, null);
+            }
+
+            (ActionResult? partAnswer, _, string partName) = PlanLinkedNote(target, whole: false);
+            if (partAnswer is { Kind: ActionKind.Done })
+            {
+                return new LinkedNoteCheck(
+                    new NoteLinkTarget(partAnswer.Text, NoteLinkParser.Split(target).Heading), null, null, null);
+            }
+
+            return new LinkedNoteCheck(
+                null,
+                wholeAnswer is null ? wholeName : null,
+                partAnswer is null ? partName : null,
+                wholeAnswer is not null && partAnswer is not null ? $"{NoNoteCreatedText} {partAnswer.Text}" : null);
+        }
+        catch (Exception)
+        {
+            return new LinkedNoteCheck(null, null, null, CreateFailedText);
+        }
+    });
 
     /// <summary>
     /// Opens the page of the person <paramref name="name"/> (<c>Anna Schmidt</c> or <c>@[Anna Schmidt]</c>, normalized
@@ -7719,9 +7788,12 @@ internal sealed class DesktopActions
         return CreateSubpageNow(parent.Name, title);
     }
 
-    private ActionResult CreateLinkedNoteNow(string target)
+    // What a link's target names, by the one set of name rules for its check and its creation: an answer (the note exists,
+    // or the refusal), or no answer with the title of each level and the full name that would be created, existing parents
+    // in their own spelling. Reads only; throws when the notes can't be listed.
+    private (ActionResult? Answer, string[] Segments, string Name) PlanLinkedNote(string target, bool whole)
     {
-        string typed = NoteLinkParser.Split(target).Note.Trim();
+        string typed = whole ? target.Trim() : NoteLinkParser.Split(target).Note.Trim();
         if (typed.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
         {
             typed = typed[..^3];
@@ -7730,64 +7802,83 @@ internal sealed class DesktopActions
         // Each segment is checked on its own, so no "..", "\", ":" or leading "." ever reaches a path. A name already
         // on disk may hold an invisible character (made before that check); a missing one is checked below.
         string[] segments = typed.Split('/').Select(NoteStore.NormalizeTitle).ToArray();
+        string full = string.Join("/", segments);
         foreach (string segment in segments)
         {
             string? invalid = NoteStore.ValidateStoredTitle(segment);
             if (invalid is not null)
             {
-                return Refused(ActionReason.Invalid, invalid);
+                return (Refused(ActionReason.Invalid, invalid), segments, full);
             }
         }
 
-        string full = string.Join("/", segments);
         if (full.Length > NoteStore.MaxNameLength)
         {
-            return Refused(ActionReason.Invalid, NameTooLongText);
+            return (Refused(ActionReason.Invalid, NameTooLongText), segments, full);
         }
 
+        if (notes.TryFind(full, out NoteInfo? existing) && existing is not null)
+        {
+            return (new ActionResult(ActionKind.Done, ActionReason.Unchanged, existing.Name), segments, full);
+        }
+
+        if (segments.Length == 1 && notes.TryFindSensitive(full, out NoteInfo? sealedNote) && sealedNote is not null)
+        {
+            return (new ActionResult(ActionKind.Done, ActionReason.Unchanged, sealedNote.Name), segments, full);
+        }
+
+        if (segments.Length > 1)
+        {
+            // Nothing is created under the calendar note or a sealed note, and no key is asked for.
+            if (string.Equals(segments[0], CalendarStore.FolderName, StringComparison.OrdinalIgnoreCase))
+            {
+                string shown = notes.TryFind(segments[0], out NoteInfo? calendarNote) && calendarNote is not null
+                    ? calendarNote.Name
+                    : segments[0];
+                return (Refused(ActionReason.Invalid, NoSubpagesText(shown)), segments, full);
+            }
+
+            if (notes.TryFindSensitive(segments[0], out NoteInfo? sealedParent) && sealedParent is not null)
+            {
+                return (Refused(ActionReason.Locked, NoSubpagesText(sealedParent.Name)), segments, full);
+            }
+        }
+
+        // Every segment from the first missing one on is a new name, so it must pass ValidateTitle before
+        // anything is written.
+        string? name = null;
+        bool missing = false;
+        foreach (string segment in segments)
+        {
+            string wanted = name is null ? segment : name + "/" + segment;
+            if (!missing && notes.TryFind(wanted, out NoteInfo? found) && found is not null)
+            {
+                name = found.Name;
+                continue;
+            }
+
+            missing = true;
+            name = wanted;
+            string? invalid = NoteStore.ValidateTitle(segment);
+            if (invalid is not null)
+            {
+                return (Refused(ActionReason.Invalid, invalid), segments, full);
+            }
+        }
+
+        return (null, segments, name ?? full);
+    }
+
+    private ActionResult CreateLinkedNoteNow(string target, bool whole)
+    {
         NoteInfo? parent = null;
+        string full = target;
         try
         {
-            if (notes.TryFind(full, out NoteInfo? existing) && existing is not null)
+            (ActionResult? answer, string[] segments, full) = PlanLinkedNote(target, whole);
+            if (answer is not null)
             {
-                return new ActionResult(ActionKind.Done, ActionReason.Unchanged, existing.Name);
-            }
-
-            if (segments.Length == 1 && notes.TryFindSensitive(full, out NoteInfo? sealedNote) && sealedNote is not null)
-            {
-                return new ActionResult(ActionKind.Done, ActionReason.Unchanged, sealedNote.Name);
-            }
-
-            if (segments.Length > 1)
-            {
-                // Nothing is created under the calendar note or a sealed note, and no key is asked for.
-                if (string.Equals(segments[0], CalendarStore.FolderName, StringComparison.OrdinalIgnoreCase))
-                {
-                    string shown = notes.TryFind(segments[0], out NoteInfo? calendarNote) && calendarNote is not null
-                        ? calendarNote.Name
-                        : segments[0];
-                    return Refused(ActionReason.Invalid, NoSubpagesText(shown));
-                }
-
-                if (notes.TryFindSensitive(segments[0], out NoteInfo? sealedParent) && sealedParent is not null)
-                {
-                    return Refused(ActionReason.Locked, NoSubpagesText(sealedParent.Name));
-                }
-            }
-
-            // Every segment from the first missing one on is a new name, so it must pass ValidateTitle before
-            // anything is written.
-            string? prefix = null;
-            bool missing = false;
-            foreach (string segment in segments)
-            {
-                prefix = prefix is null ? segment : prefix + "/" + segment;
-                missing = missing || !notes.TryFind(prefix, out NoteInfo? _);
-                string? invalid = missing ? NoteStore.ValidateTitle(segment) : null;
-                if (invalid is not null)
-                {
-                    return Refused(ActionReason.Invalid, invalid);
-                }
+                return answer;
             }
 
             for (int i = 0; i < segments.Length; i++)

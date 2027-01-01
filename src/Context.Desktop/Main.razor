@@ -369,6 +369,12 @@
         {
             <ShareDialog Name="@shared" PdfAvailable="Actions.CanSharePdf" Busy="running" OnChoose="ShareChosen" OnCancel="CancelShare" />
         }
+        @if (linkAsk is { } wanted)
+        {
+            <ConfirmDialog Question="@LinkQuestion(wanted.Whole is not null && wanted.Part is not null)" WrapLabels="true"
+                           ConfirmLabel="@CreateLabel(wanted.Whole ?? wanted.Part)" SecondLabel="@(wanted.Whole is null ? null : CreateLabel(wanted.Part))"
+                           Busy="running" OnConfirm="() => CreateChosen(wanted.Whole is not null)" OnSecond="() => CreateChosen(false)" OnCancel="CancelLinkAsk" />
+        }
         @if (restoring is { } version && openName is { } restored)
         {
             <ConfirmDialog Question="@($"Restore {DesktopText.OneLine(restored)} to the version from {HistoryPanel.TimeText(version.SavedUtc, State.Zone)}? The current text is kept as a version.")"
@@ -635,7 +641,8 @@ else
     private int? pendingLine;
     private int? openLine;
     private string? pendingPerson;
-    private string? pendingLink;
+    // A link to a missing note and, for one with a #, whether the whole target was chosen as the name (job 1170).
+    private (string Target, bool Whole)? pendingLink;
     private bool pendingToday;
     // Job 958: today's note name while /standup waits for it to open and load; then the Standup item runs.
     private string? pendingStandup;
@@ -685,6 +692,11 @@ else
     private bool marking;
     private bool unsealing;
     private bool sharing;
+
+    // Job 1170: while set, a link with a # to a missing note asks which note to create: the target as written, the full
+    // name of the whole target and of the part before the # (null: not allowed), and whether the click asked for the
+    // other pane.
+    private (string Target, string? Whole, string? Part, bool Other)? linkAsk;
 
     // While aiPreparing, the AI request of a page action (a summary or todo suggestions) is being prepared.
     private bool aiPreparing;
@@ -1041,7 +1053,7 @@ else
         bool shown = split || openName is not null
             || (!under && (view.Covered || searchShown is not null || decisionsShown is not null)) || paletteOpen || switcherOpen
             || discarding || renaming || subpaging || moving || deleting || renameAsk is not null || marking
-            || unsealing || sharing || AiDialogOpen || restoring is not null || thinPreview is not null || running;
+            || unsealing || sharing || linkAsk is not null || AiDialogOpen || restoring is not null || thinPreview is not null || running;
         if (shown)
         {
             return false;
@@ -1095,7 +1107,7 @@ else
             return;
         }
 
-        bool busy = ChangelogOpen || RestoredShown || discarding || renaming || subpaging || moving || deleting || marking || unsealing || sharing || running
+        bool busy = ChangelogOpen || RestoredShown || discarding || renaming || subpaging || moving || deleting || marking || unsealing || sharing || linkAsk is not null || running
             || AiDialogOpen || thinPreview is not null
             || (editor is not null && openName is not null && await editor.IsDirtyAsync());
         if (busy)
@@ -1253,7 +1265,7 @@ else
         OpenSwitcher(e);
         FocusKey(e);
         await SearchKey(e);
-        if (!sourceKey || Focused || openName is null || page != Page.None || discarding || deleting || marking || unsealing || sharing
+        if (!sourceKey || Focused || openName is null || page != Page.None || discarding || deleting || marking || unsealing || sharing || linkAsk is not null
             || AiDialogOpen || renameAsk is not null || restoring is not null || thinPreview is not null || paletteOpen || switcherOpen || running
             || sourcesPanel is not { } panel || panel.Opening)
         {
@@ -1285,7 +1297,7 @@ else
     private void OpenPalette(KeyboardEventArgs e)
     {
         if (keyBindings.Matches(KeyAction.CommandPalette, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key) && !discarding && !deleting
-            && !marking && !unsealing && !sharing && !AiDialogOpen && !switcherOpen)
+            && !marking && !unsealing && !sharing && linkAsk is null && !AiDialogOpen && !switcherOpen)
         {
             paletteOpen = true;
         }
@@ -1294,7 +1306,7 @@ else
     private void OpenSwitcher(KeyboardEventArgs e)
     {
         if (keyBindings.Matches(KeyAction.QuickSwitcher, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
-            && !discarding && !deleting && !marking && !unsealing && !sharing && !AiDialogOpen && !paletteOpen && !switcherOpen
+            && !discarding && !deleting && !marking && !unsealing && !sharing && linkAsk is null && !AiDialogOpen && !paletteOpen && !switcherOpen
             && Snapshot is { } snapshot)
         {
             ShowSwitcher(snapshot);
@@ -2353,7 +2365,7 @@ else
     {
         if (keyBindings.Matches(KeyAction.FocusMode, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
             && !paletteOpen && !switcherOpen && !discarding && !deleting && renameAsk is null && !marking && !unsealing
-            && !sharing && !AiDialogOpen && restoring is null)
+            && !sharing && linkAsk is null && !AiDialogOpen && restoring is null)
         {
             ToggleFocus();
         }
@@ -2367,7 +2379,7 @@ else
     {
         if (!keyBindings.Matches(KeyAction.Search, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
             || paletteOpen || switcherOpen || discarding || deleting || renameAsk is not null || marking || unsealing
-            || sharing || AiDialogOpen || restoring is not null || thinPreview is not null || running || topBar is null)
+            || sharing || linkAsk is not null || AiDialogOpen || restoring is not null || thinPreview is not null || running || topBar is null)
         {
             return;
         }
@@ -3030,7 +3042,7 @@ else
 
     // While a dialog asks, an action runs or the palette or switcher is open, Back and Forward do nothing.
     private bool StepBlocked =>
-        running || discarding || deleting || marking || unsealing || sharing || AiDialogOpen || paletteOpen || switcherOpen;
+        running || discarding || deleting || marking || unsealing || sharing || linkAsk is not null || AiDialogOpen || paletteOpen || switcherOpen;
 
     // Job 1150: a page over the note, or a note with nothing or a panel over it. What the other pane shows makes that pane
     // active. A page leaves the pane's note under it; a note that replaces another saves that first, or the discard dialog
@@ -3387,11 +3399,88 @@ else
     }
 
     // A link to a missing note was clicked in the editor: saves first, then creates the note (and its missing parents)
-    // on this click only and opens it. Asks first when the open note's save failed, like OpenMention.
+    // on this click only and opens it. Job 1170: a # can be part of the name or start a heading, so such a link asks
+    // first which note to create; the question saves and writes nothing. A note that is on disk but not in the snapshot
+    // yet just opens.
     private async Task CreateLinked(string target)
     {
         bool other = OtherAsked();
-        bool held = HeldByPane(target);
+        if (!target.Contains('#'))
+        {
+            await SaveThenCreate((target, false), target, other, () => Actions.CreateLinkedNote(target));
+            return;
+        }
+
+        if (running || linkAsk is not null)
+        {
+            return;
+        }
+
+        PaneView pane = view;
+        string? from = openName;
+        running = true;
+        LinkedNoteCheck check;
+        try
+        {
+            check = await Actions.CheckLinkedNote(target);
+        }
+        finally
+        {
+            running = false;
+        }
+
+        // The note with the link went meanwhile (it locked), or the window close asks: the click is dropped.
+        if (disposed || discarding || !ReferenceEquals(pane, view) || !string.Equals(from, openName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (check.Existing is { } existing)
+        {
+            await RequestOpen(existing.Note, existing.Heading, null, null, null, other);
+            return;
+        }
+
+        if (check.Problem is { } problem)
+        {
+            ShowStatus(DesktopText.OneLine(problem), "red");
+            return;
+        }
+
+        ShowStatus(string.Empty, string.Empty);
+        linkAsk = (target, check.Whole, check.Part, other);
+    }
+
+    private static string LinkQuestion(bool both) =>
+        "No note for this link yet. " + (both ? "Which one do you want to create?" : "Do you want to create it?");
+
+    private static string? CreateLabel(string? name) => name is null ? null : $"Create \"{DesktopText.OneLine(name)}\"";
+
+    private void CancelLinkAsk()
+    {
+        if (!running)
+        {
+            linkAsk = null;
+        }
+    }
+
+    // Job 1170: a name was chosen in the question: the link's whole target, or the part before its first #.
+    private async Task CreateChosen(bool whole)
+    {
+        if (linkAsk is not { } asked || (whole ? asked.Whole : asked.Part) is not { } name || running)
+        {
+            return;
+        }
+
+        linkAsk = null;
+        await SaveThenCreate((asked.Target, whole), name, asked.Other, () => Actions.CreateLinkedNote(asked.Target, whole));
+    }
+
+    // Saves the note that gives way, then creates the linked note and opens it. Asks first when that save failed, like
+    // OpenMention; nothing is saved when a pane has the note called name already.
+    private async Task SaveThenCreate((string Target, bool Whole) link, string name, bool other, Func<Task<ActionResult>> create)
+    {
+        bool held = HeldByPane(name);
         if (await KeptUnsaved(other, held))
         {
             if (SplitRefused(other))
@@ -3402,7 +3491,7 @@ else
             pendingOther = other;
             pendingNote = default;
             pendingPerson = null;
-            pendingLink = target;
+            pendingLink = link;
             pendingAppointment = null;
             discarding = true;
             return;
@@ -3417,7 +3506,7 @@ else
         ActionResult created;
         try
         {
-            created = await Actions.CreateLinkedNote(target);
+            created = await create();
         }
         finally
         {
@@ -3627,7 +3716,7 @@ else
             ActionResult created;
             try
             {
-                created = await Actions.CreateLinkedNote(link);
+                created = await Actions.CreateLinkedNote(link.Target, link.Whole);
             }
             finally
             {
@@ -3894,6 +3983,7 @@ else
         marking = false;
         unsealing = false;
         sharing = false;
+        linkAsk = null;
         summaryAsked = null;
         todosAsked = null;
         rewriteAsked = null;
@@ -6130,7 +6220,7 @@ else
     // Split view: the quick switcher, whose pick goes into a second pane.
     private void OpenSplitPicker()
     {
-        if (!CanSplit || discarding || deleting || marking || unsealing || sharing || AiDialogOpen || paletteOpen || switcherOpen || running
+        if (!CanSplit || discarding || deleting || marking || unsealing || sharing || linkAsk is not null || AiDialogOpen || paletteOpen || switcherOpen || running
             || Snapshot is not { } snapshot)
         {
             return;
@@ -6271,7 +6361,7 @@ else
     }
 
     private bool SwapBlocked =>
-        running || discarding || deleting || marking || unsealing || sharing
+        running || discarding || deleting || marking || unsealing || sharing || linkAsk is not null
         || AiDialogOpen || renameAsk is not null || restoring is not null || imageDelete is not null || thinPreview is not null || paletteOpen || switcherOpen;
 
     // Only a split's panes listen to presses and the focus, so without one a click renders nothing more.
@@ -6282,7 +6372,7 @@ else
     // other pane is the single page.
     private async Task ClosePane(PaneView pane)
     {
-        if (!split || running || discarding || deleting || marking || unsealing || sharing || renameAsk is not null
+        if (!split || running || discarding || deleting || marking || unsealing || sharing || linkAsk is not null || renameAsk is not null
             || AiDialogOpen || restoring is not null || imageDelete is not null || thinPreview is not null)
         {
             return;

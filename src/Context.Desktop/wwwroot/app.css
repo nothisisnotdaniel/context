@@ -1450,6 +1450,25 @@ input[type="checkbox"]:disabled {
     justify-content: flex-end;
 }
 
+/* 1170: buttons that name a note: a long name wraps, shown exactly as it is, and the buttons stay inside the dialog, which
+   scrolls in a short window. */
+.dialog:has(> .wrap-labels) {
+    box-sizing: border-box;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+}
+
+.dialog-buttons.wrap-labels {
+    flex-wrap: wrap;
+}
+
+.dialog-buttons.wrap-labels button {
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
 .dialog .confirm {
     background: var(--accent-strong);
     border-color: var(--accent-strong);

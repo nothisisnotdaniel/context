@@ -3248,6 +3248,7 @@ public sealed class ChipTabBundleTests : IClassFixture<EditorBundle>
     [InlineData("x⟦ @[Ann] y", "OnPerson", "@[Ann]", false)]
     [InlineData("x⟦ #work y", "OnTag", "#work", false)]
     [InlineData("x⟦ [[N]] y", "OnLink", "[[N]]", false)]
+    [InlineData("x⟦ [[C# notes]] y", "OnLink", "[[C# notes]]", false)]
     [InlineData("- x⟦ @[Ann] y\n", "OnPerson", "@[Ann]", true)]
     [InlineData("- x⟦ #work y\n", "OnTag", "#work", true)]
     public void Enter_OnSelectedChip_OpensIt(string markdown, string method, string raw, bool outline)

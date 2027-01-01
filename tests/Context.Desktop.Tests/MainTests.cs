@@ -4360,6 +4360,240 @@ public sealed class MainTests : IDisposable
         Assert.Equal("# Plan\n\nSee [[New topic]]\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
     }
 
+    // 1170 AC-1, AC-3, AC-6: a link with a # to no note asks which one to create and writes nothing until a button is
+    // chosen; each button creates and opens exactly its note.
+    [Theory]
+    [InlineData("[[C# notes]]", "C# notes", "C", true)]
+    [InlineData("[[C# notes]]", "C# notes", "C", false)]
+    [InlineData("[[Ghost#Next steps]]", "Ghost#Next steps", "Ghost", true)]
+    [InlineData("[[Ghost#Next steps]]", "Ghost#Next steps", "Ghost", false)]
+    public async Task HashLink_Asks_CreatesTheChosenNote(string link, string whole, string part, bool first)
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenLinkPlan(link);
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+
+        await AskHashLink(cut, js, link, "No note for this link yet. Which one do you want to create?",
+            $"Create \"{whole}\"", $"Create \"{part}\"", "Cancel");
+
+        AssertFocused<ConfirmDialog>(cut, "cancelButton");
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+        string chosen = first ? whole : part;
+        await StaleClick.ClickAsync(cut, first ? "[role=dialog] button.confirm" : "[role=dialog] button.second");
+        WaitForCreated(cut, chosen);
+        Assert.Equal(new[] { "Plan.md", chosen + ".md" }.Order(StringComparer.Ordinal), RootNotes());
+        Assert.Equal($"# {chosen}\n", File.ReadAllText(Path.Combine(data.Root, chosen + ".md")));
+    }
+
+    // 1170 AC-3: once C# notes exists, the same link opens it without a question.
+    [Fact]
+    public async Task HashLink_AfterCreate_OpensWithoutAsking()
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenLinkPlan("[[C# notes]]");
+        await AskHashLink(cut, js, "[[C# notes]]");
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        WaitForCreated(cut, "C# notes");
+        await Open(cut, js, "Plan");
+
+        await cut.InvokeAsync(() => js.Page().OnLink("[[C# notes]]", false));
+
+        cut.WaitForAssertion(() => Assert.Equal("C# notes", cut.Find(".note-title").TextContent), Wait);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(["C# notes.md", "Plan.md"], RootNotes());
+    }
+
+    // 1170 AC-4: Cancel and Esc close the question and change no note.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HashLink_CancelOrEsc_ChangesNothing(bool esc)
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenLinkPlan("[[C# notes]]");
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        await AskHashLink(cut, js, "[[C# notes]]");
+
+        if (esc)
+        {
+            await StaleClick.KeyDownAsync(cut, "[role=dialog]", new KeyboardEventArgs { Key = "Escape" });
+        }
+        else
+        {
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+        }
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal("Plan", cut.Find(".note-title").TextContent);
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 1170 AC-7: one allowed name gives the shorter question with that name's button and Cancel, and it is created.
+    [Theory]
+    [InlineData("[[Ghost#Step 1: go]]", "Ghost")]
+    [InlineData("[[CON#x]]", "CON#x")]
+    public async Task HashLink_OneAllowedName_OffersOnlyThat(string link, string name)
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenLinkPlan(link);
+
+        await AskHashLink(cut, js, link, "No note for this link yet. Do you want to create it?", $"Create \"{name}\"", "Cancel");
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        WaitForCreated(cut, name);
+        Assert.Equal(new[] { "Plan.md", name + ".md" }.Order(StringComparer.Ordinal), RootNotes());
+    }
+
+    // 1170 AC-8: no allowed name: no dialog, a red line with the reason, no file changed.
+    [Fact]
+    public async Task HashLink_NothingAllowed_RedLine()
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenLinkPlan("[[.a#b]]");
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+
+        await cut.InvokeAsync(() => js.Page().OnLink("[[.a#b]]", false));
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            "No note was created. A note title can't start with a dot.", cut.Find(".main-status").TextContent), Wait);
+        Assert.Contains("red", cut.Find(".main-status").ClassList);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 1170 AC-9: a note the snapshot has (C for [[C# notes]]) and one only on disk so far both open without a question.
+    [Theory]
+    [InlineData("C", true)]
+    [InlineData("C", false)]
+    [InlineData("C# notes", false)]
+    public async Task HashLink_NoteExists_OpensWithoutAsking(string name, bool known)
+    {
+        if (known)
+        {
+            data.WriteNote(name, "# Mine\n");
+        }
+
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenLinkPlan("[[C# notes]]");
+        if (!known)
+        {
+            data.WriteNote(name, "# Mine\n");
+        }
+
+        await cut.InvokeAsync(() => js.Page().OnLink("[[C# notes]]", false));
+
+        cut.WaitForAssertion(() => Assert.Equal(name, cut.Find(".note-title").TextContent), Wait);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(new[] { "Plan.md", name + ".md" }.Order(StringComparer.Ordinal), RootNotes());
+        Assert.Equal("# Mine\n", File.ReadAllText(Path.Combine(data.Root, name + ".md")));
+    }
+
+    // 1170 AC-10: the question and Cancel start no save; auto save goes on under the question and creates no note.
+    [Fact]
+    public async Task HashLink_Question_StartsNoSave_AutoSaveGoesOn()
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenLinkPlan("[[C# notes]]");
+        string path = Path.Combine(data.Root, "Plan.md");
+        string before = File.ReadAllText(path);
+        await js.Change(cut, "# Plan\n\nTyped [[C# notes]]\n");
+        cut.WaitForAssertion(() => Assert.Equal(1, data.AutoSave.Pending), Wait);
+
+        await AskHashLink(cut, js, "[[C# notes]]");
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal(before, File.ReadAllText(path));
+        Assert.True(await cut.InvokeAsync(() => cut.FindComponent<NoteEditor>().Instance.IsDirtyAsync()));
+        Assert.Equal(1, data.AutoSave.Pending);
+
+        await AskHashLink(cut, js, "[[C# notes]]");
+        data.AutoSave.Elapse();
+
+        cut.WaitForAssertion(() => Assert.Equal("Saved.", cut.Find(".main-status").TextContent), Wait);
+        Assert.Equal("# Plan\n\nTyped [[C# notes]]\n", File.ReadAllText(path));
+        Assert.Single(cut.FindAll("[role=dialog] .question"));
+        Assert.Equal(["Plan.md"], RootNotes());
+    }
+
+    // 1170 AC-10: after a choice a failed save asks to discard first: Cancel creates nothing, Discard creates the chosen
+    // note.
+    [Theory]
+    [InlineData("C# notes", "confirm")]
+    [InlineData("C", "second")]
+    public async Task HashLink_SaveFails_DiscardCreatesTheChosenNote(string name, string button)
+    {
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenLinkPlan("[[C# notes]]");
+        js.EditUnsavable("# Plan\n\nUnsaved\n");
+
+        foreach (string answer in new[] { "cancel", "confirm" })
+        {
+            await AskHashLink(cut, js, "[[C# notes]]");
+            await StaleClick.ClickAsync(cut, "[role=dialog] button." + button);
+            cut.WaitForAssertion(() => Assert.Equal("Discard changes to Plan?", cut.Find("[role=dialog] .question").TextContent), Wait);
+            Assert.Equal(["Plan.md"], RootNotes());
+            await StaleClick.ClickAsync(cut, "[role=dialog] button." + answer);
+            cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        }
+
+        WaitForCreated(cut, name);
+        Assert.Equal(new[] { "Plan.md", name + ".md" }.Order(StringComparer.Ordinal), RootNotes());
+    }
+
+    // 1170 AC-13: the labels are the exact names, without .md, encoded.
+    [Fact]
+    public async Task HashLink_Labels_AreTheExactEncodedNames()
+    {
+        const string Link = "[[ A & <i>#x <b> y.md ]]";
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenLinkPlan(Link);
+
+        await AskHashLink(cut, js, Link, null, "Create \"A & <i>#x <b> y\"", "Create \"A & <i>\"", "Cancel");
+
+        Assert.Empty(cut.FindAll("[role=dialog] button *"));
+        Assert.Single(cut.FindAll("[role=dialog] .dialog-buttons.wrap-labels"));
+    }
+
+    // 1170 AC-13: a long name wraps inside the dialog and is never cut.
+    [Fact]
+    public void AppCss_WrapLabels_WrapsAndNeverCuts()
+    {
+        string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+        int at = css.IndexOf("\n.dialog-buttons.wrap-labels button {", StringComparison.Ordinal);
+        Assert.True(at >= 0);
+        string rule = css[at..css.IndexOf('}', at)];
+
+        Assert.Contains("max-width: 100%;", rule, StringComparison.Ordinal);
+        Assert.Contains("overflow-wrap: anywhere;", rule, StringComparison.Ordinal);
+        Assert.Contains("white-space: pre-wrap;", rule, StringComparison.Ordinal);
+        Assert.DoesNotContain("ellipsis", rule, StringComparison.Ordinal);
+        Assert.DoesNotContain("hidden", rule, StringComparison.Ordinal);
+    }
+
+    // 1170: Main with Plan open, which holds link.
+    private async Task<(IRenderedComponent<Main> Cut, EditorJs Js)> OpenLinkPlan(string link)
+    {
+        data.WriteNote("Plan", $"# Plan\n\nSee {link}\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        return (cut, js);
+    }
+
+    // 1170: opens link in the editor and waits for the question, then checks its text and buttons when given.
+    private static async Task AskHashLink(
+        IRenderedComponent<Main> cut, EditorJs js, string link, string? question = null, params string[] buttons)
+    {
+        await cut.InvokeAsync(() => js.Page().OnLink(link, false));
+        cut.WaitForAssertion(() => Assert.StartsWith(
+            question ?? "No note for this link yet.", cut.Find("[role=dialog] .question").TextContent, StringComparison.Ordinal), Wait);
+        if (buttons.Length > 0)
+        {
+            Assert.Equal(buttons, cut.FindAll("[role=dialog] button").Select(b => b.TextContent).ToArray());
+        }
+    }
+
+    private static void WaitForCreated(IRenderedComponent<Main> cut, string name)
+    {
+        cut.WaitForAssertion(() => Assert.Equal(name, cut.Find(".note-title").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.Equal("Created " + name, cut.Find(".main-status").TextContent), Wait);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    private string[] RootNotes() =>
+        [.. Directory.EnumerateFiles(data.Root, "*.md").Select(p => Path.GetFileName(p)!).Order(StringComparer.Ordinal)];
+
     // 159 AC-8: a mention in the todo list opens the person page through OpenMention (creating it on this click).
     [Fact]
     public async Task TodoMention_OpensPersonPage()

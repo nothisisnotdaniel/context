@@ -194,6 +194,108 @@ public sealed class LinkCreateActionsTests : IDisposable
         AssertNoKeyCalls();
     }
 
+    // 1170 AC-6, AC-7, AC-13: the names a link with a # could create: each only when allowed, trimmed, normalized and
+    // without a trailing .md. The check writes nothing.
+    [Theory]
+    [InlineData("C# notes", "C# notes", "C")]
+    [InlineData(" Plan#Next steps.md ", "Plan#Next steps", "Plan")]
+    [InlineData("Plan.md#Goals", "Plan.md#Goals", "Plan")]
+    [InlineData("Plan#Read/Write", "Plan#Read/Write", "Plan")]
+    [InlineData("Plan#Step 1: go", null, "Plan")]
+    [InlineData("CON#x", "CON#x", null)]
+    public async Task CheckLinkedNote_NoNote_GivesTheAllowedNames(string target, string? whole, string? part)
+    {
+        await data.RefreshAsync();
+
+        LinkedNoteCheck check = await data.Actions!.CheckLinkedNote(target);
+
+        Assert.Null(check.Existing);
+        Assert.Null(check.Problem);
+        Assert.Equal(whole, check.Whole);
+        Assert.Equal(part, check.Part);
+        Assert.Equal("LinkedNoteCheck", check.ToString());
+        Assert.False(Directory.Exists(data.Root));
+    }
+
+    // 1170 AC-13: a whole target over the 400-character limit is not offered, one at the limit is; existing parents
+    // show in their own spelling.
+    [Fact]
+    public async Task CheckLinkedNote_LengthAndParentSpelling()
+    {
+        data.WriteNote("projects", "# projects\n");
+        await data.RefreshAsync();
+        string fits = string.Join("/", Enumerable.Repeat(new string('a', 99), 3)) + "/b#" + new string('c', 99);
+        Assert.Equal(NoteStore.MaxNameLength + 1, fits.Length);
+
+        LinkedNoteCheck tooLong = await data.Actions!.CheckLinkedNote(fits);
+        LinkedNoteCheck longest = await data.Actions!.CheckLinkedNote(fits[..^1]);
+        LinkedNoteCheck child = await data.Actions!.CheckLinkedNote("Projects/A#b");
+
+        Assert.Null(tooLong.Whole);
+        Assert.Equal(fits[..fits.IndexOf('#', StringComparison.Ordinal)], tooLong.Part);
+        Assert.Equal(fits[..^1], longest.Whole);
+        Assert.Equal("projects/A#b", child.Whole);
+        Assert.Equal("projects/A", child.Part);
+    }
+
+    // 1170 AC-8: no allowed name gives the refusal of the part before the #, with no key-store call and no write.
+    [Theory]
+    [InlineData(".a#b", "A note title can't start with a dot.")]
+    [InlineData("calendar/x#y", "calendar can't have subpages. Nothing was done.")]
+    [InlineData("diary/x#y", "Diary can't have subpages. Nothing was done.")]
+    public async Task CheckLinkedNote_NothingAllowed_GivesTheReason(string target, string reason)
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteSensitive("Diary", "# Diary\n");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+
+        LinkedNoteCheck check = await data.Actions!.CheckLinkedNote(target);
+        ActionResult today = await data.Actions!.CreateLinkedNote(target);
+
+        Assert.Null(check.Existing);
+        Assert.Null(check.Whole);
+        Assert.Null(check.Part);
+        Assert.Equal("No note was created. " + reason, check.Problem);
+        Assert.Equal(reason, today.Text);
+        AssertNoKeyCalls();
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 1170 AC-9: a note on disk by now answers instead of names: the whole target first, then the part with its heading;
+    // a sensitive note counts, without a key.
+    [Fact]
+    public async Task CheckLinkedNote_ExistsByNow_GivesTheNote()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteSensitive("Diary", "# Diary\n");
+        data.WriteNote("C", "# C\n");
+        await data.RefreshAsync();
+
+        Assert.Equal(new NoteLinkTarget("C", "notes"), (await data.Actions!.CheckLinkedNote("c# notes")).Existing);
+        Assert.Equal(new NoteLinkTarget("Diary", "May"), (await data.Actions!.CheckLinkedNote("diary#May")).Existing);
+        data.WriteNote("C# notes", "# C# notes\n");
+        Assert.Equal(new NoteLinkTarget("C# notes", null), (await data.Actions!.CheckLinkedNote("c# notes")).Existing);
+        AssertNoKeyCalls();
+    }
+
+    // 1170 AC-3, AC-13: the whole target as the name creates exactly that note; a / after the # still separates subpages.
+    [Theory]
+    [InlineData("C# notes", "C# notes")]
+    [InlineData("C# notes.md", "C# notes")]
+    [InlineData("Plan#Read/Write", "Plan#Read", "Plan#Read/Write")]
+    public async Task CreateLinkedNote_Whole_CreatesTheWholeTarget(string target, params string[] names)
+    {
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.CreateLinkedNote(target, whole: true);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal(names[^1], result.Text);
+        Assert.Equal(
+            names.Select(n => n.Replace('/', Path.DirectorySeparatorChar) + ".md").Order(StringComparer.Ordinal), NoteFiles());
+    }
+
     private async Task AssertRefused(string target, ActionReason reason, string text)
     {
         await data.RefreshAsync();

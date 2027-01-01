@@ -284,7 +284,14 @@ the top and grey `<name> has no heading <heading>.` (both through `DesktopText.O
 written (no brackets); `Main.CreateLinked` saves first (`KeptUnsaved`; a failed save asks `Discard changes to <name>?`
 with the target in `pendingLink`), keeps the `running` gate, calls `DesktopActions.CreateLinkedNote` and opens the
 note through `ShowDaily` (accent `Created <name>`, else the red one-line refusal). Without an `OnCreateNote` delegate
-the editor still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`)
+the editor still shows grey `No note named <target>.`. Job 1170: a `#` can be part of the name or start a heading, so
+for a target with one `Main.CreateLinked` first calls the read-only `DesktopActions.CheckLinkedNote`. A note that is on
+disk by now just opens; otherwise nothing is saved or written and a `ConfirmDialog` (`linkAsk`) asks `No note for this
+link yet. Which one do you want to create?` with `Create "C# notes"`, `Create "C"` and Cancel (focus on Cancel; the exact
+full names, one line, wrapped and never cut). A name that isn't allowed is not offered: with one left the question is
+`No note for this link yet. Do you want to create it?`, with none there is no dialog but the red `No note was created.
+<reason>`, the refusal of the part before the `#`. Only the chosen button saves the open note and creates, as above. The
+question closes when the open note locks. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`)
 sits in `Main`'s right sidebar
 after `DayAppointmentsPanel` in `aside.todos-region`, before `TodoPanel` (job 210; `.todos-region .outline-panel`: own 40vh
 scroll, `--line` border), and shows one `button type="button"` (`outline-item level-<n>`, plain text) per heading from
