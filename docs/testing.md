@@ -63,6 +63,8 @@ are used. That link and page titles use the network, without cookies or sign-ins
 empty value, gives a message and exit code 1.
 
 - Always give it a new folder from `mktemp -d`, with made-up notes: never a copy of your own folder and never a link.
+  On Windows the folder must not be on a `subst` drive: Context can't tell that such a drive letter is another name for
+  a folder of yours. A drive letter mapped to a network share is refused.
 - Run `dotnet build` first: a build from before job 1173 ignores the variable and opens your own folder.
 - From the repository root, start it and keep its pid. `settings.json` picks the theme (`light`, `dark`, `preset:dim-cream`):
 

@@ -110,12 +110,16 @@ internal sealed class DesktopHome
     }
 
     // Paths that can name the user's own folder a second time without a link, so comparing paths would miss it: the
-    // macOS data volume and file number paths, and Windows network shares and device paths (\\ and the NT form \??\).
+    // macOS data volume and file number paths, and on Windows network shares, device paths (\\ and the NT form \??\) and
+    // drive letters mapped to a share. A drive letter made with subst isn't recognised, as that needs a native call, so
+    // docs/testing.md says not to use one.
     private static bool HasSecondName(string real)
     {
         if (OperatingSystem.IsWindows())
         {
-            return real.StartsWith(@"\\", StringComparison.Ordinal) || real.StartsWith(@"\?", StringComparison.Ordinal);
+            return real.StartsWith(@"\\", StringComparison.Ordinal)
+                || real.StartsWith(@"\?", StringComparison.Ordinal)
+                || new DriveInfo(Path.GetPathRoot(real)!).DriveType == DriveType.Network;
         }
 
         string inside = real + "/";
