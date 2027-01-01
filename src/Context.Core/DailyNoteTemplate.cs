@@ -245,6 +245,12 @@ internal static class DailyNoteTemplate
                 for (int i = 0; i < section.Length; i++)
                 {
                     filled.Append(indent).Append(section[i]).Append(i < section.Length - 1 ? between : ending);
+
+                    // Checked per line: a long indent repeats on every one.
+                    if (filled.Length > max)
+                    {
+                        return null;
+                    }
                 }
             }
             else if (!FillInline(filled, body, date, time, Lines, max))

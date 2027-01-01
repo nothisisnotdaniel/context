@@ -688,6 +688,19 @@ public sealed class DesktopActionsTests : IDisposable
             data.State.TakeStartProblem());
     }
 
+    // 1181: a day's end or standup says the template problem in place of its success text, and after a failure's.
+    [Fact]
+    public void DayEndStatusText_TemplateProblem_ReplacesSuccess_FollowsFailure()
+    {
+        ActionResult done = new ActionResult(ActionKind.Done, ActionReason.None, "Done.");
+        ActionResult failed = new ActionResult(ActionKind.Done, ActionReason.WriteFailed, "Failed.");
+
+        Assert.Equal("Done.", DesktopActions.DayEndStatusText(done, true));
+        Assert.Equal("Why.", DesktopActions.DayEndStatusText(done with { TemplateProblem = "Why." }, true));
+        Assert.Equal("Failed.", DesktopActions.DayEndStatusText(failed, false));
+        Assert.Equal("Failed. Why.", DesktopActions.DayEndStatusText(failed with { TemplateProblem = "Why." }, false));
+    }
+
     // 1181 AC-7: the desktop texts keep the names; the status bar cleans them.
     [Fact]
     public void DailyTemplateText_EveryKind()

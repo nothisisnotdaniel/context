@@ -7225,6 +7225,16 @@ internal sealed class DesktopActions
             todos, calendar, calendarFeed, day, state.ReviewsForBriefing(), outlook, OutlookStatusLine.Text(status));
     }
 
+    /// <summary>
+    /// Job 1181: the status text of a day's end or standup. A run that created a note with the standard sections says
+    /// why: in place of the success text, after the text of a failure (the note exists then, so nothing would say it
+    /// again). Else the result's text.
+    /// </summary>
+    internal static string DayEndStatusText(ActionResult result, bool ok) =>
+        result.TemplateProblem is not { } problem ? result.Text
+            : ok ? problem
+            : $"{result.Text} {problem}";
+
     private ActionResult EndDayNow(DateOnly day)
     {
         DayEndResult result = dayEnd.CloseDay(day);

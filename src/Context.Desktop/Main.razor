@@ -7076,15 +7076,7 @@ else
                 }
 
                 bool ok = ended.Kind == ActionKind.Done && ended.Reason is ActionReason.None or ActionReason.Unchanged;
-                if (ok && ended.TemplateProblem is { } problem)
-                {
-                    // Job 1181: the day closed, but a note it created got the standard sections.
-                    ShowStatus(DesktopText.OneLine(problem), "red");
-                }
-                else
-                {
-                    ShowStatus(DesktopText.OneLine(ended.Text), ok ? "grey" : "red");
-                }
+                ShowDayEndStatus(ended, ok);
                 if (editor is not null && string.Equals(openName, name, StringComparison.Ordinal))
                 {
                     await editor.ReloadAsync();
@@ -7183,15 +7175,14 @@ else
     private void ShowStandup(ActionResult written)
     {
         bool ok = written.Kind == ActionKind.Done && (written.Reason is ActionReason.None or ActionReason.Unchanged);
-        if (ok && written.TemplateProblem is { } problem)
-        {
-            // Job 1181: the Standup item created the day's note with the standard sections.
-            ShowStatus(DesktopText.OneLine(problem), "red");
-            return;
-        }
-
-        ShowStatus(DesktopText.OneLine(written.Text), ok ? "grey" : "red");
+        ShowDayEndStatus(written, ok);
     }
+
+    // The answer of a day's end or standup: grey when done without a template problem, else red.
+    private void ShowDayEndStatus(ActionResult result, bool ok) =>
+        ShowStatus(
+            DesktopText.OneLine(DesktopActions.DayEndStatusText(result, ok)),
+            ok && result.TemplateProblem is null ? "grey" : "red");
 
     // The open note and where to write it, or null (with the reason in the status line) when there is nothing to
     // write: no note open, a sensitive note, unsaved changes, or the dialog was cancelled.

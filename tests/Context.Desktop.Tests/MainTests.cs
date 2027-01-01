@@ -3869,6 +3869,13 @@ public sealed class MainTests : IDisposable
         Assert.Equal("# B\n", File.ReadAllText(path));
         Assert.Equal(DailyTemplateLine + "# B\n", js.Markdown);
 
+        // A save before leaving the note shows the reason again after another message replaced it.
+        NoteEditor editor = cut.FindComponent<NoteEditor>().Instance;
+        await cut.InvokeAsync(editor.ShowCloseSaveFailed);
+        cut.WaitForAssertion(() => Assert.NotEqual(Refused, cut.Find(".main-status").TextContent), Wait);
+        await cut.InvokeAsync(async () => Assert.False(await editor.SaveFirstAsync()));
+        cut.WaitForAssertion(() => Assert.Equal(Refused, cut.Find(".main-status").TextContent), Wait);
+
         File.Delete(Path.Combine(data.Root, NoteTemplates.FolderName, "A.md"));
         await js.Change(cut, DailyTemplateLine + "# B\nmore\n");
         cut.WaitForAssertion(() => Assert.Equal(1, data.AutoSave.Pending), Wait);

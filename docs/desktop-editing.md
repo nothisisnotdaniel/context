@@ -28,7 +28,7 @@ see docs/key-bindings.md; `/save`; `LockOpen`); a
 refusal or failure shows its red text, keeps the text (no remount) and starts no new save without a new edit; an
 auto save refused as `Busy` restores the previous status and waits for the next pause. Job 1181: after a
 save refused as `SecondTemplate` no auto save runs while the text still declares a daily template (the red text
-stays); an edit that drops or changes the line saves after the next pause, and an explicit save always tries.
+stays, and a skipped save, also the one before leaving the note, shows it again); an edit that drops or changes the line saves after the next pause, and an explicit save always tries.
 After `Done` the editor is
 marked clean only through `ContextEditor.markCleanIf(element, markdown)` (compare and mark in one JS turn), so text
 typed during a save stays dirty and saves after the next pause. The pause is cancelled on reload, `ShowSavedAsync`,
@@ -300,7 +300,8 @@ kept, one write, none when nothing is due) and appends `- <text>` lines to `## M
 `## Moved from <D>` in D+1's (created after the move; in a prose note the moved section still goes after an existing
 `## Worked`); `CloseDay(D)` is exactly `MoveTodos(D)`, so nothing due writes nothing. Job 1181: a missing note is
 created from the daily template (one lookup per close, DayEnd's injected `localNow` clock) and
-`DayEndResult.TemplateProblem` names the day's note when both notes are created. Every edit is `ReadForEdit` +
+`DayEndResult.TemplateProblem` names the day's note when both notes are created; the desktop shows that problem in red
+in place of the success text, or after the text of a failure. Every edit is `ReadForEdit` +
 `SaveIfUnchanged` with 3 retries; a sensitive D (or D+1 for the move) is never read or written.
 **Forms** (job 584): `DayEnd.DailyForm(text)` is `Bullet` when the body after the `# ` title line is non-empty and
 every non-blank line starts with `- ` or two spaces, else `Prose`, chosen per note. A prose note gets every section

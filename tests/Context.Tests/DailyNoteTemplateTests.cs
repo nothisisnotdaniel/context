@@ -323,6 +323,17 @@ public sealed class DailyNoteTemplateTests : IDisposable
         Assert.Null(DailyNoteTemplate.Compose(template, Today, LocalNow, () => (string.Empty, "- " + big + "\n")));
     }
 
+    // AC-4 (Core): a long indent before a token repeats on every section line; the cap stops it part way, long before
+    // the ten billion characters the whole section would need.
+    [Fact]
+    public void Compose_LongIndentOverMaxEditBytes_Null()
+    {
+        string template = new string(' ', 1_000_000) + "{{todos}}\n";
+        string todos = string.Concat(Enumerable.Repeat("- a\n", 10_000));
+
+        Assert.Null(DailyNoteTemplate.Compose(template, Today, LocalNow, () => (string.Empty, todos)));
+    }
+
     // AC-4: a template whose filled text is too big gives the standard note and names it as unreadable.
     [Fact]
     public void ComposeFor_FilledTooBig_StandardNoteAndUnreadable()
