@@ -686,6 +686,45 @@ img.ProseMirror-separator {
   outline-offset: 2px;
 }
 
+/* Job 1182: the habit ticks drawn at a daily note's {{habits}} line, one checkbox per habit; the line's source is
+   hidden while the habits are drawn (a widget: it changes no text). Theme colours only. */
+.note-editor-body .habits-source-hidden {
+  display: none;
+}
+
+.note-editor-body .habits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0.25em 0;
+}
+
+.note-editor-body .habits .habit {
+  align-items: center;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.note-editor-body .habits .habit input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.note-editor-body .habits .habits-problem,
+.note-editor-body .habits .habits-none {
+  margin: 0;
+}
+
+.note-editor-body .habits .habits-problem {
+  color: var(--red);
+}
+
+.note-editor-body .habits .habits-none {
+  color: var(--grey);
+}
+
 /* Job 692: a Markdown table paragraph is drawn as a table (a widget: it changes no text) while the cursor is
    elsewhere; its source is hidden until the cursor enters it. Theme colours only, the same shape in every theme. */
 .note-editor-body .table-source-hidden {

@@ -236,7 +236,7 @@
                                     <NoteEditor @key="(name, sensitive, link)" @ref="pane.Editor" Name="@name" Sensitive="sensitive" JournalLink="link"
                                                 Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
                                                 OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
-                                                OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite"
+                                                OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink" OnRewrite="AskRewrite" OnHabitToggled="TickHabit"
                                                 OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="() => EditorLoaded(pane)" Quiet="pane.Quiet"
                                                 PageActions="@(active ? PageActionsFor(snapshot) : [])" PageActionsDisabled="PageActionsDisabled" OnPageAction="RunPageAction" OnMenuOpen="CloseTopBarPopovers" />
                                     @if (active)
@@ -6808,6 +6808,17 @@ else
         else
         {
             ShowStatus(DesktopText.OneLine(opened.Text), "red");
+        }
+    }
+
+    // Job 1182: a habit's checkbox in a daily note changed: the tick goes into habits.json, never into the note. Only a
+    // refusal or failure shows (a red line); the editor then draws the ticks as they are stored.
+    private async Task TickHabit(HabitTick tick)
+    {
+        ActionResult saved = await Actions.SetHabitTick(tick.Day, tick.Id, tick.Ticked);
+        if (saved.Kind != ActionKind.Done)
+        {
+            ShowStatus(DesktopText.OneLine(saved.Text), "red");
         }
     }
 

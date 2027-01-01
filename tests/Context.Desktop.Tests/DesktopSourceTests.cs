@@ -38,11 +38,13 @@ public sealed class DesktopSourceTests
     // 1092: NoteHistory.ThinByAge and SettingsStore.SaveThinByAge. 1125: DecisionAnswer.Decide and AddOption, the text
     // edits of DesktopActions.DecideQuestion and AddQuestionOption. 1136: VerdictIntake.SendToVerdict (VerdictSent.Save is
     // matched by Save). 1138: VerdictEdit.ReplaceDecision and AppendDecision, the text edits of
-    // DesktopActions.PrepareVerdictDecision (VerdictTaken.Save is matched by Save).
+    // DesktopActions.PrepareVerdictDecision (VerdictTaken.Save is matched by Save). 1182: HabitStore.AddHabit,
+    // RenameHabit, RemoveHabit and SetTick (components reach DesktopActions' own first three only as Actions.AddHabit(,
+    // Actions.RenameHabit( and Actions.RemoveHabit(, which are let through).
     private static readonly Regex Writes = new(
-        @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|ProtectVersion|UnprotectVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
+        @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|ProtectVersion|UnprotectVersion|SaveOnThisDayBanner|AddHabit|RenameHabit|RemoveHabit)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|SetTextAndDue|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder|ThinByAge|SaveThinByAge|Decide|AddOption|SendToVerdict|ReplaceDecision|AppendDecision)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|SetTextAndDue|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder|ThinByAge|SaveThinByAge|Decide|AddOption|SendToVerdict|ReplaceDecision|AppendDecision|AddHabit|RenameHabit|RemoveHabit|SetTick)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -1982,9 +1984,14 @@ public sealed class DesktopSourceTests
         // 957: NoteLinkPicks adds one; it only reads through NoteLinkPicksSource (DesktopState.NoteLinkPicks: List() names without ListSensitive() ones).
         // 1012: OnWorkItemHover adds one; it only raises WorkItemHovered, and only for 1 to 999999999.
         // 1116: OnRewrite adds one; it only raises RewritePicked, and only for a kind AiRewrite.KindOf knows.
-        Assert.Equal(22, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 1182: OnHabitToggled adds one; it only raises HabitToggled, and only for an id HabitStore.IsId accepts.
+        Assert.Equal(23, Regex.Matches(text, @"\[JSInvokable").Count);
         Assert.Contains(
             "public Task OnRewrite(string kind) =>\n        AiRewrite.KindOf(kind) is not null ? RewritePicked?.Invoke(kind) ?? Task.CompletedTask : Task.CompletedTask;",
+            text.Replace("\r\n", "\n", StringComparison.Ordinal),
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "public Task OnHabitToggled(string id, bool ticked) =>\n        HabitStore.IsId(id) ? HabitToggled?.Invoke(id, ticked) ?? Task.CompletedTask : Task.CompletedTask;",
             text.Replace("\r\n", "\n", StringComparison.Ordinal),
             StringComparison.Ordinal);
         Assert.Contains(
@@ -2095,8 +2102,8 @@ public sealed class DesktopSourceTests
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
         // 836: the bundle (sidebars.js, not view.js) reports the window's width through OnViewportWidth. 1012: the view
         // reports a hovered work item reference through OnWorkItemHover. 1116: the rewrite popup reports its pick through
-        // OnRewrite.
-        List<string> callbacks = ["DecisionPicks", "MoveTargets", "NoteLinkPicks", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnRewrite", "OnTag", "OnWebLink", "OnWorkItemHover"];
+        // OnRewrite. 1182: a checkbox of the habits widget reports its change through OnHabitToggled.
+        List<string> callbacks = ["DecisionPicks", "MoveTargets", "NoteLinkPicks", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnHabitToggled", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnRewrite", "OnTag", "OnWebLink", "OnWorkItemHover"];
         if (file == "wwwroot/editor/editor.js")
         {
             callbacks.Add("OnViewportWidth");

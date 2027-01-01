@@ -31,7 +31,9 @@
    the prices of the models, and shows what is left this month. Job 1079: Backup (after Graphs) writes the open
    graph as one ZIP into a remembered folder outside it (DesktopState.BackupSetting); BackupGuard lets Main save the
    open notes first. Job 1088: Restore from backup in the same section checks a chosen ZIP for a chosen empty folder,
-   asks in RestoreDialog, then restores it there as a new graph; the open graph stays open. *@
+   asks in RestoreDialog, then restores it there as a new graph; the open graph stays open. Job 1182: Habits (after
+   Backup) lists the graph's active habits from DesktopState.Habits with Rename and Remove (asked in ConfirmDialog; the
+   earlier ticks stay in habits.json) and adds one by name; the ticks themselves are set in a daily note's widget. *@
 
 <section class="page settings-panel" aria-label="Settings">
     <div class="panel-bar">
@@ -628,6 +630,67 @@
                        Problems="preview.Problems" Name="@restoreName" NameChanged="RestoreNameTyped" Error="@restoreError"
                        Busy="busy" OnConfirm="RestoreConfirmed" OnCancel="CancelRestore" />
     }
+    <h3>Habits</h3>
+    @if (habits is null)
+    {
+        <p class="habits-state grey">Loading…</p>
+    }
+    else
+    {
+        @if (habits.Unreadable)
+        {
+            <p class="habits-state red">@HabitsUnreadableText</p>
+        }
+        else if (habits.Active.Count == 0)
+        {
+            <p class="habits-state grey">@HabitsNoneText</p>
+        }
+        else
+        {
+            <ul class="habit-list" aria-label="Habits">
+                @foreach (Habit habit in habits.Active)
+                {
+                    string shownHabit = DesktopText.OneLine(habit.Name);
+                    <li class="habit-row" data-id="@habit.Id">
+                        @if (renamingHabit == habit.Id)
+                        {
+                            <input type="text" class="habit-rename-field" @key="habitRenameKey"
+                                   maxlength="@HabitStore.MaxNameLength" autocomplete="off" spellcheck="false"
+                                   disabled="@busy" aria-label="@($"New name for {shownHabit}")" value="@habit.Name"
+                                   @oninput="HabitRenameTyped" @onkeydown="e => SaveHabitName(e)" />
+                            <button type="button" class="habit-save" disabled="@busy" @onclick="() => SaveHabitName(null)">Save name</button>
+                            <button type="button" class="habit-cancel" disabled="@busy" @onclick="CancelHabitRename">Cancel</button>
+                        }
+                        else
+                        {
+                            <span class="habit-name cut" title="@shownHabit">@shownHabit</span>
+                            <button type="button" class="habit-rename" disabled="@busy" aria-label="@($"Rename {shownHabit}")"
+                                    @onclick="() => StartHabitRename(habit)">Rename</button>
+                            <button type="button" class="habit-remove" disabled="@busy" aria-label="@($"Remove {shownHabit}")"
+                                    @onclick="() => AskRemoveHabit(habit)">Remove</button>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        <div class="habit-entry">
+            <input type="text" class="habit-name-field" @key="habitFieldKey"
+                   maxlength="@HabitStore.MaxNameLength" autocomplete="off" spellcheck="false"
+                   disabled="@busy" aria-label="Habit name" placeholder="New habit"
+                   @oninput="HabitTyped" @onkeydown="e => AddHabit(e)" />
+            <button type="button" class="habit-add" disabled="@busy" @onclick="() => AddHabit(null)">Add habit</button>
+        </div>
+        @if (habitText.Length > 0)
+        {
+            <p class="habit-result @habitCss">@habitText</p>
+        }
+    }
+    <p class="habits-hint grey">@HabitsHintText</p>
+    @if (removingHabit is Habit doomedHabit)
+    {
+        <ConfirmDialog Question="@RemoveHabitQuestion(doomedHabit.Name)" ConfirmLabel="Remove" Busy="busy"
+                       OnConfirm="RemoveHabitConfirmed" OnCancel="CancelDialog" />
+    }
     <h3>Sensitive notes</h3>
     @if (key is null)
     {
@@ -766,6 +829,22 @@
     public const string RestoreLeftText =
         "The backup was checked, but Settings was closed. Open Settings and choose the backup again.";
     public const string BackupHintText = "The calendar link isn't in the backup. Paste it again after a restore.";
+
+    /// <summary>
+    /// Job 1182: the Habits section's line for a habits.json that can't be read; it is never overwritten.
+    /// </summary>
+    public const string HabitsUnreadableText = HabitFileException.Text;
+
+    /// <summary>The Habits section's line while the graph has no active habit.</summary>
+    public const string HabitsNoneText = "No habits yet.";
+
+    /// <summary>The Habits section's hint: where the habits show and where the ticks go.</summary>
+    public const string HabitsHintText =
+        "A daily note shows these habits where its text has a {{habits}} line. Ticks are kept in habits.json, not in the note.";
+
+    /// <summary>The question before a habit is removed.</summary>
+    public static string RemoveHabitQuestion(string name) =>
+        $"Remove the habit {DesktopText.OneLine(name)}? Its earlier ticks stay.";
     public const string RemoveQuestion = "Remove the calendar link? The downloaded calendar copy is deleted too.";
 
     // Job 992: the Azure DevOps section.
@@ -888,6 +967,18 @@
     private RestorePreview? restore;
     private string restoreName = string.Empty;
     private string restoreError = string.Empty;
+    // Job 1182: the Habits section (null while loading), the typed name of a new habit, the habit being renamed with
+    // its typed name, the one Remove asks about, and the section's latest result (in the section and the status bar).
+    private HabitsView? habits;
+    private string typedHabit = string.Empty;
+    private int habitFieldKey;
+    private string? renamingHabit;
+    private string typedHabitName = string.Empty;
+    private int habitRenameKey;
+    private Habit? removingHabit;
+    private string habitText = string.Empty;
+    private string habitCss = string.Empty;
+    private long habitResultId;
     private string typedRepository = string.Empty;
     private int repositoryFieldKey;
     // Job 455: the id of this section's latest result in the status bar.
@@ -1040,7 +1131,7 @@
         chosenTheme is not null && customThemes is not null && link is not null && outlook is not null
         && callNotify is not null && onThisDay is not null && fetchTitles is not null && screenshots is not null
         && keyBindings is not null && repositories is not null && devOpsSetting is not null && aiSetting is not null
-        && graphList is not null && backup is not null && key is not null && pro is not null;
+        && graphList is not null && backup is not null && habits is not null && key is not null && pro is not null;
 
     protected override void OnInitialized()
     {
@@ -1768,6 +1859,7 @@
         RepositoryFoldersView repositoriesNow = await State.RepositoryFolders();
         GraphsView graphsNow = await State.GraphList();
         BackupView backupNow = await State.BackupSetting();
+        HabitsView habitsNow = await State.Habits();
         SensitiveKeyView keyNow = await State.SensitiveKey();
         KeyBindingMap keyBindingsNow = await State.KeyBindingSetting();
         if (mine == request)
@@ -1777,6 +1869,7 @@
             repositories = repositoriesNow;
             graphList = graphsNow;
             backup = backupNow;
+            habits = habitsNow;
             link = linkNow;
             outlook = outlookNow;
             fetchTitles = fetchTitlesNow;
@@ -2526,6 +2619,143 @@
         await Load();
     }
 
+    private void HabitTyped(ChangeEventArgs e)
+    {
+        typedHabit = e.Value?.ToString() ?? string.Empty;
+        ShowHabit(string.Empty, string.Empty);
+    }
+
+    // Job 1182: Enter in the habit field or Add habit; an added habit empties the field.
+    private async Task AddHabit(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.AddHabit(typedHabit);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            typedHabit = string.Empty;
+            habitFieldKey++;
+        }
+
+        await HabitDone(result);
+    }
+
+    private void StartHabitRename(Habit habit)
+    {
+        if (!busy)
+        {
+            renamingHabit = habit.Id;
+            typedHabitName = habit.Name;
+            habitRenameKey++;
+            ShowHabit(string.Empty, string.Empty);
+        }
+    }
+
+    private void CancelHabitRename()
+    {
+        if (!busy)
+        {
+            renamingHabit = null;
+            typedHabitName = string.Empty;
+        }
+    }
+
+    private void HabitRenameTyped(ChangeEventArgs e)
+    {
+        typedHabitName = e.Value?.ToString() ?? string.Empty;
+        ShowHabit(string.Empty, string.Empty);
+    }
+
+    // Enter in the rename field or Save name; a saved name ends the renaming, a refused one keeps the field.
+    private async Task SaveHabitName(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy || renamingHabit is not string id)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.RenameHabit(id, typedHabitName);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            renamingHabit = null;
+            typedHabitName = string.Empty;
+        }
+
+        await HabitDone(result);
+    }
+
+    private void AskRemoveHabit(Habit habit)
+    {
+        if (!busy)
+        {
+            removingHabit = habit;
+        }
+    }
+
+    // The dialog's Remove: the habit leaves every widget; its earlier ticks stay in habits.json.
+    private async Task RemoveHabitConfirmed(Confirmation confirmed)
+    {
+        if (busy || removingHabit is not Habit doomed)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.RemoveHabit(doomed.Id, confirmed);
+        }
+        finally
+        {
+            busy = false;
+            removingHabit = null;
+        }
+
+        if (result.Kind == ActionKind.Done && renamingHabit == doomed.Id)
+        {
+            renamingHabit = null;
+        }
+
+        await HabitDone(result);
+    }
+
+    private async Task HabitDone(ActionResult result)
+    {
+        ShowHabit(result.Text, result.Kind == ActionKind.Done ? "accent" : "red");
+        await Load();
+    }
+
+    private void ShowHabit(string text, string css)
+    {
+        habitText = DesktopText.OneLine(text);
+        habitCss = css;
+        habitResultId = Bar.Update(habitResultId, habitText, css);
+    }
+
     private void RepositoryTyped(ChangeEventArgs e)
     {
         typedRepository = e.Value?.ToString() ?? string.Empty;
@@ -3093,6 +3323,7 @@
             removingAiKey = false;
             aiAsked = null;
             deletingTheme = null;
+            removingHabit = null;
             headingsQuestion = null;
             headingNotes = [];
         }

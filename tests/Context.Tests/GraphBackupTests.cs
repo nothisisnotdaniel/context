@@ -33,7 +33,7 @@ public sealed class GraphBackupTests : IDisposable
         }
     }
 
-    // Every kind of file a graph holds that goes into the ZIP.
+    // Every kind of file a graph holds that goes into the ZIP (1182: habits.json too).
     private static readonly string[] Included =
     [
         "Plan.md",
@@ -49,6 +49,7 @@ public sealed class GraphBackupTests : IDisposable
         "decision-folder.json",
         "pinned.json",
         "recent.json",
+        "habits.json",
         "ai-costs.jsonl",
         "data.xyz",
         "x.tmp",

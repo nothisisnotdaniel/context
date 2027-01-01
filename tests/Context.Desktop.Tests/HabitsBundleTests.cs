@@ -1,0 +1,205 @@
+using System.Text.Json;
+
+namespace Context.Tests;
+
+// Job 1182 AC-5, AC-6, AC-11: the habits widget in the bundled editor.js, run in Jint (no browser, no DOM) through the
+// habitsJson and habitsWidgetTest hooks, and the sources and built files it needs.
+public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
+{
+    private const string Habits =
+        "{\"habits\":[{\"id\":\"h1\",\"name\":\"Walk\",\"ticked\":true},{\"id\":\"h2\",\"name\":\"<b>x</b>\",\"ticked\":false}]}";
+
+    private const string Daily = "# Thursday⟦\n\n{{habits}}\n\nNotes\n";
+
+    private readonly EditorBundle bundle;
+
+    public HabitsBundleTests(EditorBundle bundle)
+    {
+        this.bundle = bundle;
+    }
+
+    private sealed record Applied(string Shown, string? Text, bool Accepted, string Markdown, bool SameDoc, int UndoBefore, int UndoAfter, bool Changed);
+
+    // habitsJson types " x" at the document's end first, so each markdown ends in a line other than the one under test.
+    private Applied Apply(string markdown, string? json)
+    {
+        string call = "ContextEditor.habitsJson(" + JsonSerializer.Serialize(markdown) + ", "
+            + (json is null ? "null" : JsonSerializer.Serialize(json)) + ")";
+        using JsonDocument outer = JsonDocument.Parse(bundle.Json(call));
+        using JsonDocument doc = JsonDocument.Parse(outer.RootElement.GetString()!);
+        JsonElement root = doc.RootElement;
+        JsonElement text = root.GetProperty("text");
+        return new Applied(
+            root.GetProperty("shown").GetString()!,
+            text.ValueKind == JsonValueKind.Null ? null : text.GetString(),
+            root.GetProperty("accepted").GetBoolean(),
+            root.GetProperty("markdown").GetString()!,
+            root.GetProperty("sameDoc").GetBoolean(),
+            root.GetProperty("undoBefore").GetInt32(),
+            root.GetProperty("undoAfter").GetInt32(),
+            root.GetProperty("changed").GetBoolean());
+    }
+
+    // The habitsWidgetTest result for markdown and json against a fake document, as a cloned JSON element.
+    private JsonElement Widget(string markdown, string json)
+    {
+        string result = bundle.Json("""
+            (() => {
+              const element = tag => ({
+                tagName: tag.toUpperCase(), className: "", contentEditable: "inherit", textContent: "", children: [],
+                listeners: [], attributes: {},
+                appendChild(child) { this.children.push(child); return child; },
+                addEventListener(type, listener) { this.listeners.push({ type, listener }); },
+                setAttribute(name, value) { this.attributes[name] = String(value); },
+              });
+              globalThis.document = { createElement: element };
+              try {
+                return ContextEditor.habitsWidgetTest(
+            """ + JsonSerializer.Serialize(markdown) + ", " + JsonSerializer.Serialize(json) + """
+            );
+              } finally {
+                delete globalThis.document;
+              }
+            })()
+            """);
+        using JsonDocument outer = JsonDocument.Parse(result);
+        using JsonDocument doc = JsonDocument.Parse(outer.RootElement.GetString()!);
+        return doc.RootElement.Clone();
+    }
+
+    private static string[] Strings(JsonElement array) => array.EnumerateArray().Select(e => e.GetString()!).ToArray();
+
+    // AC-5: the habits draw over the {{habits}} line without changing the document, the Markdown or the undo history;
+    // the line stays in the saved text.
+    [Fact]
+    public void SetHabits_DrawsWidget_DocAndUndoUnchanged()
+    {
+        Applied applied = Apply(Daily, Habits);
+
+        Assert.Equal("widget", applied.Shown);
+        Assert.Equal("{{habits}}", applied.Text);
+        Assert.True(applied.Accepted);
+        Assert.True(applied.SameDoc);
+        Assert.False(applied.Changed);
+        Assert.Equal(applied.UndoBefore, applied.UndoAfter);
+        Assert.True(applied.UndoBefore > 0);
+        Assert.Contains("\n{{habits}}\n", applied.Markdown, StringComparison.Ordinal);
+        Assert.Equal("# Thursday\n\n{{habits}}\n\nNotes x\n", applied.Markdown);
+    }
+
+    // AC-6: without habits (null) or with a caret on the line the source shows as text; malformed JSON is refused.
+    [Fact]
+    public void SetHabits_NullCaretOrMalformed_SourceShown()
+    {
+        Assert.Equal("source", Apply(Daily, null).Shown);
+        Assert.Equal("source", Apply("# Thursday\n\n{{hab⟦its}}\n\nEnd\n", Habits).Shown);
+
+        foreach (string bad in new[] { "[]", "{\"habits\":[{\"id\":\"x1\",\"name\":\"A\",\"ticked\":true}]}",
+            "{\"habits\":[{\"id\":\"h1\",\"name\":\"\",\"ticked\":true}]}", "{\"habits\":[{\"id\":\"h1\",\"name\":\"A\",\"ticked\":1}]}",
+            "{\"habits\":[{\"id\":\"h1\",\"name\":\"" + new string('a', 61) + "\",\"ticked\":true}]}", "not json" })
+        {
+            Applied refused = Apply(Daily, bad);
+            Assert.False(refused.Accepted);
+            Assert.Equal("source", refused.Shown);
+            Assert.True(refused.SameDoc);
+        }
+    }
+
+    // AC-6: a {{habits}} line in a code block, or with other text on it, stays plain text; no line means no widget.
+    [Fact]
+    public void SetHabits_CodeBlockOrOtherText_NoWidget()
+    {
+        Applied code = Apply("# Day⟦\n\n```\n{{habits}}\n```\n\nEnd\n", Habits);
+        Assert.Equal("none", code.Shown);
+        Assert.Contains("```\n{{habits}}\n```", code.Markdown, StringComparison.Ordinal);
+
+        Assert.Equal("none", Apply("# Day⟦\n\nSee {{habits}} here\n", Habits).Shown);
+        Assert.Equal("none", Apply("# Day⟦\n\nNotes\n", Habits).Shown);
+        Applied spaced = Apply("# Day⟦\n\n  {{habits}}  \n\nEnd\n", Habits);
+        Assert.Equal("widget", spaced.Shown);
+        Assert.True(spaced.SameDoc);
+    }
+
+    // AC-5, AC-11: one checkbox per habit, names as textContent (<b>x</b> shows those characters, no child element); a
+    // change calls OnHabitToggled with the id and the new tick, and never changes the document or marks it dirty.
+    [Fact]
+    public void Widget_CheckboxesCallOnHabitToggled_DocUnchanged()
+    {
+        JsonElement root = Widget(Daily, Habits);
+
+        JsonElement div = root.GetProperty("dom");
+        Assert.Equal("DIV", div.GetProperty("tag").GetString());
+        Assert.Equal("habits", div.GetProperty("className").GetString());
+        Assert.Equal("false", div.GetProperty("contentEditable").GetString());
+        Assert.Equal(["mousedown"], Strings(div.GetProperty("listeners")));
+        JsonElement[] labels = div.GetProperty("children").EnumerateArray().ToArray();
+        Assert.Equal(2, labels.Length);
+        Assert.All(labels, l => Assert.Equal("LABEL", l.GetProperty("tag").GetString()));
+        JsonElement[] boxes = labels.Select(l => l.GetProperty("children")[0]).ToArray();
+        Assert.All(boxes, b => Assert.Equal("checkbox", b.GetProperty("type").GetString()));
+        Assert.Equal([true, false], boxes.Select(b => b.GetProperty("checked").GetBoolean()));
+        Assert.Equal(["h1", "h2"], boxes.Select(b => b.GetProperty("attributes").GetProperty("data-id").GetString()));
+        Assert.All(boxes, b => Assert.Equal(["change"], Strings(b.GetProperty("listeners"))));
+        JsonElement[] names = labels.Select(l => l.GetProperty("children")[1]).ToArray();
+        Assert.Equal(["Walk", "<b>x</b>"], names.Select(n => n.GetProperty("textContent").GetString()));
+        Assert.All(names, n => Assert.Empty(n.GetProperty("children").EnumerateArray()));
+        Assert.All(names, n => Assert.Equal("habit-name", n.GetProperty("className").GetString()));
+
+        Assert.Equal(
+            [["OnHabitToggled", "h1", "False"], ["OnHabitToggled", "h2", "True"]],
+            root.GetProperty("calls").EnumerateArray().Select(c => c.EnumerateArray().Select(a => a.ToString()).ToArray()).ToArray());
+        Assert.False(root.GetProperty("dirty").GetBoolean());
+        Assert.Equal("# Thursday\n\n{{habits}}\n\nNotes\n", root.GetProperty("markdown").GetString());
+    }
+
+    // A mousedown on the widget's own box moves the caret onto the {{habits}} line (its source shows then), without
+    // changing the text.
+    [Fact]
+    public void Widget_MouseDown_CaretToLine()
+    {
+        JsonElement root = Widget(Daily, Habits);
+
+        Assert.Equal(1, root.GetProperty("prevented").GetInt32());
+        Assert.Equal(1, root.GetProperty("focused").GetInt32());
+        Assert.Equal("{{habits}}", root.GetProperty("caretText").GetString());
+        Assert.False(root.GetProperty("dirty").GetBoolean());
+    }
+
+    // The problem and the no-habits texts.
+    [Fact]
+    public void Widget_ProblemAndNone()
+    {
+        JsonElement problem = Widget(Daily, "{\"problem\":\"Can't read habits.json.\"}").GetProperty("dom");
+        JsonElement line = Assert.Single(problem.GetProperty("children").EnumerateArray());
+        Assert.Equal("habits-problem red", line.GetProperty("className").GetString());
+        Assert.Equal("Can't read habits.json.", line.GetProperty("textContent").GetString());
+
+        JsonElement none = Widget(Daily, "{\"habits\":[]}").GetProperty("dom");
+        JsonElement grey = Assert.Single(none.GetProperty("children").EnumerateArray());
+        Assert.Equal("habits-none grey", grey.GetProperty("className").GetString());
+        Assert.Equal("No habits yet. Add them in Settings.", grey.GetProperty("textContent").GetString());
+    }
+
+    // The stylesheets hold the widget's rules, the bundle the hooks and setHabits; habits.js makes no markup of text.
+    [Fact]
+    public void Sources_HoldTheWidget()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string Read(params string[] parts) => File.ReadAllText(Path.Combine([desktop, .. parts]));
+        foreach (string css in new[] { Read("editor", "src", "editor.css"), Read("wwwroot", "editor", "editor.css") })
+        {
+            Assert.Contains(".note-editor-body .habits-source-hidden {\n  display: none;\n}", css.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+            Assert.Contains(".note-editor-body .habits {", css, StringComparison.Ordinal);
+            Assert.Contains(".note-editor-body .habits .habits-problem {\n  color: var(--red);\n}", css.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        }
+
+        string built = Read("wwwroot", "editor", "editor.js");
+        Assert.Contains("habitsJson", built, StringComparison.Ordinal);
+        Assert.Contains("setHabits", built, StringComparison.Ordinal);
+        string habits = Read("editor", "src", "habits.js");
+        foreach (string forbidden in new[] { "innerHTML", "outerHTML", "insertAdjacentHTML", "document.", "eval(", "new Function" })
+        {
+            Assert.DoesNotContain(forbidden, habits, StringComparison.Ordinal);
+        }
+    }
+}

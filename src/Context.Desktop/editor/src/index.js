@@ -1,7 +1,7 @@
 // The bundle's entry: everything the page and the tests use hangs off globalThis.ContextEditor.
 import { roundTrip, isLossless, renamedLinkMarkdown, inlineNodes, docJson, lowerInvariant, webHref, mailHref, splitTitle, outline, attributeRows, editAttributes, attributeSplit, isOutlineBody, oldEscapeCleanupJson, escapesReadDocJson, MaxEscapeChecks } from "./markdown.js";
 import { chipDom, headingDom } from "./schema.js";
-import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, changedCodeBlocksSpliceJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, scrollToLine, lineBlockText, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, optionPointsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, setWorkItemHover, setWorkItemTip, workItemDecorationsJson, workItemMetaJson, isDrawingSrc, imageViewTest, imageKeyJson, removedImageJson, removeImage, appendSummary, appendedSummaryJson, addTodoLine, addedTodoLinesJson, setRewrite, rewriteSelection, replaceSelection, rewrittenJson, rewritePopupTest, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves, chipKeyJson, clickedChipJson, escapeStoppedJson, inlineCodeCopiesJson, inlineCodeTabJson, selectedText, selectedTextFor, tablePreviewJson, tableKeyJson, tableWidgetTest, noteLinkTargetsJson, noteLinkPickJson } from "./view.js";
+import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, changedCodeBlocksSpliceJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, scrollToLine, lineBlockText, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, optionPointsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, setWorkItemHover, setWorkItemTip, workItemDecorationsJson, workItemMetaJson, isDrawingSrc, imageViewTest, imageKeyJson, removedImageJson, removeImage, appendSummary, appendedSummaryJson, addTodoLine, addedTodoLinesJson, setRewrite, rewriteSelection, replaceSelection, rewrittenJson, rewritePopupTest, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves, chipKeyJson, clickedChipJson, escapeStoppedJson, inlineCodeCopiesJson, inlineCodeTabJson, selectedText, selectedTextFor, tablePreviewJson, tableKeyJson, tableWidgetTest, habitsJson, habitsWidgetTest, setHabits, noteLinkTargetsJson, noteLinkPickJson } from "./view.js";
 import { tableRows } from "./table.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText } from "./todomove.js";
 import { glossaryMatches } from "./glossary.js";
@@ -147,6 +147,9 @@ globalThis.ContextEditor = Object.freeze({
   tablePreviewJson,
   tableKeyJson,
   tableWidgetTest,
+  // Job 1182: the habits widget at a daily note's {{habits}} line over a ⟦ ⟧ selection, and over a fake document.
+  habitsJson,
+  habitsWidgetTest,
   typedAtMarkdown,
   typedAtJson,
   // Job 329: ticking a task item keeps its kind.
@@ -240,6 +243,8 @@ globalThis.ContextEditor = Object.freeze({
   decisionReferencesIn,
   setDecisionTitles,
   setGlossary,
+  // Job 1182: the habits a daily note's widget draws.
+  setHabits,
   // Job 1012: the work item hover on or off, and one item's Azure DevOps tip.
   setWorkItemHover,
   setWorkItemTip,

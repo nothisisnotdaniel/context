@@ -116,7 +116,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   job 1079), `RestoreBackup` (`GraphRestore`), `RemoveFolderPaths` and `CloseFolder` (called by it, job 1088),
   `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), `Decide` and `AddOption` (`DecisionAnswer`, the note texts
   of an open question's page, job 1125), `SendToVerdict` (`VerdictIntake`, job 1136), `ReplaceDecision`
-  and `AppendDecision` (`VerdictEdit`, job 1138), the day's end
+  and `AppendDecision` (`VerdictEdit`, job 1138), `HabitStore`'s `AddHabit`, `RenameHabit`, `RemoveHabit` and `SetTick`
+  (job 1182; of these only the calls on `Actions`, `Actions.AddHabit(`, `Actions.RenameHabit(` and
+  `Actions.RemoveHabit(`, are allowed in a `.razor` file), the day's end
   (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive notes `Seal`, `AddRecipient`,
   `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`, and for graphs (job 666) `GraphRegistry`'s `Register`,
   `Unregister` and `SaveChoice`) appear only in `DesktopActions.cs` (exemptions: `GraphStart.cs`'s one
@@ -258,6 +260,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/ai.md](docs/ai.md): AI requests to Claude: the one layer, the dialog that asks, Settings, the log.
   - [docs/journal.md](docs/journal.md): the journal page (`/journal`), Core's `Journal`, its bound files and
     Outlook reads.
+  - [docs/habits.md](docs/habits.md): habits and their daily ticks: `habits.json`, limits, the `{{habits}}` widget
+    in a daily note, the Settings section.
   - [docs/on-this-day.md](docs/on-this-day.md): the On this day banner, its matching rule, setting, top-bar button
     and page.
   - [docs/changelog-notes.md](docs/changelog-notes.md): the changelog notes at a new release's first start.

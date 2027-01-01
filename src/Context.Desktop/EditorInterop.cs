@@ -74,8 +74,9 @@ public sealed record InlineImage
 /// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="ImageDeleteAsked"/>,
 /// <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/>,
 /// <see cref="Changed"/>, (job 836) <see cref="ViewportWidthChanged"/>, (job 1012) <see cref="WorkItemHovered"/>,
-/// (job 1116) <see cref="RewritePicked"/> and (job 583, from <c>wwwroot/titlebar/titlebar.js</c>)
-/// <see cref="TitleBarChanged"/>, and the component decides what to open, show or store.
+/// (job 1116) <see cref="RewritePicked"/>, (job 1182) <see cref="HabitToggled"/> and (job 583, from
+/// <c>wwwroot/titlebar/titlebar.js</c>) <see cref="TitleBarChanged"/>, and the component decides what to open, show or
+/// store.
 /// </summary>
 internal sealed class EditorInterop
 {
@@ -233,6 +234,13 @@ internal sealed class EditorInterop
     /// knows; the component asks about the request.
     /// </summary>
     public event Func<string, Task>? RewritePicked;
+
+    /// <summary>
+    /// Raised with the habit id and its new tick when a checkbox of a daily note's habits widget changed (job 1182),
+    /// only for an id of the form <c>h&lt;n&gt;</c>; the component hands it on to the page, which keeps it in
+    /// <c>habits.json</c>.
+    /// </summary>
+    public event Func<string, bool, Task>? HabitToggled;
 
     /// <summary>
     /// Answers the picker's query (job 349): the matching decisions as (label, reference, headline, open). Set by the
@@ -409,6 +417,14 @@ internal sealed class EditorInterop
             "ContextEditor.setGlossary",
             element,
             System.Text.Json.JsonSerializer.Serialize(terms.Select(t => new[] { t.Term, t.Title }).ToList()));
+
+    /// <summary>
+    /// Sets the habits the editor draws at a daily note's <c>{{habits}}</c> line (job 1182): <paramref name="json"/> as
+    /// <see cref="HabitsView.WidgetJson"/> builds it. Draws only: no text, dirty state or undo step changes;
+    /// <c>false</c> when the editor refused it.
+    /// </summary>
+    public ValueTask<bool> SetHabitsAsync(ElementReference element, string json) =>
+        js.InvokeAsync<bool>("ContextEditor.setHabits", element, json);
 
     /// <summary>
     /// Turns the editor's rewrite popup on or off (job 1116); a new editor starts with it off. Draws only: no text, dirty
@@ -706,6 +722,14 @@ internal sealed class EditorInterop
         reference is not null && reference.Length <= 30 && DecisionParser.TryParseReference(reference, out DecisionRef parsed)
             ? PaneClick.During(other, () => DecisionClicked?.Invoke(parsed) ?? Task.CompletedTask)
             : Task.CompletedTask;
+
+    /// <summary>
+    /// Called by the editor when a habit's checkbox changed (job 1182); anything but a habit id is ignored. It only
+    /// raises <see cref="HabitToggled"/>.
+    /// </summary>
+    [JSInvokable]
+    public Task OnHabitToggled(string id, bool ticked) =>
+        HabitStore.IsId(id) ? HabitToggled?.Invoke(id, ticked) ?? Task.CompletedTask : Task.CompletedTask;
 
     /// <summary>Called by the editor when a Copy reference button copied; anything but a reference is ignored.</summary>
     [JSInvokable]

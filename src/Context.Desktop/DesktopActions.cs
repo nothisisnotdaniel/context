@@ -1153,6 +1153,45 @@ internal sealed class DesktopActions
     /// <summary>The refusal of <see cref="OpenItem"/> when the top-level <c>items</c> note is sensitive.</summary>
     public static string ItemSensitiveText(string name) => $"{name} is sensitive, so no work item page can be made.";
 
+    /// <summary>The answer of <see cref="AddHabit"/> (job 1182).</summary>
+    public static string HabitAddedText(string name) => $"Added the habit {DesktopText.OneLine(name)}.";
+
+    /// <summary>The answer of <see cref="RenameHabit"/>.</summary>
+    public static string HabitRenamedText(string name) => $"Renamed the habit to {DesktopText.OneLine(name)}.";
+
+    /// <summary>The answer of <see cref="RemoveHabit"/>.</summary>
+    public static string HabitRemovedText(string name) => $"Removed the habit {DesktopText.OneLine(name)}. Its earlier ticks stay.";
+
+    /// <summary>The answer of <see cref="SetHabitTick"/>.</summary>
+    public const string HabitTickSavedText = "Saved the habit tick.";
+
+    /// <summary>
+    /// The refusal of a habit name that is empty, too long or holds a control or invisible character.
+    /// </summary>
+    public const string HabitNameInvalidText =
+        "A habit name is 1 to 60 characters, without control or invisible characters. Nothing was saved.";
+
+    /// <summary>The refusal of a habit name that an active habit already has (ignoring case).</summary>
+    public const string HabitDuplicateText = "There is already a habit of that name. Nothing was saved.";
+
+    /// <summary>The refusal of a 31st active habit.</summary>
+    public const string HabitTooManyActiveText = "A graph can have at most 30 habits. Nothing was saved.";
+
+    /// <summary>The refusal of a 201st habit, removed ones included.</summary>
+    public const string HabitTooManyText = "A graph can keep at most 200 habits, removed ones included. Nothing was saved.";
+
+    /// <summary>The refusal of a write that would make <c>habits.json</c> larger than 1 MiB.</summary>
+    public const string HabitTooLargeText = "habits.json would be over 1 MB. Nothing was saved.";
+
+    /// <summary>The refusal for a habit that is no longer there (or was removed).</summary>
+    public const string HabitMissingText = "That habit is no longer there. Nothing was saved.";
+
+    /// <summary>The red line when <c>habits.json</c> can't be read; it is never overwritten then.</summary>
+    public const string HabitUnreadableText = "Can't read habits.json. Nothing was saved.";
+
+    /// <summary>The red line when <c>habits.json</c> can't be written.</summary>
+    public const string HabitNotSavedText = "Can't save habits.json. Nothing was saved.";
+
     /// <summary>The refusal of <see cref="AddRepository"/> for a folder that doesn't exist.</summary>
     public static string RepositoryMissingText(string folder) => $"No such folder: {folder}.";
 
@@ -2331,6 +2370,53 @@ internal sealed class DesktopActions
     /// listed is Refused/<see cref="ActionReason.Missing"/>. Done: <see cref="RepositoryRemovedText"/>.
     /// </summary>
     public Task<ActionResult> RemoveRepository(string folder) => Run(() => RemoveRepositoryNow(folder));
+
+    /// <summary>
+    /// Adds the habit <paramref name="name"/> to the graph's <c>habits.json</c> (job 1182,
+    /// <see cref="HabitStore.AddHabit"/>); every refusal is its fixed text and writes nothing. Done:
+    /// <see cref="HabitAddedText"/>.
+    /// </summary>
+    public Task<ActionResult> AddHabit(string name) =>
+        Run(() => HabitNow(store => store.AddHabit(name, out _), () => HabitAddedText(name.Trim())));
+
+    /// <summary>
+    /// Renames the active habit <paramref name="id"/>; its earlier ticks stay under the same id. Done:
+    /// <see cref="HabitRenamedText"/>; the same name is Done/<see cref="ActionReason.Unchanged"/>.
+    /// </summary>
+    public Task<ActionResult> RenameHabit(string id, string name) =>
+        Run(() => HabitNow(store => store.RenameHabit(id, name), () => HabitRenamedText(name.Trim())));
+
+    /// <summary>
+    /// Removes the active habit <paramref name="id"/> from every daily note's widget; its ticks stay in
+    /// <c>habits.json</c>. Needs <paramref name="confirmed"/>. Done: <see cref="HabitRemovedText"/>.
+    /// </summary>
+    public Task<ActionResult> RemoveHabit(string id, Confirmation? confirmed)
+    {
+        if (confirmed is null)
+        {
+            return Task.FromResult(Refused(ActionReason.NotConfirmed, NotConfirmedText));
+        }
+
+        return Run(() =>
+        {
+            string name = string.Empty;
+            return HabitNow(
+                store =>
+                {
+                    name = store.Read().Habits.FirstOrDefault(h => h.Id == id)?.Name ?? string.Empty;
+                    return store.RemoveHabit(id);
+                },
+                () => HabitRemovedText(name));
+        });
+    }
+
+    /// <summary>
+    /// Ticks (<paramref name="ticked"/>) or unticks the active habit <paramref name="id"/> on <paramref name="day"/> in
+    /// <c>habits.json</c>; only that day's entry for that habit changes, and never a note. Done:
+    /// <see cref="HabitTickSavedText"/>; a tick that is already so is Done/<see cref="ActionReason.Unchanged"/>.
+    /// </summary>
+    public Task<ActionResult> SetHabitTick(DateOnly day, string id, bool ticked) =>
+        Run(() => HabitNow(store => store.SetTick(day, id, ticked), () => HabitTickSavedText));
 
     /// <summary>
     /// Registers the graph <paramref name="name"/> at <paramref name="path"/> in <c>graphs.json</c> (job 666,
@@ -8254,6 +8340,33 @@ internal sealed class DesktopActions
                 return new ActionResult(ActionKind.Failed, ActionReason.WriteFailed, string.Empty);
             default:
                 return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+        }
+    }
+
+    // One write of habits.json: the store reads first, so an unreadable file is never overwritten.
+    private ActionResult HabitNow(Func<HabitStore, HabitChange> change, Func<string> doneText)
+    {
+        try
+        {
+            return change(new HabitStore(notes.Root)) switch
+            {
+                HabitChange.Done => new ActionResult(ActionKind.Done, ActionReason.None, doneText()),
+                HabitChange.Unchanged => new ActionResult(ActionKind.Done, ActionReason.Unchanged, doneText()),
+                HabitChange.BadName => Refused(ActionReason.Invalid, HabitNameInvalidText),
+                HabitChange.Duplicate => Refused(ActionReason.Exists, HabitDuplicateText),
+                HabitChange.TooManyActive => Refused(ActionReason.Invalid, HabitTooManyActiveText),
+                HabitChange.TooMany => Refused(ActionReason.Invalid, HabitTooManyText),
+                HabitChange.TooLarge => Refused(ActionReason.Invalid, HabitTooLargeText),
+                _ => Refused(ActionReason.Missing, HabitMissingText),
+            };
+        }
+        catch (HabitFileException)
+        {
+            return Failed(ActionReason.Unreadable, HabitUnreadableText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
+        {
+            return Failed(ActionReason.WriteFailed, HabitNotSavedText);
         }
     }
 
