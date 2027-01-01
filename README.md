@@ -267,14 +267,15 @@ failed. A note that changed on disk since you opened it is never overwritten: th
 The desktop app keeps the previous text of a note as a version every time you save a change in it; while it saves by
 itself, it keeps at most one version every five minutes. The versions sit
 in a `.history` folder next to the note (`.history/<title>/`), at most 50 per note and 25 MB in total; the oldest go
-first. `History` in a note's toolbar lists them, shows how each differs from the saved text, and `Restore this version`
+first. `History` in a note's toolbar lists them, shows how each differs from the saved text (removed words are crossed
+out, added words underlined; very long or very different lines are only marked as a whole), and `Restore this version`
 puts one back after asking (the current text is kept as a version too). To keep a version for good, choose it in
 History, give it a name if you like, and click `Protect this version`: it no longer counts and is never removed by
 itself. A note can have 50 protected versions; `Remove protection` makes one an ordinary version again. Renaming or
 moving a note takes its history along; deleting the note removes it, protected versions included. Captures, the day's
 end, the briefing, imports and the command line keep no versions. A sensitive note's versions stay sealed and can be
-protected, but not named: marking a note sensitive drops the names. Making it plain removes all of them. A Context from
-before protected versions doesn't show or move them, and doesn't remove them either.
+protected, but not named: marking a note sensitive drops the names. Making it plain removes all of them. A Context
+from before protected versions doesn't show or move them, and doesn't remove them either.
 
 Context can also thin out old versions by age: all versions of the last 7 days stay, one per day for 3 months and one per
 week before that. If a note still has more than 50 versions or 25 MB, its last 7 days go down to one per day first, then
