@@ -575,9 +575,9 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain(".note .time", css, StringComparison.Ordinal);
     }
 
-    // 210 AC-7, AC-8: the outline is styled for the right sidebar (its own 40vh scroll, a --line border and margin
-    // above the todos, only the theme's colour variables); no 30vh rule tied to the note area, no .lossy rule, and the
-    // sidebar keeps its fixed column.
+    // 210 AC-7, AC-8, 1169: the outline is styled for the right sidebar (a tinted box of at most 40vh whose links
+    // scroll, a margin above the todos, only the theme's colour variables); no 30vh rule tied to the note area, no
+    // .lossy rule, and the sidebar keeps its fixed column.
     [Fact]
     public void AppCss_OutlineInSidebar_NoLossyRule()
     {
@@ -585,23 +585,56 @@ public sealed class DesktopSourceTests
 
         string panel = RuleBody(css, ".todos-region .outline-panel");
         Assert.Contains("max-height: 40vh;", panel, StringComparison.Ordinal);
-        Assert.Contains("overflow-y: auto;", panel, StringComparison.Ordinal);
-        Assert.Contains("border-bottom: 1px solid var(--line);", panel, StringComparison.Ordinal);
+        Assert.DoesNotContain("overflow", panel, StringComparison.Ordinal);
+        Assert.Contains("overflow-y: auto;", RuleBody(css, ".outline-links"), StringComparison.Ordinal);
+        Assert.DoesNotContain("border-bottom", panel, StringComparison.Ordinal);
         Assert.Matches(@"margin-bottom: \d+px;", panel);
         Assert.DoesNotContain(".lossy", css, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"(?m)^\.outline-panel\s*\{", css);
         Assert.Contains("grid-template-columns: 56px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", css, StringComparison.Ordinal);
 
-        string[] outlineRules = System.Text.RegularExpressions.Regex.Matches(css.ReplaceLineEndings("\n"), @"(?m)^([^\n{}]*outline-(?:panel|item)[^\n{]*)\{([^}]*)\}")
+        string[] outlineRules = System.Text.RegularExpressions.Regex.Matches(css.ReplaceLineEndings("\n"), @"(?m)^([^\n{}]*outline-(?:panel|links|item)[^\n{]*)\{([^}]*)\}")
             .Select(m => m.Groups[2].Value)
             .ToArray();
         Assert.NotEmpty(outlineRules);
         Assert.All(outlineRules, r => Assert.DoesNotContain("30vh", r, StringComparison.Ordinal));
         string[] colours = outlineRules
-            .SelectMany(r => System.Text.RegularExpressions.Regex.Matches(r, @"(?m)^\s*(?:color|background|border[a-z-]*):\s*([^;]+);").Select(m => m.Groups[1].Value))
+            .SelectMany(r => System.Text.RegularExpressions.Regex.Matches(r, @"(?m)^\s*(?:color|background(?:-color)?|border(?:-(?:top|bottom|left|right))?(?:-color)?):\s*([^;]+);").Select(m => m.Groups[1].Value))
             .ToArray();
-        Assert.All(colours, c => Assert.Matches(@"^(none|1px solid var\(--line\)|var\(--(accent-strong|line|text|grey)\))$", c.Trim()));
+        Assert.All(colours, c => Assert.Matches(@"^(none|1px solid var\(--line\)|var\(--(accent-strong|line|text|grey|panel)\))$", c.Trim()));
         Assert.Contains(colours, c => c.Contains("var(--accent-strong)", StringComparison.Ordinal));
+    }
+
+    // 1169 AC-4, AC-6: title and links share the 40vh box: only the links give way and scroll, while the title and each
+    // link keep their height. The box itself has no scroll, else the title would scroll away.
+    [Fact]
+    public void AppCss_Outline_OnlyTheLinksScroll()
+    {
+        string css = AppCss();
+
+        Dictionary<string, string> panel = CssDeclarations(CssRule(css, ".todos-region .outline-panel"));
+        Assert.Equal(("flex", "column", "40vh"), (panel["display"], panel["flex-direction"], panel["max-height"]));
+        Assert.DoesNotContain(panel.Keys, k => k.StartsWith("overflow", StringComparison.Ordinal));
+        Dictionary<string, string> links = CssDeclarations(CssRule(css, ".outline-links"));
+        Assert.Equal(("flex", "column"), (links["display"], links["flex-direction"]));
+        Assert.Equal(("0", "auto"), (links["min-height"], links["overflow-y"]));
+        Assert.Equal("none", CssDeclarations(CssRule(css, ".todos-region .outline-panel h3"))["flex"]);
+        Assert.Equal("none", CssDeclarations(CssRule(css, ".outline-item"))["flex"]);
+    }
+
+    // 1169 AC-5: the outline's title looks like the To review title; only flex: none is its own.
+    [Fact]
+    public void AppCss_OutlineTitle_LooksLikeToReview()
+    {
+        string css = AppCss();
+        Dictionary<string, string> title = CssDeclarations(CssRule(css, ".todos-region .outline-panel h3"));
+        Dictionary<string, string> review = CssDeclarations(CssRule(css, ".todos-region .to-review h3"));
+
+        Assert.All(
+            ["color", "font-size", "font-weight", "letter-spacing", "margin", "text-transform"],
+            (string name) => Assert.Equal(review[name], title[name]));
+        Assert.True(title.Remove("flex"));
+        Assert.Equal(review.OrderBy(d => d.Key, StringComparer.Ordinal), title.OrderBy(d => d.Key, StringComparer.Ordinal));
     }
 
     // 236 AC-8: the note's attribute box is styled with only the theme's colour variables (no hex, rgb( or named
@@ -828,15 +861,15 @@ public sealed class DesktopSourceTests
                 && System.Text.RegularExpressions.Regex.IsMatch(r.Body, @"padding-right:[^;]*--caption-inset"));
     }
 
-    // 489 AC-3: the outline and both sidebars still scroll on their own; the layout takes the height left above the
-    // status bar (job 490: the columns now hold the two separators and the saved widths).
+    // 489 AC-3: the outline (1169: its links) and both sidebars still scroll on their own; the layout takes the height
+    // left above the status bar (job 490: the columns now hold the two separators and the saved widths).
     [Fact]
     public void AppCss_StickyBar_LeavesSidebarsAndLayout()
     {
         string css = AppCss();
         string panel = RuleBody(css, ".todos-region .outline-panel");
         Assert.Contains("max-height: 40vh;", panel, StringComparison.Ordinal);
-        Assert.Contains("overflow-y: auto;", panel, StringComparison.Ordinal);
+        Assert.Contains("overflow-y: auto;", RuleBody(css, ".outline-links"), StringComparison.Ordinal);
         string sidebars = Assert.Single(CssRules(css), r => r.Selector == ".notes-region,\n.todos-region").Body;
         Assert.Contains("overflow-y: auto;", sidebars, StringComparison.Ordinal);
         string layout = Assert.Single(CssRules(css), r => r.Selector == ".layout").Body;
@@ -1162,7 +1195,8 @@ public sealed class DesktopSourceTests
     // 215 AC-3: the resolver's inputs: body is 14px, nothing around the editor sets a font-size, and the only app.css
     // heading selectors are the global h1/h2 and the panel ones (219: plus the appointment page's h3 Notes; 243: the
     // sidebar's Waiting for h3; 256: the To review h3; 577: the bold h1 is the global one again; 579: the theme editor's
-    // h4; 590: a meeting's Todos h3, in the todo group heading rule; 683: the Last closed tasks h3).
+    // h4; 590: a meeting's Todos h3, in the todo group heading rule; 683: the Last closed tasks h3; 1169: the
+    // outline's h3).
     [Fact]
     public void EditorHeadings_ResolverInputsHold()
     {
@@ -1190,7 +1224,7 @@ public sealed class DesktopSourceTests
             "h1", "h2", ".decision-screen h2", ".notes-region h2", ".todos-region h2", ".panel-bar h2", ".settings-panel h3", ".person-panel h2",
             ".decisions-panel h3", ".links-panel h2", ".review-panel h3", ".review-panel h4.review-day", ".history-bar h2", ".appointment-page h3",
             ".subpages h2", ".board-column h3", ".todos .waiting-for h3", ".todos-region .to-review h3",
-            ".todos-region .last-closed h3", ".item-panel h2",
+            ".todos-region .last-closed h3", ".todos-region .outline-panel h3", ".item-panel h2",
             ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3", ".settings-panel .theme-editor h4",
             ".meeting-todos h3", ".sources-panel h2", "section.on-this-day h3", ".verdict-offers h3",
         ];

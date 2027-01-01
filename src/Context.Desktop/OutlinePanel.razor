@@ -1,18 +1,22 @@
-@* The open note's outline, shown by Main in the right sidebar above the todos: one button per heading the current
-   (unlocked) editor reported, in document order, indented by level. It shows only from MinHeadings headings on.
-   Clicking a button asks the editor to jump there (by index only); the panel never takes focus by itself. Heading
-   text is shown as plain text, never as markup. *@
+@* The open note's outline, shown by Main in the right sidebar above the todos: the visible title Outline, which also
+   names the nav for screen readers, then one button per heading the current (unlocked) editor reported, in document
+   order, indented by level. The title stays while a long list scrolls below it. Title and list show only from
+   MinHeadings headings on. Clicking a button asks the editor to jump there (by index only); the panel never takes
+   focus by itself. Heading text is shown as plain text, never as markup. *@
 
 @if (Headings.Count >= MinHeadings)
 {
-    <nav class="outline-panel" aria-label="Outline">
-        @for (int i = 0; i < Headings.Count; i++)
-        {
-            int index = i;
-            OutlineHeading heading = Headings[i];
-            string shown = DesktopText.OneLine(heading.Text);
-            <button type="button" class="outline-item level-@heading.Level cut" title="@shown" @onclick="() => OnJump.InvokeAsync(index)">@shown</button>
-        }
+    <nav class="outline-panel" aria-labelledby="outline-heading">
+        <h3 id="outline-heading">Outline</h3>
+        <div class="outline-links">
+            @for (int i = 0; i < Headings.Count; i++)
+            {
+                int index = i;
+                OutlineHeading heading = Headings[i];
+                string shown = DesktopText.OneLine(heading.Text);
+                <button type="button" class="outline-item level-@heading.Level cut" title="@shown" @onclick="() => OnJump.InvokeAsync(index)">@shown</button>
+            }
+        </div>
     </nav>
 }
 
