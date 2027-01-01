@@ -2241,6 +2241,45 @@ public sealed class SplitPageTests : IDisposable
                 .GetValue(main.Instance);
     }
 
+    // 1170 AC-11: Cmd/Ctrl+click on a link with a # asks first; the chosen note opens in the other pane.
+    [Theory]
+    [InlineData("button.confirm", "C# notes")]
+    [InlineData("button.second", "C")]
+    public async Task HashLink_OtherPane_OpensTheChosenNoteThere(string button, string name)
+    {
+        data.WriteNote("Alpha", "# Alpha\n");
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenShownAsync("Alpha");
+
+        await cut.InvokeAsync(() => PageOf(js, "Alpha").OnLink("[[C# notes]]", true));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog] .question")), Wait);
+        Assert.False(File.Exists(PathOf(name)));
+        await ClickAsync(cut, "[role=dialog] " + button);
+
+        await WaitForPanes(cut, 1, "Alpha", name);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.True(File.Exists(PathOf(name)));
+        Assert.False(File.Exists(PathOf(name == "C" ? "C# notes" : "C")));
+    }
+
+    // 1170 AC-12: the note with the link locks while the question shows: the question closes, nothing is created.
+    [Fact]
+    public async Task HashLink_NoteLocks_QuestionCloses()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteSensitive("Beta", "# Beta\n");
+        data.WriteNote("Alpha", "# Alpha\n");
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenShownAsync("Alpha");
+        await SplitAsync(cut, js, "Beta");
+        await cut.InvokeAsync(() => PageOf(js, "Beta").OnLink("[[C# notes]]", false));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog] .question")), Wait);
+
+        await cut.InvokeAsync(() => cut.FindComponents<NoteEditor>().Single(e => e.Instance.Name == "Beta").Instance.OnLocked.InvokeAsync());
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.False(File.Exists(PathOf("C# notes")));
+        Assert.False(File.Exists(PathOf("C")));
+    }
+
     // AC-11: a mention or a new link to a note that the other pane shows replaces nothing, so it asks nothing about
     // unsaved text and makes that pane active.
     [Theory]

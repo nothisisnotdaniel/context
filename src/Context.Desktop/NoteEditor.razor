@@ -2029,7 +2029,8 @@
 
         if (link is null && OnCreateNote.HasDelegate && NoteLinkParser.Split(targets[0]).Note.Length > 0)
         {
-            // A link to a missing note: the parent saves this note first, then creates and opens the new one.
+            // A link to a missing note: the parent saves this note first, then creates and opens the new one;
+            // for a target with a # it asks first which note to create (job 1170).
             await OnCreateNote.InvokeAsync(targets[0]);
             return;
         }

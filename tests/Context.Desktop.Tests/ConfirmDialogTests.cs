@@ -63,6 +63,49 @@ public sealed class ConfirmDialogTests : IDisposable
         Assert.Empty(confirmed);
     }
 
+    // 1170 AC-6: a second confirm button stands between the first and Cancel and has its own callback; focus stays on
+    // Cancel, and only a dialog that asks for it wraps its button texts.
+    [Fact]
+    public void SecondButton_BetweenConfirmAndCancel_HasItsOwnCallback()
+    {
+        List<Confirmation> second = [];
+        IRenderedComponent<ConfirmDialog> cut = RenderSecond(second, busy: false);
+
+        Assert.Equal(["First", "Second <b>", "Cancel"], cut.FindAll("button").Select(b => b.TextContent).ToArray());
+        Assert.All(cut.FindAll("button"), b => Assert.Equal("button", b.GetAttribute("type")));
+        Assert.Single(cut.FindAll(".dialog-buttons.wrap-labels"));
+        ElementReference target = Assert.IsType<ElementReference>(context.JSInterop.VerifyFocusAsyncInvoke().Arguments[0]);
+        Assert.Equal(ElementRefs.Id<ConfirmDialog, ConfirmDialog>(cut, "cancelButton"), target.Id);
+
+        StaleClick.Fire(() => cut.Find("button.second"), e => e.ClickAsync(new MouseEventArgs()));
+
+        Assert.Single(second);
+        Assert.Empty(confirmed);
+        Assert.Equal(0, cancelled);
+        Assert.Empty(Render("Sure?").FindAll(".wrap-labels, button.second"));
+    }
+
+    // 1170: Busy disables the second button too.
+    [Fact]
+    public void SecondButton_Busy_Disabled()
+    {
+        IRenderedComponent<ConfirmDialog> cut = RenderSecond([], busy: true);
+
+        Assert.Equal(3, cut.FindAll("button").Count);
+        Assert.All(cut.FindAll("button"), b => Assert.True(b.HasAttribute("disabled")));
+    }
+
+    private IRenderedComponent<ConfirmDialog> RenderSecond(List<Confirmation> second, bool busy) =>
+        context.Render<ConfirmDialog>(p => p
+            .Add(d => d.Question, "Which?")
+            .Add(d => d.ConfirmLabel, "First")
+            .Add(d => d.SecondLabel, "Second <b>")
+            .Add(d => d.WrapLabels, true)
+            .Add(d => d.Busy, busy)
+            .Add(d => d.OnConfirm, (Confirmation c) => confirmed.Add(c))
+            .Add(d => d.OnSecond, (Confirmation c) => second.Add(c))
+            .Add(d => d.OnCancel, () => cancelled++));
+
     private IRenderedComponent<ConfirmDialog> Render(string question, bool busy = false) =>
         context.Render<ConfirmDialog>(p => p
             .Add(d => d.Question, question)

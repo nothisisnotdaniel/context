@@ -133,7 +133,10 @@ top-level `calendar` parent Refused/`Invalid` and a sensitive top-level parent R
 `<parent> can't have subpages. Nothing was done.`, checked before any write, no key-store call; an existing note,
 any case, Done/`Unchanged` with its name; else each missing parent through `Create`/`CreateChild` (`# <title>\n`,
 existing ones reused with their spelling) and the note; a failed write Failed `Can't create that note. Nothing was
-done.`, parents made before it stay; Done text is the full name), `MoveNote(name, newParent)` (`NoteStore.Move`; the parent is
+done.`, parents made before it stay; Done text is the full name; job 1170: with `whole: true` the name
+is the whole target, `#` included, by the same rules), `CheckLinkedNote(target)` (job 1170: for a target with a `#`,
+read-only and with no key-store call: the note that exists by now, else the allowed full names of the whole target and
+of the part before the `#`, else the red line), `MoveNote(name, newParent)` (`NoteStore.Move`; the parent is
 matched through `TryFind` only, unknown: Refused/`Missing` `No note called <parent>. Nothing was moved.`; under
 itself: `A note can't move under itself or one of its subpages. Nothing was moved.`; already there:
 Done/`Unchanged`; Done text is the new full name) and `OpenExternally(name)`, which never writes or refreshes: it
@@ -142,8 +145,10 @@ the root (`NoteStore.Contains`) and a regular file (no symlink/reparse point; of
 checks the type on a non-blocking, no-follow open, so an empty note is launched and a FIFO or device is refused
 without blocking (job 939); on Windows an empty file is launched and any other must be seekable), else Refused `Can't open <name> in another app.` (Failed with the
 same text when the launcher throws). `DesktopActions` takes the launcher in its constructor; `Program.cs` passes
-`ShellNoteLauncher` (`Process.Start` with `UseShellExecute = true`, the path as `FileName`, no arguments). `ConfirmDialog` (in-window
-`role="dialog"` overlay, focus on `Cancel`, Esc cancels, `Busy` disables it) is the only creator of a
+`ShellNoteLauncher` (`Process.Start` with `UseShellExecute = true`, the path as `FileName`, no arguments).
+`ConfirmDialog` (in-window `role="dialog"` overlay, focus on `Cancel`, Esc cancels, `Busy` disables it; job 1170:
+optional `SecondLabel`/`OnSecond` for a second confirm button before Cancel, and `WrapLabels` for button texts with a
+note's name) is the only creator of a
 `Confirmation` (public sealed, internal constructor), which destructive actions require. The desktop shows no todo
 numbers (not in `TodoPanel`, not in the `Due` table): `TodoPanel` shows each todo as a line with a
 checkbox, date and text (a person mention in the text is a `mention` button, job 159); ticking the box completes the
