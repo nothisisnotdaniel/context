@@ -4,8 +4,9 @@ using System.Text.RegularExpressions;
 
 namespace Context.Tests;
 
-// Job 1182 AC-5, AC-6, AC-11 (job 1184 AC-3, AC-4: the title, the frame and the todo-style box): the habits widget in the bundled editor.js, run in Jint (no browser, no DOM) through the
-// habitsJson and habitsWidgetTest hooks, and the sources and built files it needs.
+// Job 1182 AC-5, AC-6, AC-11 (job 1184 AC-3, AC-4: the title, the frame and the todo-style box): the habits widget
+// in the bundled editor.js, run in Jint (no browser, no DOM) through the habitsJson and habitsWidgetTest hooks, and
+// the sources and built files it needs.
 public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
 {
     private const string Habits =
@@ -219,6 +220,23 @@ public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
         Assert.False(root.GetProperty("dirty").GetBoolean());
     }
 
+    // Job 1184 round 2: a mousedown on the Habits title acts as one on the frame's background; one on a habit's label
+    // is left to the checkbox (no caret move), so only the box and its name tick.
+    [Fact]
+    public void Widget_MouseDownOnTitle_CaretToLine_OnHabitNot()
+    {
+        JsonElement root = Widget(Daily, Habits);
+
+        Assert.Equal(1, root.GetProperty("titlePrevented").GetInt32());
+        Assert.Equal(0, root.GetProperty("labelPrevented").GetInt32());
+        Assert.Equal("{{habits}}", root.GetProperty("caretText").GetString());
+        Assert.False(root.GetProperty("dirty").GetBoolean());
+
+        JsonElement none = Widget(Daily, "{\"habits\":[]}");
+        Assert.Equal(1, none.GetProperty("titlePrevented").GetInt32());
+        Assert.Equal(JsonValueKind.Null, none.GetProperty("labelPrevented").ValueKind);
+    }
+
     // Job 1184 AC-3: the widget's first child, the small Habits title (fixed text, no child element).
     private static void AssertTitle(JsonElement title)
     {
@@ -299,7 +317,12 @@ public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
     public void Css_TodoBoxFrameColumnFocusAndThemeColoursOnly()
     {
         string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
-        foreach (string file in new[] { Path.Combine(desktop, "editor", "src", "editor.css"), Path.Combine(desktop, "wwwroot", "editor", "editor.css") })
+        string[] files =
+        [
+            Path.Combine(desktop, "editor", "src", "editor.css"),
+            Path.Combine(desktop, "wwwroot", "editor", "editor.css"),
+        ];
+        foreach (string file in files)
         {
             string css = File.ReadAllText(file).ReplaceLineEndings("\n");
             string rules = HabitsRules(css);
@@ -312,6 +335,9 @@ public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
             Assert.Matches(@"\.note-editor-body \.habits \.habit input:focus-visible \{[^}]*outline: 2px solid var\(--accent-strong\);", rules);
             Assert.Matches(@"\.note-editor-body \.habits \.habit-name \{[^}]*overflow-wrap: anywhere;", rules);
             Assert.Matches(@"\.note-editor-body \.habits \.habit \{[^}]*align-items: flex-start;", rules);
+            // Round 2: a row is only as wide as its box and name, and the frame keeps the block spacing below it.
+            Assert.Matches(@"\.note-editor-body \.habits \.habit \{[^}]*align-self: flex-start;", rules);
+            Assert.Matches(@"\.note-editor-body \.habits \{[^}]*margin: 0\.25em 0 10px;", rules);
             Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", rules);
             // The todo box draws the same two glyphs.
             Assert.Contains(".note-editor-body .task-box::before {\n  content: \"\\2610\";\n}", css, StringComparison.Ordinal);

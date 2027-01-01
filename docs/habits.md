@@ -64,10 +64,11 @@ hides its source with a node decoration and draws a widget before it: `div.habit
 starts with a small grey `p.habits-title` `Habits` (job 1184), then one `label.habit` per habit, one per line
 (`input type=checkbox`, `data-id`, the name as `textContent`), a grey `No habits yet. Add them in Settings.`, or a red
 `p.habits-problem`. The checkbox stays a real one (Space ticks it, `:focus-visible` shows a ring in
-`var(--accent-strong)`), drawn with `appearance: none` as the todo box: `.task-box`'s `☐` and, ticked, `☑` at the note
-text's size, on the first line of the name, which wraps beside it. It is built with `createElement` and `textContent` only, so a name never becomes markup, and it
-changes no text. The widget's key holds the problem or the habits' ids and names, never the ticks: a tick keeps the
-drawn widget (and the focus on its checkbox), and `setHabits` puts the ticks it gets on the drawn boxes, so after a
-refused or failed change the box shows the stored state again. A mouse press on the widget's own background (not on a
-habit) puts the caret into the line, which shows its source again. Colours come from the theme variables (`editor.css`). Jint test hooks: `habitsJson`,
-`habitsWidgetTest`.
+`var(--accent-strong)`), drawn with `appearance: none` as the todo box: `.task-box`'s `☐` and, ticked, `☑` at the
+note text's size, on the first line of the name, which wraps beside it. Each habit row is only as wide as its box and
+name (`align-self: flex-start`). It is built with `createElement` and `textContent` only, so a name never becomes
+markup, and it changes no text. The widget's key holds the problem or the habits' ids and names, never the ticks: a
+tick keeps the drawn widget (and the focus on its checkbox), and `setHabits` puts the ticks it gets on the drawn
+boxes, so after a refused or failed change the box shows the stored state again. A mouse press on the widget's own
+background or its title (not on a habit) puts the caret into the line, which shows its source again. Colours come
+from the theme variables (`editor.css`). Jint test hooks: `habitsJson`, `habitsWidgetTest`.
