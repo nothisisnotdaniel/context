@@ -4,9 +4,10 @@
    (DesktopState.ReadVersion, one key-store call for a sealed version) and shows its line diff to the saved text
    (TextDiff) under a heading that says what is compared: removed lines red with "-", added lines accent with "+",
    unchanged lines grey. Inside a changed line the changed words (WordDiff) are crossed out (del) or underlined (ins);
-   lines too long or too different for that have no marks. A protected version's row says so, with its name. Restoring and changing a protection only ask the parent (OnRestore, OnProtect, OnUnprotect);
-   this panel reads only, and reloads its list whenever the state changes. While the graph's answer to thinning by age
-   is Not now (job 1092), Thin out by age… asks the parent for the preview of the whole graph (OnThin). *@
+   lines too long or too different for that have no marks. A protected version's row says so, with its name. Restoring
+   and changing a protection only ask the parent (OnRestore, OnProtect, OnUnprotect); this panel reads only, and
+   reloads its list whenever the state changes. While the graph's answer to thinning by age is Not now (job 1092),
+   Thin out by age… asks the parent for the preview of the whole graph (OnThin). *@
 
 <section class="history-panel" aria-label="History">
     <div class="history-bar">
@@ -271,6 +272,7 @@
         selected = null;
         selectedText = null;
         diff = null;
+        words = [];
         versionUnreadable = false;
     }
 
@@ -325,6 +327,7 @@
         selected = version;
         selectedText = null;
         diff = null;
+        words = [];
         versionUnreadable = false;
         string? text = await State.ReadVersion(Target, version.Id);
         if (mine != choice)

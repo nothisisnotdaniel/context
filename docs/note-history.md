@@ -109,15 +109,15 @@ Read this before you change note versions, the history panel or `NoteHistory`, `
   `MaxChangedLines` (1000, else `TooDifferent`). `WordDiff.Pieces(lines)` (job 1172) cuts its changed lines into changed
   and unchanged pieces, or gives null for a line without marks. In each run of changed lines the i-th removed line is
   compared with the i-th added one; leftover lines get no marks. A word is a run of letters and digits, a run of
-  whitespace, or any other text element on its own; a text element is never cut. A pair gets no marks when less than half
-  of its characters (whitespace left out) is in common, when a line has over 10,000 characters (`MaxLineLength`) or when
-  over 1,000 words changed (`MaxChangedWords`). One comparison compares at most 200,000 characters by word
+  whitespace, or any other text element on its own; a text element is never cut. A pair gets no marks when less than
+  half of its characters (whitespace left out) is in common, when a line has over 10,000 characters (`MaxLineLength`) or
+  when over 1,000 words changed (`MaxChangedWords`). One comparison compares at most 200,000 characters by word
   (`MaxComparedLength`, both lines of every compared pair, marked or not); from the first pair that would pass that, no
-  further pair is marked. Nothing on the page says so. `HistoryPanel` (the `History` menu item, a
-  `menuitemcheckbox`, under `NoteEditor`) lists versions in local `yyyy-MM-dd HH:mm:ss` and the chosen one's diff
-  (`-` red, `+` accent, unchanged grey) under the heading `Changes from <time> to the saved text`, which also stands above `Too many changes to show.`;
-  changed words are `<del class="diff-word">` (crossed out) and `<ins class="diff-word">` (underlined), on a tint of 5% so
-  the text keeps 4.5:1 in every built-in theme, and long lines wrap;
+  further pair is marked. Nothing on the page says so. `HistoryPanel` (the `History` menu item, a `menuitemcheckbox`,
+  under `NoteEditor`) lists versions in local `yyyy-MM-dd HH:mm:ss` and the chosen one's diff (`-` red, `+` accent,
+  unchanged grey) under the heading `Changes from <time> to the saved text`, which also stands above `Too many changes
+  to show.`; changed words are `<del class="diff-word">` (crossed out) and `<ins class="diff-word">` (underlined), on a
+  tint of 5% so the text keeps 4.5:1 in every built-in theme, and long lines wrap;
   a protected row adds `Protected` or `Protected: <name>`, and the chosen version has `Name (optional)` (plain notes only)
   with `Protect this version`, or `Remove protection`; the panel then reloads and the version stays chosen;
   `Restore this version` asks in `ConfirmDialog` (`Restore <name> to the version from <time>? The current text is kept
