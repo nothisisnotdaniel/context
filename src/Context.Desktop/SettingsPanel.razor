@@ -548,9 +548,13 @@
                     }
                     @if (graph.Saved)
                     {
-                        <span class="graph-saved grey">saved</span>
+                        <span class="graph-saved grey">@(graph.Open ? "saved" : "opens next time")</span>
                     }
-                    @if (!graph.Open)
+                    @if (graph.Saved && !graph.Open)
+                    {
+                        <button type="button" class="graph-close" disabled="@busy" @onclick="CloseContext">Close Context</button>
+                    }
+                    else if (!graph.Open)
                     {
                         <button type="button" class="graph-switch" disabled="@busy" aria-label="@($"Switch to {shownName} and close")"
                                 @onclick="() => SwitchGraph(graph.Name)">Switch and close</button>
@@ -2855,6 +2859,21 @@
 
         await GraphDone(result);
         if (result.Kind == ActionKind.Done && Services.GetService(typeof(CloseGuard)) is CloseGuard guard)
+        {
+            guard.Close();
+        }
+    }
+
+    // Job 1175: Close Context, on the saved graph that is not open. Its choice is saved already, so this only closes the
+    // window through the close guard, which saves unsaved edits first.
+    private void CloseContext()
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        if (Services.GetService(typeof(CloseGuard)) is CloseGuard guard)
         {
             guard.Close();
         }

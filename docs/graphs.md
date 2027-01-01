@@ -94,6 +94,8 @@ graph is not the saved one. The open request and the running lock stay in the ap
   method as `RegisterGraph`.
 - Settings' *Graphs* section is described in [desktop-pages.md](desktop-pages.md).
 - Switching needs a restart: `Switch and close` saves the choice and closes the window through `CloseGuard`.
+  It is on every graph that is neither open nor saved. The saved graph that is not open shows `opens next time` and
+  `Close Context` instead, which only closes the window through `CloseGuard` and writes no choice.
 
 ## MCP server
 

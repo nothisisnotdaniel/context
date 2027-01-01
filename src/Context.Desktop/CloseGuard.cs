@@ -90,8 +90,8 @@ internal sealed class CloseGuard
     public void Discard() => CloseNow();
 
     /// <summary>
-    /// Closes the window from the page (job 666, <c>Switch and close</c>): unsaved edits are saved first as on any close
-    /// (the save then closes); with nothing unsaved the window closes at once.
+    /// Closes the window from the page (job 666, <c>Switch and close</c>; job 1175, <c>Close Context</c>): unsaved edits
+    /// are saved first as on any close (the save then closes); with nothing unsaved the window closes at once.
     /// </summary>
     public void Close()
     {

@@ -154,17 +154,19 @@ afterwards `Main.HeadingsChanged` reads each open, clean plain note again. See *
 after *Repository folders*, see [graphs.md](graphs.md)) shows grey `Loading…` in `p.graph-state` until `DesktopState.GraphList()` has loaded (red
 `Can't read graphs.json.` when it can't be read), then `ul.graph-list` with one `li.graph-row` per graph (`default`
 first): `span.graph-name`, `span.graph-folder.cut` (cut by CSS, full path in `title`), `open` (`span.graph-open`) on the
-open graph, `saved` (`span.graph-saved`) on the saved one, `Switch and close` (`button.graph-switch`) on every graph but
-the open one, and `Remove` (`button.graph-remove`) only on a registered graph that is neither open nor saved. Below it,
+open graph, `saved` (`span.graph-saved`) on the saved one when it is open too, else `opens next time` (the same span)
+with `Close Context` (`button.graph-close`, job 1175), `Switch and close` (`button.graph-switch`) on every graph that is
+neither open nor saved, and `Remove` (`button.graph-remove`) only on a registered graph of those. Below it,
 `input.graph-name-field` (text, `maxlength` 32), `Choose folder…` (`button.graph-choose`, `IFileDialog.OpenFolder`; the
 chosen folder shows in grey `p.graph-chosen`) and `Add graph` / Enter (`DesktopActions.RegisterGraph`; without a chosen
 folder red `Choose the graph's folder first.`), then the grey hint `p.graph-hint` `A graph's folder must be your own,
 and no one else may open it (on macOS and Linux: chmod 700).`. Each result is a status line (accent when done, red with the fixed
 refusal text otherwise); a done add empties the field and the chosen folder. `Remove` calls `UnregisterGraph` (`Removed
 graph <name>. Its folder was not touched.`). `Switch and close` calls `SwitchGraph` (`Context opens graph <name> next
-time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Backup* (job 1079, after *Graphs*) writes the open
-graph as one ZIP into a chosen folder, and `Restore from backup` (job 1088) unpacks one into a new graph, which then
-shows in *Graphs*; see [backup.md](backup.md). *Sensitive notes* shows `DesktopState.SensitiveKey()`
+time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. `Close Context` calls only
+`CloseGuard.Close()`: the choice is saved already. *Backup* (job 1079, after *Graphs*) writes the open graph as one ZIP
+into a chosen folder, and `Restore from backup` (job 1088) unpacks one into a new graph, which then shows in
+*Graphs*; see [backup.md](backup.md). *Sensitive notes* shows `DesktopState.SensitiveKey()`
 (`SensitiveKeyView`: `Unsupported`, `NotSetUp`, `Unreadable` or `Shown` with `KeyDetails`): rows `Name`,
 `Thumbprint` (whole, selectable) and `Expires` (`yyyy-MM-dd` in UTC or `Does not expire`); it never calls
 `Agree` and creates no key. Both reads run off the UI thread and never throw.

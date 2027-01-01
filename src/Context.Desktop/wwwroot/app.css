@@ -3347,6 +3347,7 @@ ul.search-pop-hits .line {
 .graph-row .graph-open,
 .graph-row .graph-saved,
 .graph-row .graph-switch,
+.graph-row .graph-close,
 .graph-row .graph-remove {
     flex: none;
 }
