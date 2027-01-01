@@ -4836,24 +4836,49 @@ ul.search-pop-hits mark {
     max-width: none;
 }
 
-/* The open note's outline (OutlinePanel), in the right sidebar above the todos: one link-like button per heading,
-   indented by level; a long heading is cut, the full text is in its title. It scrolls on its own past 40vh, so the
-   todos below stay in reach; the sidebar keeps its fixed column at every window width. */
+/* The open note's outline (OutlinePanel), in the right sidebar above the todos: a softly tinted, rounded box with the
+   title Outline, headed like To review, then one link-like button per heading, indented by level; a long heading is
+   cut, the full text is in its title. The box is at most 40vh high, so the todos below stay in reach: past that only
+   the links scroll and the title stays. The sidebar keeps its fixed column at every window width. */
 .todos-region .outline-panel {
-    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    border-radius: 8px;
     display: flex;
     flex-direction: column;
     margin-bottom: 16px;
     max-height: 40vh;
-    overflow-y: auto;
-    padding-bottom: 8px;
+    padding: 12px;
 }
 
+.todos-region .outline-panel h3 {
+    color: var(--grey);
+    flex: none;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    margin: 0 0 8px;
+    text-transform: uppercase;
+}
+
+/* The padding keeps a link's focus ring (4px beyond it) inside the scrolling list, the scroll padding also when Tab
+   scrolls to a link; the margin takes the padding back, so the links' text lines up with the title. */
+.outline-links {
+    display: flex;
+    flex-direction: column;
+    margin: 0 -8px -4px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px;
+    scroll-padding: 4px;
+}
+
+/* flex: none keeps every link at its full line height, so a long list scrolls instead of squashing its links. */
 .outline-item {
     background: none;
     border: none;
     color: var(--accent-strong);
     cursor: pointer;
+    flex: none;
     font: inherit;
     max-width: 100%;
     padding: 2px 4px;
