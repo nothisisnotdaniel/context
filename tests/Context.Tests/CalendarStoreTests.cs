@@ -261,6 +261,100 @@ public sealed class CalendarStoreTests : IDisposable
         Assert.Equal(["Real"], Titles(day));
     }
 
+    // 1171 AC-2, AC-6, AC-7: for a month grid each count is the length of that day's list, for every kind of appointment
+    // in files and the cached feed, and each text is parsed once for the whole grid.
+    [Fact]
+    public void Counts_EveryDayOfTheGrid_AsTheDayList_EachTextParsedOnce()
+    {
+        Write(
+            "a.ics",
+            Event("Single", ":20261029T100000", ":20261029T110000"),
+            Event("Past", ":20261001T100000", ":20261001T110000"),
+            Event("Late", ":20261030T230000", ":20261031T010000"),
+            Event("Ends at midnight", ":20261030T230000", ":20261031T000000"),
+            Event("All day", ";VALUE=DATE:20261103"),
+            Event("Trip", ";VALUE=DATE:20261105", ";VALUE=DATE:20261109"),
+            Event("Long before and after", ";VALUE=DATE:20260901", ";VALUE=DATE:20261201"),
+            Event("Zero length", ":20261110T090000", ":20261110T090000"),
+            Event("Zero at midnight", ":20261111T000000", ":20261111T000000"),
+            Event("Declined", ":20261112T090000", ":20261112T100000", "ATTENDEE;PARTSTAT=DECLINED:mailto:a@example.com\r\n"),
+            Event("Cancelled", ":20261112T090000", ":20261112T100000", "STATUS:CANCELLED\r\n"));
+        Write(
+            "b.ics",
+            "BEGIN:VEVENT\r\nUID:daily@example.com\r\nSUMMARY:Daily\r\nDTSTART:20261005T090000\r\nDTEND:20261005T093000\r\n"
+            + "RRULE:FREQ=DAILY;UNTIL=20261020T235959\r\nEXDATE:20261007T090000\r\nEND:VEVENT\r\n",
+            "BEGIN:VEVENT\r\nUID:daily@example.com\r\nRECURRENCE-ID:20261008T090000\r\nSUMMARY:Moved\r\n"
+            + "DTSTART:20261024T090000\r\nDTEND:20261024T093000\r\nEND:VEVENT\r\n",
+            Event("Weekly nights", ":20260105T220000", ":20260106T020000", "RRULE:FREQ=WEEKLY\r\n"));
+        File.WriteAllText(Path.Combine(folder, "broken.ics"), "no calendar");
+        string cached = "BEGIN:VCALENDAR\r\n" + Event("Feed", ":20261029T100000", ":20261029T110000", "RRULE:FREQ=WEEKLY;COUNT=3\r\n")
+            + "END:VCALENDAR\r\n";
+        DateOnly first = new DateOnly(2026, 9, 28);
+        int parses = 0;
+        CalendarStore store = new CalendarStore(root, IcsParserTests.Zone) { BeforeParse = () => parses++ };
+
+        IReadOnlyList<int> counts = store.Counts(first, 42, cached);
+
+        Assert.Equal(4, parses);
+        int[] expected = Enumerable.Range(0, 42)
+            .Select(first.AddDays)
+            .Select(day => store.Day(day, IcsParser.Parse(cached, IcsParserTests.Zone, day)).Appointments.Count)
+            .ToArray();
+        Assert.Equal(expected, counts);
+        int On(int month, int day) => counts[new DateOnly(2026, month, day).DayNumber - first.DayNumber];
+        Assert.Equal(3, On(10, 29));
+        Assert.Equal((3, 2), (On(10, 30), On(10, 31)));
+        Assert.Equal((3, 1, 2), (On(10, 6), On(10, 7), On(10, 24)));
+        Assert.Equal((3, 2, 2, 1), (On(11, 5), On(11, 6), On(11, 8), On(10, 4)));
+    }
+
+    // 1171 AC-6: the last days of the calendar's range and of .NET's count without an overflow; no folder counts nothing.
+    [Fact]
+    public void Counts_NoFolder_AndNotCalendarText_Zero()
+    {
+        CalendarStore store = new CalendarStore(root, IcsParserTests.Zone);
+
+        Assert.Equal(new int[42], store.Counts(new DateOnly(2100, 11, 29), 42, cached: null));
+        Assert.Equal(new int[42], store.Counts(new DateOnly(2026, 9, 28), 42, "no calendar"));
+    }
+
+    // 1171 AC-7: a month of hostile rules spends one parse's budget, not one per day; the good event still counts.
+    [Fact]
+    public void Counts_HostileRules_OneBudgetForTheMonth()
+    {
+        System.Text.StringBuilder text = new System.Text.StringBuilder("BEGIN:VCALENDAR\r\n");
+        text.Append(Event("Real", ":20261029T100000"));
+        string hostileEvent = Event("x", ":00010101T090000", null, "RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=31\r\n");
+        while (text.Length < CalendarStore.MaxFileBytes - 4096)
+        {
+            text.Append(hostileEvent);
+        }
+
+        text.Append("END:VCALENDAR\r\n");
+        string hostile = text.ToString();
+        DateOnly first = new DateOnly(2026, 9, 28);
+
+        RecurrenceBudget standard = new RecurrenceBudget();
+        Assert.Single(IcsParser.Range(hostile, IcsParserTests.Zone, first, first.AddDays(41), findSystemZone: null, standard));
+        Assert.True(standard.Used <= RecurrenceBudget.StepsPerParse, $"{standard.Used} steps");
+
+        // The control: only the budget stops these rules.
+        RecurrenceBudget larger = new RecurrenceBudget(2 * RecurrenceBudget.StepsPerParse);
+        Assert.Single(IcsParser.Range(hostile, IcsParserTests.Zone, first, first.AddDays(41), findSystemZone: null, larger));
+        Assert.True(larger.Used > RecurrenceBudget.StepsPerParse, $"{larger.Used} steps");
+
+        Assert.Equal(1, new CalendarStore(root, IcsParserTests.Zone).Counts(first, 42, hostile).Sum());
+    }
+
+    // 1171 AC-7: a file over the size limit is not read.
+    [Fact]
+    public void Counts_FileOverTheLimit_NotCounted()
+    {
+        Write("big.ics", Event("Real", ":20261029T100000"), "X-PAD:" + new string('x', (int)CalendarStore.MaxFileBytes) + "\r\n");
+
+        Assert.Equal(new int[42], new CalendarStore(root, IcsParserTests.Zone).Counts(new DateOnly(2026, 9, 28), 42, cached: null));
+    }
+
     // Job 944 AC-5: a cancelled series in a calendar file shows its confirmed override, moved to today, and nothing else.
     [Fact]
     public void Day_CancelledSeriesConfirmedOverride_ShowsOverride()

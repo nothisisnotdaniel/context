@@ -713,10 +713,10 @@ arrows stopping at the last row, ArrowUp from the first back to the input, Enter
 month`, disabled on January 1900/December 2100) around `.day-pick-month` (`MMMM yyyy`, invariant, also the
 `table[role=grid]`'s `aria-label`); columns an empty week header then `Mo`..`Su`; always 6 rows from the Monday on or
 before the 1st, each a `th.week[role=rowheader]` (`ISOWeek` of its Monday, `aria-label` `Week <n>`) and 7
-`td[role=gridcell]` > `button.day` (`aria-label` `dddd, d MMMM yyyy`; `outside` for other months, still clickable;
-disabled outside 1900-01-01..2100-12-31); `TopBar` parameters `Today` (`today`, `aria-current="date"`) and
-`Selected` (`selected`, gridcell `aria-selected="true"`; `Main.SelectedDay`: the open note's day when its name is
-exactly `yyyy-MM-dd`, else null, job 216). Each opening
+`td[role=gridcell]` > `button.day` (`aria-label` and `title` `dddd, d MMMM yyyy`, plus the markers in words, job 1171
+below; `outside` for other months, still clickable; disabled outside 1900-01-01..2100-12-31); `TopBar` parameters
+`Today` (`today`, `aria-current="date"`) and `Selected` (`selected`, gridcell `aria-selected="true"`;
+`Main.SelectedDay`: the open note's day when its name is exactly `yyyy-MM-dd`, else null, job 216). Each opening
 starts on `Selected ?? Today` with that day as the one `tabindex="0"` day (roving tabindex) and focuses it; arrows
 move ±1/±7 days, PageUp/PageDown ±1 month (day clamped), never outside the range, the shown month follows; a click or
 Enter calls `OnPick` once and closes (a later event finds it closed). Job 948: on its first render `DayPicker`
@@ -726,7 +726,18 @@ it on dispose (Esc, a pick, the backdrop); Home, End, Tab, Enter and Escape keep
 theme variables, `.day.today.selected` keeps an inner ring). Job 289 moved the popover into `DayPicker.razor`
 (parameters `Today`, `Selected`, `OnPick`, `OnClose`, optional `OnToday`; rendered only while open, so each opening
 is a new instance; Esc inside `.day-pick` or the backdrop calls `OnClose`), shared with `DayAppointmentsPanel`; the
-top bar passes no `OnToday`, so it has no `button.day-pick-today`. Esc, the backdrop or the button
+top bar passes no `OnToday`, so it has no `button.day-pick-today`. Job 1171, in both calendars: `span.note-mark` (a
+dot) marks a day with a daily or meeting note, `span.appointment-mark` (a flat bar) one with appointments; both are
+empty, `aria-hidden` and `currentColor` (with a transparent outline for forced colours), and the label says them in
+words (`Wednesday, 18 November 2026, has notes, 3 appointments`). Days outside 1900..2100 get none. The note days come from the snapshot's note names alone
+(`MeetingNote.NoteDay`: `yyyy-MM-dd`, `meetings/yyyy-MM-dd …` and the old top-level `yyyy-MM-dd <title>`; locked notes
+too). The numbers are `DesktopState.MonthAppointments` (files and the feed's cached copy, `CalendarStore.Counts`, never a
+download) plus, when Outlook is on, `OutlookMonth` (see Outlook in [desktop-features.md](desktop-features.md)), added
+without removing duplicates, as in the day's list. `DayPicker` is a `StateComponent`: it opens and pages without
+waiting, the markers follow, every `State.Changed` reads them again (the old ones stay meanwhile, month and focus too),
+and an answer for a month no longer shown, or after closing, is dropped. An Outlook that can't be read shows
+`p.outlook-status` (`OutlookStatusLine`, `role="status"`) under the grid; nothing shows while it is still being read or
+busy with another read. Esc, the backdrop or the button
 closes a popover; opening one closes the others, so at most one is open. `Main.ShowToday` (the `Today` button and `/today`, job 216) opens today's daily note in the page editor as
 `/today` describes (created when missing; another dirty note saved first, else the discard dialog; today's note
 itself stays as it is and a shown page closes). At start `Program.cs` calls `DesktopActions.AutoOpenToday()`, which

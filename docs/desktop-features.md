@@ -312,8 +312,9 @@ icon-only `button.day-prev`/`day-next` (`Previous day`/`Next day`) step the day,
 snapshot). Job 289: the `h2` holds one `button.day-appointments-open` (`aria-haspopup="dialog"`, `aria-expanded`)
 that toggles a `DayPicker` (see Top bar) inside the section, on the shown day, with `button.day-pick-today`
 (`Today`); a pick or Today shows that day as the arrows do and closes it; Esc, the backdrop, a pick and Today give
-the focus back to the heading button (`DayAppointmentsPanel.OpenButtonReference` for tests). Its arrows and Page
-keys move the focus day without scrolling the sidebar or page, as in the top bar (job 948, `wwwroot/keys.js`). The bar always holds only
+the focus back to the heading button (`DayAppointmentsPanel.OpenButtonReference` for tests). Its days carry the note
+and appointment markers of job 1171 (see Top bar). Its arrows and Page keys move the focus day without scrolling the
+sidebar or page, as in the top bar (job 948, `wwwroot/keys.js`). The bar always holds only
 the arrows and the heading; off today the last child of the section, after the list and status lines, is
 `button.day-today` (`Today`, `title` `Back to today`), which shows today (job 603, so the
 arrows never move). CSS: the section is `position: relative`, its `.day-pick` centred under the bar (`max-width: 100%`, z-index above the top bar's icons). It lists `DesktopState.DayAppointments(day)` (calendar files plus the feed's cached copy through
@@ -473,20 +474,23 @@ note or failing `headings` shows none, and a locked sensitive note's outline goe
 kind `Ok`/`NotRunning`/`Denied`/`Failed` (`Off`: consent withdrawn before the call, job 476) and the items, never
 an exception text; `Oldest(today, zone)` for the journal, the date of the oldest visible appointment up to today
 (only each item's `Sensitivity`, `Start` and `AllDayEvent` are read); `RecentMail(sinceUtc, max)` for
-the Mail digest, below; job 1004: `FlaggedMail(max)` and `OpenMailById(entryId)` for flagged mail, below. Job 223
+the Mail digest, below; job 1171: `Month(first, days, zone)`, the number of visible appointments on each day, for the
+month calendar's markers; job 1004: `FlaggedMail(max)` and `OpenMailById(entryId)` for flagged mail, below. Job 223
 removed the old mail panel. The Mail digest's read and the flagged-mail read are the only Inbox reads: opt-in, the
-digest only on a click of Read mail, private items skipped, `Body` capped only in the digest). `Program.cs` is the only file naming `OutlookComSource` (Windows; elsewhere `UnsupportedOutlookSource`),
-and only `OutlookComSourceTests` does, calling only `ReadAppointment`, `ReadStart`, `ReadFlagged` (job 1004) and `KindOf` with fake items
-(job 311; every other test uses `FakeOutlookSource`: availability, kind and items per call, call counts, `Throws`, a
-`ManualResetEventSlim` gate released on dispose). `OutlookComSource` is late-bound (`dynamic`, no interop package),
-attaches only through `ole32!CLSIDFromProgID` + `oleaut32!GetActiveObject` (never `Activator.CreateInstance`, never
-starts Outlook), reads only `Sensitivity`, `Subject`, `Location`, `Start`, `End`, `AllDayEvent` and (job 483, after the private
+digest only on a click of Read mail, private items skipped, `Body` capped only in the digest). `Program.cs` is the
+only file naming `OutlookComSource` (Windows; elsewhere `UnsupportedOutlookSource`), and only `OutlookComSourceTests`
+does, calling only `ReadAppointment`, `ReadStart`, `ReadMonth` (job 1171), `ReadFlagged` (job 1004) and `KindOf` with
+fake items (job 311; every other test uses `FakeOutlookSource`: availability, kind and items per call, call counts,
+`Throws`, a `ManualResetEventSlim` gate released on dispose). `OutlookComSource` is late-bound (`dynamic`, no interop
+package), attaches only through `ole32!CLSIDFromProgID` + `oleaut32!GetActiveObject` (never
+`Activator.CreateInstance`, never starts Outlook), reads only `Sensitivity`, `Subject`, `Location`, `Start`, `End`, `AllDayEvent` and (job 483, after the private
 check) `Organizer`, `RequiredAttendees`, `OptionalAttendees` of the default Calendar (9; `Sort("[Start]")`,
 `IncludeRecurrences`, `Restrict` built only from the day; job 950: every `Restrict` date is the current culture's
 short date and time on its Gregorian calendar, so th-TH writes 2026, not 2569, else, when the culture has no
 Gregorian calendar or the text would hold a `'`, the invariant `MM/dd/yyyy HH:mm`; `OutlookFilterDate.cs`,
-`OutlookFilterDateTests`), walks `GetFirst`/`GetNext` (never `Count`; 500 items), converts machine time to the
-calendar zone and `FinalReleaseComObject`s every COM object; it writes nothing (no `.Save(`/`.Send(`/`.Delete(`/
+`OutlookFilterDateTests`), walks `GetFirst`/`GetNext` (never `Count`; 500 items; `ReadMonth` 2,000, and reaching that
+is `Failed`, since its counts would be wrong), converts machine time to the calendar zone and `FinalReleaseComObject`s
+every COM object; it writes nothing (no `.Save(`/`.Send(`/`.Delete(`/
 `.Move(`, no flag change; `.Display(` only in `OpenMail` and `OpenMailById`) and reads no `HTMLBody`/`Recipients`/`SenderEmailAddress` (and `Body` only
 in the Mail digest's capped read and, job 986, in `HasTeamsLink`, below), and has no exemption from any other source scan. Private items (job 227, always on, no setting): `ReadAppointment` reads
 `Sensitivity` first and skips the item, before reading anything else of it, unless `OutlookSensitivity.IsPrivate`
@@ -494,7 +498,8 @@ sees a number equal to 0 (Normal) or 1 (Personal); Private (2), Confidential (3)
 hidden (fails closed; `OutlookSensitivity.cs`, `OutlookSensitivityTests`). An item whose `Sensitivity` or any
 other read property throws a `COMException` (job 311) is skipped as hidden in `ReadAppointment` and `ReadStart`,
 nothing of it is shown, and the read stays `Ok`; read-level errors (attach, folder, `Restrict`, walking) still map
-through `KindOf` to `Denied`, `NotRunning` or `Failed`. Attendees (job 483, `OutlookAttendees.cs`,
+through `KindOf` to `Denied`, `NotRunning` or `Failed`. `ReadMonth` (job 1171) skips the same
+items and reads only `Sensitivity`, then `Start`, `End` and `AllDayEvent`. Attendees (job 483, `OutlookAttendees.cs`,
 pure, `OutlookAttendeesTests`): `Names(list)` splits Outlook's `;` display names, trims and `PersonParser.Normalize`s
 each, dropping empty, invalid and any `@` entry (`null` = none); `Name` filters `Organizer` the same way; `People`
 gives `Attendees` = required then optional names, `OptionalAttendees` = the optional ones. On = `SettingsStore.ReadOutlook()` (exactly `"outlook":{"enabled":true}`;
@@ -505,7 +510,10 @@ parameter) and maps the result to `OutlookStatus` (`Off`, `Ok`, `NotRunning`, `D
 call, `TimedOut`). Job 949: at most one tracked Outlook call runs at a time (`outlookInFlight`, cleared when the
 call itself ends, not at the timeout; `OutlookBusy`): while one runs, a read of another day, `MailDigest` and a
 journal history read and (job 1004) a flagged-mail read give `TimedOut` at once and start no thread, a read of the same day joins the running call,
-and `ForgetOutlook` keeps the tracker. `OpenMail` and `OpenMailById` stay outside it. The end of a tracked call refreshes the state
+and `ForgetOutlook` keeps the tracker. Job 1171: `OutlookMonth(start, shown)` caches one tracked call per shown grid
+(same age and timeout); while another read runs it asks nothing and gives `null`, and the calendar asks again for the
+month then shown when that read's end changes the state. A day read that meets a running month read gives `TimedOut`
+until that refresh. `OpenMail` and `OpenMailById` stay outside it. The end of a tracked call refreshes the state
 once (`RefreshAfterOutlook`, only after a first refresh; `OutlookSettled()` waits for it in tests). The snapshot
 never waits for Outlook: `Build` and the meeting hints use `CachedOutlookDay`, which starts a missing or stale day
 read and shows the finished result, else the day's last finished read kept while a newer one runs, else `TimedOut`.

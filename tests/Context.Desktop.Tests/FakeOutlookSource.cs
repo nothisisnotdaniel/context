@@ -23,6 +23,32 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
     private readonly List<string> openedIds = [];
     private int availabilityCalls;
     private int oldestCalls;
+    private readonly ManualResetEventSlim monthOpen = new(initialState: true);
+    private readonly List<DateOnly> monthCalls = [];
+
+    /// <summary>The first day of every <see cref="Month"/> call (job 1171), in order.</summary>
+    public IReadOnlyList<DateOnly> MonthCalls
+    {
+        get
+        {
+            lock (gate)
+            {
+                return [.. monthCalls];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Set when the first <see cref="Month"/> call, or the first after the last <see cref="BlockMonths"/>, has been
+    /// recorded, before it waits on a gate.
+    /// </summary>
+    public TaskCompletionSource MonthEntered { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The kind every <see cref="Month"/> call answers; Ok counts the items of <see cref="Days"/>.</summary>
+    public OutlookReadKind MonthKind { get; set; } = OutlookReadKind.Ok;
+
+    /// <summary>When set, <see cref="Month"/> throws this after counting the call.</summary>
+    public Exception? MonthThrows { get; set; }
 
     public int OldestCalls => Volatile.Read(ref oldestCalls);
     public TaskCompletionSource OldestEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -170,9 +196,17 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
 
     public void BlockAppointments() => appointmentsOpen.Reset();
 
+    /// <summary>Makes every later <see cref="Month"/> read wait, and no other; call it only while none runs.</summary>
+    public void BlockMonths()
+    {
+        MonthEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        monthOpen.Reset();
+    }
+
     /// <summary>Lets every waiting and later read through.</summary>
     public void Release()
     {
+        monthOpen.Set();
         appointmentsOpen.Set();
         open.Set();
     }
@@ -213,6 +247,28 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
         }
 
         return new OutlookRead<Appointment>(OutlookReadKind.Ok, Days.TryGetValue(day, out IReadOnlyList<Appointment>? items) ? items : []);
+    }
+
+    public OutlookRead<int> Month(DateOnly first, int days, TimeZoneInfo zone)
+    {
+        lock (gate)
+        {
+            monthCalls.Add(first);
+        }
+
+        MonthEntered.TrySetResult();
+        WaitForRelease(monthOpen);
+        WaitForRelease();
+        if (MonthThrows is not null)
+        {
+            throw MonthThrows;
+        }
+
+        return MonthKind == OutlookReadKind.Ok
+            ? new OutlookRead<int>(
+                OutlookReadKind.Ok,
+                Enumerable.Range(0, days).Select(i => Days.TryGetValue(first.AddDays(i), out IReadOnlyList<Appointment>? items) ? items.Count : 0).ToArray())
+            : new OutlookRead<int>(MonthKind);
     }
 
     public OutlookRead<MailMessage> RecentMail(DateTime sinceUtc, int max)

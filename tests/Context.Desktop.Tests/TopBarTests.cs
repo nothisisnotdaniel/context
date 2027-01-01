@@ -17,7 +17,9 @@ public sealed class TopBarTests : IDisposable
     // The live search's pause continues on the thread pool before it renders; every wait passes this bounded timeout.
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
-    private readonly BunitContext context = new();
+    // Job 1171: the calendar's markers come from the state; without a refresh it has no snapshot, so no marker shows.
+    private readonly DesktopFixture data = new();
+    private readonly BunitContext context;
     private readonly FakeSearchPause pause = new();
     private readonly FakeLiveSearch liveSearch = new();
     private readonly List<(string Note, string Text)> openedHits = [];
@@ -26,13 +28,15 @@ public sealed class TopBarTests : IDisposable
 
     public TopBarTests()
     {
+        data.CreateState();
+        context = data.Bunit;
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddSingleton<ISearchPause>(pause);
         // Job 948: the calendar's DayPicker prevents its move keys' default through EditorInterop.
         context.Services.AddTransient<EditorInterop>();
     }
 
-    public void Dispose() => context.Dispose();
+    public void Dispose() => data.Dispose();
 
     private IRenderedComponent<TopBar> Render() =>
         context.Render<TopBar>(p => p
@@ -593,7 +597,7 @@ public sealed class TopBarTests : IDisposable
                 if (pair.Length == 2 && pair[0].Trim() is "color" or "background" or "background-color" or "border-color")
                 {
                     string value = pair[1].Trim();
-                    Assert.True(value == "transparent" || value.StartsWith("var(--", StringComparison.Ordinal), rule);
+                    Assert.True(value is "transparent" or "currentColor" || value.StartsWith("var(--", StringComparison.Ordinal), rule);
                 }
             }
         }

@@ -187,16 +187,30 @@ internal static class IcsParser
     /// </summary>
     internal static IReadOnlyList<Appointment> Parse(
         string text, TimeZoneInfo local, DateOnly day, Func<string, TimeZoneInfo>? findSystemZone,
+        RecurrenceBudget? budget = null) =>
+        Range(text, local, day, day, findSystemZone, budget).ToList();
+
+    /// <summary>
+    /// The occurrences touching any day from <paramref name="first"/> to <paramref name="last"/> (job 1171, the month
+    /// calendar's markers), each once, by the same rules and in the same order as
+    /// <see cref="Parse(string, TimeZoneInfo, DateOnly)"/>. The text is scanned once, at the first element, and the
+    /// whole range shares one <see cref="RecurrenceBudget"/>; occurrences are made one series at a time, so a caller
+    /// that only counts never holds them all.
+    /// </summary>
+    /// <exception cref="FormatException">
+    /// Before the first element: the text has no <c>BEGIN:VCALENDAR</c> line.
+    /// </exception>
+    internal static IEnumerable<Appointment> Range(
+        string text, TimeZoneInfo local, DateOnly first, DateOnly last, Func<string, TimeZoneInfo>? findSystemZone = null,
         RecurrenceBudget? budget = null)
     {
         List<EventBuilder> events = Scan(text, new ZoneCache(findSystemZone));
-        DateTime from = day.ToDateTime(TimeOnly.MinValue);
-        DateTime to = day == DateOnly.MaxValue ? DateTime.MaxValue : from.AddDays(1);
+        DateTime from = first.ToDateTime(TimeOnly.MinValue);
+        DateTime to = last == DateOnly.MaxValue ? DateTime.MaxValue : last.AddDays(1).ToDateTime(TimeOnly.MinValue);
 
         Dictionary<string, Exclusions> replaced = Replacements(events, local);
         HashSet<string> privateSeries = PrivateSeries(events);
         budget ??= new RecurrenceBudget();
-        List<Appointment> result = [];
         foreach (EventBuilder builder in events)
         {
             if (builder.RecurrenceId is not null)
@@ -204,7 +218,7 @@ internal static class IcsParser
                 Appointment? single = VisibleOverride(builder, local, privateSeries);
                 if (single is not null && CalendarStore.Overlaps(single, from, to))
                 {
-                    result.Add(single);
+                    yield return single;
                 }
 
                 continue;
@@ -216,24 +230,24 @@ internal static class IcsParser
                 replaced.TryGetValue(builder.Uid, out overridden);
             }
 
-            foreach (Appointment occurrence in Occurrences(builder, local, day, overridden, budget))
+            foreach (Appointment occurrence in Occurrences(builder, local, first, last, overridden, budget))
             {
                 if (CalendarStore.Overlaps(occurrence, from, to))
                 {
-                    result.Add(occurrence);
+                    yield return occurrence;
                 }
             }
         }
-
-        return result;
     }
 
     /// <summary>
-    /// The occurrences of one series that could touch <paramref name="day"/>: <c>DTSTART</c>, the rule's
-    /// occurrences near the day, the <c>RDATE</c>s, minus the <c>EXDATE</c>s and <paramref name="overridden"/>.
+    /// The occurrences of one series that could touch a day from <paramref name="firstDay"/> to
+    /// <paramref name="lastDay"/>: <c>DTSTART</c>, the rule's occurrences near those days, the <c>RDATE</c>s, minus the
+    /// <c>EXDATE</c>s and <paramref name="overridden"/>.
     /// </summary>
     private static List<Appointment> Occurrences(
-        EventBuilder builder, TimeZoneInfo local, DateOnly day, Exclusions? overridden, RecurrenceBudget budget, Action<DateOnly>? incomplete = null)
+        EventBuilder builder, TimeZoneInfo local, DateOnly firstDay, DateOnly lastDay, Exclusions? overridden,
+        RecurrenceBudget budget, Action<DateOnly>? incomplete = null)
     {
         Appointment? first = builder.Build(local);
         if (first is null || builder.Start is null)
@@ -267,8 +281,8 @@ internal static class IcsParser
         if ((incomplete is null || !Eligible(first.Start)) && rule is not null && TryUntil(rule.Until, source.Value, local, out DateTime? until))
         {
             long days = (long)Math.Ceiling(Math.Max(0, duration.TotalDays));
-            long fromDay = Math.Max(0, day.DayNumber - Math.Min(days, DateOnly.MaxValue.DayNumber) - 2);
-            long toDay = Math.Min(DateOnly.MaxValue.DayNumber, (long)day.DayNumber + 2);
+            long fromDay = Math.Max(0, firstDay.DayNumber - Math.Min(days, DateOnly.MaxValue.DayNumber) - 2);
+            long toDay = Math.Min(DateOnly.MaxValue.DayNumber, (long)lastDay.DayNumber + 2);
             List<DateTime>? walls = rule.Occurrences(
                 source.Value.Wall,
                 until,
@@ -373,7 +387,7 @@ internal static class IcsParser
             {
                 replaced.TryGetValue(item.Uid, out overridden);
             }
-            result.AddRange(Occurrences(item, local, through, overridden, budget, incomplete));
+            result.AddRange(Occurrences(item, local, through, through, overridden, budget, incomplete));
         }
         return result;
     }
