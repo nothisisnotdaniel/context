@@ -4765,6 +4765,33 @@ ul.search-pop-hits mark {
     white-space: pre;
 }
 
+.history-panel .diff-heading {
+    margin: 0 0 4px;
+}
+
+/* 1172: a long line wraps, with its later rows indented so the - and + stand out (the font is monospace). */
+.history-panel .diff-line {
+    overflow-wrap: anywhere;
+    padding-left: 2ch;
+    text-indent: -2ch;
+    white-space: pre-wrap;
+}
+
+/* 1172: a changed word keeps its line's colour. The tint is faint on purpose: a stronger one takes the red below 4.5:1
+   in Dim Cream (ThemeContrastCssTests). */
+.history-panel .diff-word {
+    background: color-mix(in srgb, currentColor 5%, transparent);
+    color: inherit;
+}
+
+.history-panel del.diff-word {
+    text-decoration: line-through;
+}
+
+.history-panel ins.diff-word {
+    text-decoration: underline;
+}
+
 /* Triage, Tags and Settings open as a page in place of the note area; the x closes it. */
 .page {
     margin-bottom: 16px;

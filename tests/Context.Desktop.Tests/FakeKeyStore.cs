@@ -22,6 +22,9 @@ internal sealed class FakeKeyStore : IKeyStore, IDisposable
     /// <summary>When true, <see cref="Agree"/> fails (after counting the call).</summary>
     public bool AgreeThrows { get; set; }
 
+    /// <summary>When set, <see cref="Agree"/> waits (at most 30 s) until it is set, holding a read in flight.</summary>
+    public ManualResetEventSlim? AgreeHold { get; set; }
+
     /// <summary>When true, <see cref="CreateMachineKey"/> fails.</summary>
     public bool CreateThrows { get; set; }
 
@@ -96,6 +99,7 @@ internal sealed class FakeKeyStore : IKeyStore, IDisposable
 
     public byte[] Agree(byte[] peerPublic)
     {
+        AgreeHold?.Wait(TimeSpan.FromSeconds(30));
         Agrees++;
         if (AgreeThrows || machine is null)
         {

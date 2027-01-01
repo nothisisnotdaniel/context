@@ -59,9 +59,11 @@
             </ul>
             <div class="attribute-add">
                 <input type="text" class="attribute-new-key" maxlength="50" value="@newAttributeKey" aria-label="New attribute name"
-                       placeholder="Name" @oninput="e => newAttributeKey = e.Value?.ToString() ?? string.Empty" />
+                       placeholder="Name" @ref="boxKeyField" @onkeydown="AddRowKeyDown" @onkeypress="NameKeyPress"
+                       @oninput="e => newAttributeKey = e.Value?.ToString() ?? string.Empty" />
                 <input type="text" class="attribute-new-value" maxlength="400" value="@newAttributeValue" aria-label="New attribute value"
-                       placeholder="Value" @oninput="e => newAttributeValue = e.Value?.ToString() ?? string.Empty" />
+                       placeholder="Value" @ref="boxValueField" @onkeydown="AddRowKeyDown" @onkeypress="ValueKeyPress"
+                       @oninput="e => newAttributeValue = e.Value?.ToString() ?? string.Empty" />
                 <button type="button" class="attribute-add-button" @onclick="AddAttribute">Add</button>
             </div>
             @if (attributeKeyRefused)
@@ -80,10 +82,10 @@
             {
                 <div class="attribute-add">
                     <input type="text" class="attribute-new-key" maxlength="50" value="@newAttributeKey" aria-label="New attribute name"
-                           placeholder="Name" @ref="firstKeyField" @onkeydown="FirstRowKeyDown"
+                           placeholder="Name" @ref="firstKeyField" @onkeydown="FirstRowKeyDown" @onkeypress="NameKeyPress"
                            @oninput="e => newAttributeKey = e.Value?.ToString() ?? string.Empty" />
                     <input type="text" class="attribute-new-value" maxlength="400" value="@newAttributeValue" aria-label="New attribute value"
-                           placeholder="Value" @onkeydown="FirstRowKeyDown"
+                           placeholder="Value" @ref="firstValueField" @onkeydown="FirstRowKeyDown" @onkeypress="ValueKeyPress"
                            @oninput="e => newAttributeValue = e.Value?.ToString() ?? string.Empty" />
                     <button type="button" class="attribute-add-button" @onclick="AddAttribute">Add</button>
                     <button type="button" class="attribute-first-cancel" @onclick="CancelFirstRow">Cancel</button>
@@ -156,18 +158,31 @@
     private bool attributeKeyRefused;
 
     // 656: the add row under the Add attribute button (a note without rows) is open; and where the focus goes after the
-    // next render (the row's name field, the button, or the box's summary once the first row was added).
+    // next render (a field of that row or of the box's add row, the button, or the box's summary once the first row was
+    // added).
     private bool addingFirst;
     private ElementReference firstButton;
     private ElementReference firstKeyField;
+    private ElementReference firstValueField;
+    private ElementReference boxKeyField;
+    private ElementReference boxValueField;
     private ElementReference attributesSummary;
     private AttributeFocus pendingFocus;
+
+    // 1174: Enter in an add row. freshEnter: the last key down there was a plain Enter, not a held or composing one.
+    // While enterAdding (an Enter's add runs) or focusMoving (an asked-for focus move runs), another Enter does nothing.
+    private bool freshEnter;
+    private bool enterAdding;
+    private bool focusMoving;
 
     private enum AttributeFocus
     {
         None,
         FirstKeyField,
+        FirstValueField,
         FirstButton,
+        BoxKeyField,
+        BoxValueField,
         Summary,
     }
 
@@ -1163,9 +1178,58 @@
 
     private void FirstRowKeyDown(KeyboardEventArgs key)
     {
+        AddRowKeyDown(key);
         if (key.Key == "Escape")
         {
             CancelFirstRow();
+        }
+    }
+
+    // 1174: a key down in a field of either add row only notes whether it is a fresh Enter; the key press that follows
+    // acts. The macOS web view can send the Enter that confirms a character suggestion as a plain key down, but no key
+    // press comes after it.
+    private void AddRowKeyDown(KeyboardEventArgs key) => freshEnter = IsPlainEnter(key);
+
+    private static bool IsPlainEnter(KeyboardEventArgs key) =>
+        key is { Key: "Enter", Repeat: false, IsComposing: false, CtrlKey: false, MetaKey: false, AltKey: false };
+
+    // Whether this key press is an Enter to act on: fresh, and no add by Enter or focus move still to finish.
+    private bool TakeEnter(KeyboardEventArgs key)
+    {
+        bool fresh = freshEnter && IsPlainEnter(key);
+        freshEnter = false;
+        return fresh && !enterAdding && !focusMoving && pendingFocus == AttributeFocus.None;
+    }
+
+    // Enter in the Name field of either add row moves on to its Value field; the name is checked only when adding.
+    private void NameKeyPress(KeyboardEventArgs key)
+    {
+        if (TakeEnter(key))
+        {
+            pendingFocus = attributeRows.Count > 0 ? AttributeFocus.BoxValueField : AttributeFocus.FirstValueField;
+        }
+    }
+
+    // Enter in the Value field of either add row adds as Add does; in the box the focus then goes back to the Name field.
+    private async Task ValueKeyPress(KeyboardEventArgs key)
+    {
+        if (!TakeEnter(key))
+        {
+            return;
+        }
+
+        bool inBox = attributeRows.Count > 0;
+        enterAdding = true;
+        try
+        {
+            if (await AddAttribute() && inBox)
+            {
+                pendingFocus = AttributeFocus.BoxKeyField;
+            }
+        }
+        finally
+        {
+            enterAdding = false;
         }
     }
 
@@ -1192,7 +1256,10 @@
         ElementReference? element = target switch
         {
             AttributeFocus.FirstKeyField when addingFirst => firstKeyField,
+            AttributeFocus.FirstValueField when addingFirst => firstValueField,
             AttributeFocus.FirstButton when attributeRows.Count == 0 => firstButton,
+            AttributeFocus.BoxKeyField when attributeRows.Count > 0 => boxKeyField,
+            AttributeFocus.BoxValueField when attributeRows.Count > 0 => boxValueField,
             AttributeFocus.Summary when attributeRows.Count > 0 => attributesSummary,
             _ => null,
         };
@@ -1201,6 +1268,7 @@
             return;
         }
 
+        focusMoving = true;
         try
         {
             await shown.FocusAsync();
@@ -1209,30 +1277,39 @@
         {
             // The page is gone; the focus stays where it is.
         }
+        finally
+        {
+            focusMoving = false;
+        }
     }
 
     // The add row (in the box, or under the Add attribute button): a name AttributeParser accepts becomes a new row
     // (normalized key) after the last one. The first row added from the button closes that row and focuses the box.
-    private async Task AddAttribute()
+    // True when the row was added.
+    private async Task<bool> AddAttribute()
     {
         if (AttributeParser.NormalizeKey(newAttributeKey) is not { } key)
         {
             attributeKeyRefused = true;
-            return;
+            return false;
         }
 
         attributeKeyRefused = false;
         List<(int Line, string Key, string Value)> edits = [.. Unchanged(), (-1, key, AttributeValue(newAttributeValue))];
-        if (await ApplyAttributesAsync(edits))
+        if (!await ApplyAttributesAsync(edits))
         {
-            newAttributeKey = string.Empty;
-            newAttributeValue = string.Empty;
-            if (addingFirst)
-            {
-                addingFirst = false;
-                pendingFocus = AttributeFocus.Summary;
-            }
+            return false;
         }
+
+        newAttributeKey = string.Empty;
+        newAttributeValue = string.Empty;
+        if (addingFirst)
+        {
+            addingFirst = false;
+            pendingFocus = AttributeFocus.Summary;
+        }
+
+        return true;
     }
 
     // A typed value trimmed, whitespace runs as one space, and held to AttributeParser.MaxValueLength here too, not only by

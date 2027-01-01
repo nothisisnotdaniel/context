@@ -104,6 +104,7 @@ public sealed class HistoryPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal("Can't read this version.", cut.Find(".version-unreadable").TextContent), Wait);
         Assert.Contains("red", cut.Find(".version-unreadable").GetAttribute("class"), StringComparison.Ordinal);
         Assert.Empty(cut.FindAll("button.restore-version"));
+        Assert.Empty(cut.FindAll(".diff-heading"));
     }
 
     // AC-12: more than 1000 changed lines is grey "Too many changes to show."
@@ -121,6 +122,105 @@ public sealed class HistoryPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal("Too many changes to show.", cut.Find(".too-different").TextContent), Wait);
         Assert.Contains("grey", cut.Find(".too-different").GetAttribute("class"), StringComparison.Ordinal);
         Assert.Empty(cut.FindAll(".diff-line"));
+
+        // 1172 AC-9: the heading still says what Restore would bring back; no words are marked.
+        Assert.Equal("Changes from 2026-10-29 10:00:00 to the saved text", cut.Find(".diff-heading + .too-different").PreviousElementSibling!.TextContent);
+        Assert.Empty(cut.FindAll(".diff-word"));
+    }
+
+    // 1172 AC-1, AC-5: one changed word in a long paragraph is the only mark in each line, and the heading above the
+    // list names the version's time as the list of versions shows it.
+    [Fact]
+    public async Task Choose_OneChangedWord_MarksOnlyThatWord()
+    {
+        const string Before = "The workshop starts at nine in the small room, and everyone brings a ";
+        const string After = " for the demo; lunch is at noon and we finish by four.";
+        IRenderedComponent<HistoryPanel> cut = await RenderDiff(Before + "laptop" + After, Before + "tablet" + After);
+
+        Assert.Equal("laptop", Assert.Single(cut.FindAll(".removed del.diff-word")).TextContent);
+        Assert.Equal("tablet", Assert.Single(cut.FindAll(".added ins.diff-word")).TextContent);
+        Assert.Equal(2, cut.FindAll("del, ins, .diff-word").Count);
+        AssertTextsAsTitles(cut, "- " + Before + "laptop" + After, "+ " + Before + "tablet" + After);
+        string time = cut.Find(".history-row button").TextContent;
+        Assert.Equal($"Changes from {time} to the saved text", cut.Find("p.diff-heading").TextContent);
+        Assert.Equal("diff-lines", cut.Find(".diff-heading").NextElementSibling!.ClassName);
+    }
+
+    // 1172 AC-2: lines with little in common, and lines over the length limit, have no marks.
+    [Fact]
+    public async Task Choose_UnlikeOrTooLongLines_HaveNoMarks()
+    {
+        string longLine = new string('x', WordDiff.MaxLineLength);
+        IRenderedComponent<HistoryPanel> cut = await RenderDiff(
+            "buy milk today\nsame\n" + longLine + " a", "call the plumber\nsame\n" + longLine + " b");
+
+        Assert.Empty(cut.FindAll("del, ins, .diff-word"));
+        AssertTextsAsTitles(
+            cut, "- buy milk today", "+ call the plumber", "  same", "- " + longLine + " a", "+ " + longLine + " b");
+    }
+
+    // 1172 AC-5: HTML and Markdown from a note are shown as plain text, in marked and in unmarked pieces.
+    [Fact]
+    public async Task Choose_MarkupInTheNote_IsPlainText()
+    {
+        const string Both = "<b>kept</b> <script>alert(1)</script> **bold** and more words here ";
+        IRenderedComponent<HistoryPanel> cut = await RenderDiff(
+            Both + "<b>old</b><script>a()</script>**x**", Both + "<i>new</i>");
+
+        Assert.NotEmpty(cut.FindAll("del.diff-word"));
+        Assert.NotEmpty(cut.FindAll("ins.diff-word"));
+        AssertTextsAsTitles(cut, "- " + Both + "<b>old</b><script>a()</script>**x**", "+ " + Both + "<i>new</i>");
+        Assert.Empty(cut.FindAll(".diff-lines b, .diff-lines i, .diff-lines script, .diff-lines strong"));
+    }
+
+    // 1172 AC-6: a marked line shows the same cleaned text as its title: emoji, a combining mark, a tab, a control
+    // character, an invisible one and runs of spaces.
+    [Fact]
+    public async Task Choose_SpecialCharacters_ShowAsInTheTitle()
+    {
+        IRenderedComponent<HistoryPanel> cut = await RenderDiff(
+            "one  two\tthree \U0001F469\u200D\U0001F4BB e\u0301 four\u0007 five\u200B six",
+            "one  two\tthree \U0001F469\u200D\U0001F52C e\u0301 four\u0007 five\u200B  six ");
+
+        Assert.Equal("\U0001F469\u200D\U0001F4BB", cut.Find("del.diff-word").TextContent);
+        Assert.Equal("\U0001F469\u200D\U0001F52C", cut.Find("ins.diff-word").TextContent);
+        AssertTextsAsTitles(
+            cut,
+            "- one  two    three \U0001F469\u200D\U0001F4BB e\u0301 four\uFFFD five\uFFFD six",
+            "+ one  two    three \U0001F469\u200D\U0001F52C e\u0301 four\uFFFD five\uFFFD  six ");
+    }
+
+    // 1172 AC-5: no heading while the version is read (here a sealed one, held in the key store).
+    [Fact]
+    public async Task Choose_WhileLoading_ShowsNoHeading()
+    {
+        using ManualResetEventSlim hold = new ManualResetEventSlim();
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteSensitive("Plan", "old words here\n");
+        await data.RefreshAsync();
+        EditableNote opened = (await data.State!.ReadSensitive("Plan"))!;
+        Assert.Equal(ActionKind.Done, (await data.Actions!.SaveNote(opened, "new words here\n")).Kind);
+        IRenderedComponent<HistoryPanel> cut = data.Bunit.Render<HistoryPanel>(p => p
+            .Add(h => h.Name, "Plan")
+            .Add(h => h.Sensitive, true));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".history-row button")), Wait);
+        data.Keys.AgreeHold = hold;
+        Task click;
+        try
+        {
+            click = StaleClick.ClickAsync(cut, ".history-row button");
+            cut.WaitForAssertion(() => Assert.Equal("Loading…", cut.Find(".history-protect + p").TextContent), Wait);
+            Assert.Empty(cut.FindAll(".diff-heading"));
+        }
+        finally
+        {
+            hold.Set();
+        }
+
+        await click.WaitAsync(Wait);
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".diff-line")), Wait);
+        Assert.Single(cut.FindAll(".diff-heading"));
+        Assert.Equal("old", cut.Find("del.diff-word").TextContent);
     }
 
     // AC-12: names and lines are shown on one line; restore hands the chosen version to the parent.
@@ -298,6 +398,25 @@ public sealed class HistoryPanelTests : IDisposable
 
     private IRenderedComponent<HistoryPanel> Render(string name) =>
         data.Bunit.Render<HistoryPanel>(p => p.Add(h => h.Name, name));
+
+    // The panel with the diff of one version, holding old, to a note holding current.
+    private async Task<IRenderedComponent<HistoryPanel>> RenderDiff(string old, string current)
+    {
+        data.WriteNote("Plan", current);
+        WriteVersion("Plan", Id, old);
+        await data.RefreshAsync();
+        IRenderedComponent<HistoryPanel> cut = Render("Plan");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".history-row button")), Wait);
+        await StaleClick.ClickAsync(cut, ".history-row button");
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".diff-line")), Wait);
+        return cut;
+    }
+
+    private static void AssertTextsAsTitles(IRenderedComponent<HistoryPanel> cut, params string[] expected)
+    {
+        Assert.Equal(expected, cut.FindAll(".diff-line").Select(l => l.TextContent));
+        Assert.Equal(expected, cut.FindAll(".diff-line").Select(l => l.GetAttribute("title")));
+    }
 
     private string WriteVersion(string name, string id, string text)
     {
