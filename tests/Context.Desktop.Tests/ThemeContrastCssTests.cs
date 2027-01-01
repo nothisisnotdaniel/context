@@ -107,6 +107,9 @@ public sealed class ThemeContrastCssTests
     public void CalendarMarkers_UseTheDaysColour_Readable_DifferInShape()
     {
         Assert.Contains("background: currentColor;", Body(".day-pick .appointment-mark"), StringComparison.Ordinal);
+        // A contrast theme drops backgrounds; it paints the transparent outline, inside the mark.
+        Assert.Contains("outline: 1px solid transparent;", Body(".day-pick .appointment-mark"), StringComparison.Ordinal);
+        Assert.Contains("outline-offset: -1px;", Body(".day-pick .appointment-mark"), StringComparison.Ordinal);
         Assert.DoesNotMatch(@"(?<![-\w])(color|background|opacity):", MarkShape(".day-pick .note-mark"));
         Assert.DoesNotMatch(@"(?<![-\w])(color|background|opacity):", MarkShape(".day-pick .appointment-mark"));
         Assert.Matches(@"border-radius: 50%;[^}]*height: 4px;[^}]*width: 4px;", MarkShape(".day-pick .note-mark"));

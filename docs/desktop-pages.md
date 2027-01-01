@@ -728,8 +728,8 @@ theme variables, `.day.today.selected` keeps an inner ring). Job 289 moved the p
 is a new instance; Esc inside `.day-pick` or the backdrop calls `OnClose`), shared with `DayAppointmentsPanel`; the
 top bar passes no `OnToday`, so it has no `button.day-pick-today`. Job 1171, in both calendars: `span.note-mark` (a
 dot) marks a day with a daily or meeting note, `span.appointment-mark` (a flat bar) one with appointments; both are
-empty, `aria-hidden` and `currentColor`, and the label says them in words (`Wednesday, 18 November 2026, has notes, 3
-appointments`). Days outside 1900..2100 get none. The note days come from the snapshot's note names alone
+empty, `aria-hidden` and `currentColor` (with a transparent outline for forced colours), and the label says them in
+words (`Wednesday, 18 November 2026, has notes, 3 appointments`). Days outside 1900..2100 get none. The note days come from the snapshot's note names alone
 (`MeetingNote.NoteDay`: `yyyy-MM-dd`, `meetings/yyyy-MM-dd …` and the old top-level `yyyy-MM-dd <title>`; locked notes
 too). The numbers are `DesktopState.MonthAppointments` (files and the feed's cached copy, `CalendarStore.Counts`, never a
 download) plus, when Outlook is on, `OutlookMonth` (see Outlook in [desktop-features.md](desktop-features.md)), added
