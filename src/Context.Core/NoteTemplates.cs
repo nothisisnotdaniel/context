@@ -151,16 +151,75 @@ internal sealed class NoteTemplates
         }
 
         found = chosen.Name;
+        TemplateReadKind kind = ReadEntry(chosen.Path, out text);
+        if (kind == TemplateReadKind.Missing)
+        {
+            found = null;
+        }
+
+        return kind;
+    }
+
+    /// <summary>True when the top-level <c>templates</c> note is sensitive, so no template may be read.</summary>
+    public bool IsSensitive() => notes.TryFindSensitive(FolderName, out NoteInfo? sealedNote) && sealedNote is not null;
+
+    /// <summary>
+    /// Job 1181: the first <paramref name="max"/> templates in <see cref="List"/> order, each read like
+    /// <see cref="TryRead(string, out string, out string?)"/> (bounded at <see cref="NoteStore.MaxEditBytes"/>, a link
+    /// never followed): its name, <see cref="TemplateReadKind.Found"/> with the text or
+    /// <see cref="TemplateReadKind.Unreadable"/> with an empty one. A file that turned into a link is left out. The
+    /// caller checks <see cref="IsSensitive"/> first; this call doesn't.
+    /// </summary>
+    public IReadOnlyList<(string Name, TemplateReadKind Kind, string Text)> ReadFirst(int max)
+    {
+        List<(string Name, TemplateReadKind Kind, string Text)> read = [];
+        foreach ((string Name, string Path) entry in Entries().Take(max))
+        {
+            TemplateReadKind kind = ReadEntry(entry.Path, out string text);
+            if (kind != TemplateReadKind.Missing)
+            {
+                read.Add((entry.Name, kind, text));
+            }
+        }
+
+        return read;
+    }
+
+    /// <summary>
+    /// Job 1181: stores <paramref name="content"/> as it is as the template <c>templates/&lt;title&gt;</c> through
+    /// <see cref="NoteStore.SaveChild"/> (its replace and <paramref name="createOnly"/> rules), creating the top-level
+    /// <c>templates</c> note (heading only) when it is missing. The caller checks <see cref="IsSensitive"/> first.
+    /// </summary>
+    public (NoteInfo Note, bool Replaced) Save(string title, byte[] content, bool createOnly = false)
+    {
+        if (!notes.TryFind(FolderName, out NoteInfo? parent) || parent is null)
+        {
+            try
+            {
+                notes.Create(FolderName);
+            }
+            catch (NoteExistsException) when (!IsSensitive())
+            {
+                // Made in between: the template goes into that one.
+            }
+        }
+
+        return notes.SaveChild(FolderName, title, content, createOnly);
+    }
+
+    // Reads one listed template file: Missing when it is a link by now, Unreadable when too large or unreadable.
+    private static TemplateReadKind ReadEntry(string path, out string text)
+    {
+        text = string.Empty;
         try
         {
             // Checked again right before the read, so a file swapped for a link after the listing is not followed.
-            if (NoteStore.IsLink(new FileInfo(chosen.Path)))
+            if (NoteStore.IsLink(new FileInfo(path)))
             {
-                found = null;
                 return TemplateReadKind.Missing;
             }
 
-            text = Decode(BoundedFile.Read(chosen.Path, NoteStore.MaxEditBytes));
+            text = Decode(BoundedFile.Read(path, NoteStore.MaxEditBytes));
             return TemplateReadKind.Found;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -227,7 +286,8 @@ internal sealed class NoteTemplates
     /// Everything needed to create the note <paramref name="title"/> from the template <paramref name="template"/>,
     /// checked in this order: the title (<see cref="NoteStore.ValidateTitle"/>), an existing plain or sensitive note
     /// (ignoring case), then the template (<see cref="TryRead(string, out string, out string?)"/>), then the size of
-    /// the filled text. The template is only read when the title is free. Reads only; the front end writes the
+    /// the filled text. The template is only read when the title is free; its <c>template-for::</c> attribute lines
+    /// are removed before filling (<see cref="DailyNoteTemplate.WithoutTemplateFor"/>, job 1181). Reads only; the front end writes the
     /// <see cref="TemplateNoteKind.Ready"/> text with <see cref="NoteStore.CreateWithText"/>.
     /// </summary>
     public TemplateNote Prepare(string title, string template, DateTime localNow)
@@ -255,6 +315,9 @@ internal sealed class NoteTemplates
             case TemplateReadKind.Unreadable:
                 return new TemplateNote(TemplateNoteKind.Unreadable, normalized, found ?? name, string.Empty, []);
         }
+
+        // Job 1181: the template's template-for:: lines never reach the new note.
+        text = DailyNoteTemplate.WithoutTemplateFor(text);
 
         // A UTF-8 byte per character at least, so a text longer than MaxEditBytes characters is too big: filling stops there.
         string? filled = Fill(text, normalized, localNow, (int)NoteStore.MaxEditBytes);

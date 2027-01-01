@@ -19,11 +19,15 @@ internal enum DailyNoteKind
 /// <summary>The answer of <see cref="DailyNote.Ensure"/>: what happened and the note's name.</summary>
 internal sealed record DailyNoteResult
 {
-    public DailyNoteResult(DailyNoteKind kind, string name)
+    public DailyNoteResult(DailyNoteKind kind, string name, DailyTemplateProblem? problem = null)
     {
         Kind = kind;
         Name = name;
+        Problem = problem;
     }
+
+    /// <summary>Job 1181: why the created note got the standard sections instead of a template; <c>null</c> otherwise.</summary>
+    public DailyTemplateProblem? Problem { get; }
 
     /// <summary>Only the type name, like the view records.</summary>
     public override string ToString() => nameof(DailyNoteResult);
@@ -32,6 +36,30 @@ internal sealed record DailyNoteResult
 
     /// <summary>The daily note's name (<c>yyyy-MM-dd</c>).</summary>
     public string Name { get; }
+}
+
+/// <summary>
+/// The text of a new daily note (job 1181): the text, whether it opens as an outline note, and the template problem
+/// that made it the standard note (<c>null</c> when there was none).
+/// </summary>
+internal sealed record DailyNoteText
+{
+    public DailyNoteText(string text, bool outline, DailyTemplateProblem? problem)
+    {
+        Text = text;
+        Outline = outline;
+        Problem = problem;
+    }
+
+    public string Text { get; }
+
+    /// <summary>True when the created note goes into <c>outline-notes.json</c>.</summary>
+    public bool Outline { get; }
+
+    public DailyTemplateProblem? Problem { get; }
+
+    /// <summary>Only the type name, like the view records.</summary>
+    public override string ToString() => nameof(DailyNoteText);
 }
 
 /// <summary>
@@ -117,6 +145,33 @@ internal static class DailyNote
         IReadOnlyList<Appointment>? extra = null,
         string? problem = null)
     {
+        (string appointments, string due) = SectionLines(todos, calendar, feed, today, extra);
+        StringBuilder sections = new StringBuilder();
+        sections.Append("\n## Appointments\n").Append(appointments);
+        if (problem is not null)
+        {
+            sections.Append("- ").Append(OneLine(problem)).Append('\n');
+        }
+
+        sections.Append("\n## Todos\n").Append(due);
+        text.Append(form == DailyNoteForm.Bullet ? Bulleted(sections.ToString()) : sections.ToString());
+    }
+
+    /// <summary>
+    /// The lines of the daily note's two sections for <paramref name="today"/>, without their headings, read like
+    /// <see cref="AppendSections"/> (the feed fetched once, <c>context.db</c> never opened): the <c>## Appointments</c>
+    /// lines (one <c>- </c> line per appointment or <c>- No appointments.</c>, then the calendar problems) and the
+    /// <c>## Todos</c> lines (<c>- Nothing due.</c>, <c>- Can't read todos.json.</c> or one line per due todo). Each
+    /// line ends in <c>\n</c>. Shared with <see cref="DailyNoteTemplate.Compose"/> (job 1181), so a template's
+    /// <c>{{appointments}}</c> and <c>{{todos}}</c> hold the standard note's lines.
+    /// </summary>
+    internal static (string Appointments, string Todos) SectionLines(
+        TodoStore todos,
+        CalendarStore calendar,
+        CalendarFeed? feed,
+        DateOnly today,
+        IReadOnlyList<Appointment>? extra = null)
+    {
         CalendarFeedResult result = CurrentView.Fetch(feed);
         CalendarDay day = calendar.Day(today, [.. CurrentView.FeedEvents(result, calendar.Zone, today), .. extra ?? []]);
 
@@ -131,15 +186,61 @@ internal static class DailyNote
             todosUnreadable = true;
         }
 
-        StringBuilder sections = new StringBuilder();
-        AppendAppointments(sections, today, day.Appointments, day.Unreadable, result.Status, result.Reason);
-        if (problem is not null)
+        StringBuilder appointments = new StringBuilder();
+        if (day.Appointments.Count == 0)
         {
-            sections.Append("- ").Append(OneLine(problem)).Append('\n');
+            appointments.Append("- No appointments.\n");
         }
 
-        AppendTodos(sections, todosUnreadable, due);
-        text.Append(form == DailyNoteForm.Bullet ? Bulleted(sections.ToString()) : sections.ToString());
+        AppendAppointmentLines(appointments, today, day.Appointments, day.Unreadable, result.Status, result.Reason);
+        StringBuilder todoLines = new StringBuilder();
+        AppendTodoLines(todoLines, todosUnreadable, due);
+        return (appointments.ToString(), todoLines.ToString());
+    }
+
+    /// <summary>
+    /// The text of a new daily note for <paramref name="day"/> (job 1181): the graph's template for daily notes
+    /// (<see cref="DailyNoteTemplate.Find"/>) filled by <see cref="DailyNoteTemplate.Compose"/> when there is exactly
+    /// one readable one, else <see cref="Compose"/>'s standard text with the template problem, if any. A template-made
+    /// note is an outline note only when the template (<c>templates/&lt;name&gt;</c>) is in <c>outline-notes.json</c>;
+    /// the standard note always is. Reads only.
+    /// </summary>
+    public static DailyNoteText ComposeFor(
+        NoteStore notes, TodoStore todos, CalendarStore calendar, CalendarFeed? feed, DateOnly day, DateTime localNow) =>
+        ComposeWith(DailyNoteTemplate.Find(notes), notes.Root, todos, calendar, feed, day, localNow);
+
+    /// <summary>
+    /// <see cref="ComposeFor"/> with the template <paramref name="lookup"/> already done, so a day's end that creates
+    /// two notes looks up once.
+    /// </summary>
+    internal static DailyNoteText ComposeWith(
+        DailyTemplateLookup lookup,
+        string root,
+        TodoStore todos,
+        CalendarStore calendar,
+        CalendarFeed? feed,
+        DateOnly day,
+        DateTime localNow)
+    {
+        string name = NameFor(day);
+        if (lookup.Kind == DailyTemplateKind.Found && lookup.Name is { } template)
+        {
+            string? filled = DailyNoteTemplate.Compose(lookup.Text, day, localNow, () => SectionLines(todos, calendar, feed, day));
+            if (filled is not null)
+            {
+                string full = NoteTemplates.FolderName + "/" + template;
+                bool outline = new OutlineNotesStore(root).Read().Contains(full, StringComparer.Ordinal);
+                return new DailyNoteText(filled, outline, null);
+            }
+
+            return new DailyNoteText(
+                Compose(todos, calendar, feed, day), true, new DailyTemplateProblem(DailyTemplateKind.Unreadable, [template], name));
+        }
+
+        DailyTemplateProblem? problem = lookup.Kind is DailyTemplateKind.None or DailyTemplateKind.Found
+            ? null
+            : new DailyTemplateProblem(lookup.Kind, lookup.Names, name);
+        return new DailyNoteText(Compose(todos, calendar, feed, day), true, problem);
     }
 
     /// <summary>
@@ -173,7 +274,15 @@ internal static class DailyNote
     /// result is still <see cref="DailyNoteKind.Created"/> and the note opens as prose. Throws
     /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> when the folder can't be read or written.
     /// </summary>
-    public static DailyNoteResult Ensure(NoteStore notes, DateOnly today, Func<string> compose)
+    public static DailyNoteResult Ensure(NoteStore notes, DateOnly today, Func<string> compose) =>
+        EnsureText(notes, today, () => new DailyNoteText(compose(), true, null));
+
+    /// <summary>
+    /// Like <see cref="Ensure(NoteStore, DateOnly, Func{string})"/> with a <see cref="DailyNoteText"/> (job 1181): the
+    /// note is added to <c>outline-notes.json</c> only when <see cref="DailyNoteText.Outline"/>, and the result carries
+    /// <see cref="DailyNoteText.Problem"/> only when it created the note.
+    /// </summary>
+    public static DailyNoteResult EnsureText(NoteStore notes, DateOnly today, Func<DailyNoteText> compose)
     {
         string name = NameFor(today);
         if (Existing(notes, name) is { } found)
@@ -183,9 +292,14 @@ internal static class DailyNote
 
         try
         {
-            NoteInfo created = notes.CreateWithText(name, compose());
-            FlagOutline(notes.Root, created.Name);
-            return new DailyNoteResult(DailyNoteKind.Created, created.Name);
+            DailyNoteText text = compose();
+            NoteInfo created = notes.CreateWithText(name, text.Text);
+            if (text.Outline)
+            {
+                FlagOutline(notes.Root, created.Name);
+            }
+
+            return new DailyNoteResult(DailyNoteKind.Created, created.Name, text.Problem);
         }
         catch (NoteExistsException)
         {
@@ -281,6 +395,12 @@ internal static class DailyNote
     private static void AppendTodos(StringBuilder text, bool todosUnreadable, IReadOnlyList<DueTodo> due)
     {
         text.Append("\n## Todos\n");
+        AppendTodoLines(text, todosUnreadable, due);
+    }
+
+    // The ## Todos lines without the heading.
+    private static void AppendTodoLines(StringBuilder text, bool todosUnreadable, IReadOnlyList<DueTodo> due)
+    {
         if (todosUnreadable)
         {
             text.Append("- Can't read todos.json.\n");

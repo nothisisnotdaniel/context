@@ -122,6 +122,10 @@
     // The sensitive session locked: the editor is about to go, so the toolbar goes at once.
     private bool locked;
     private bool saving;
+
+    // Job 1181: the refusal of a save as a second template for daily notes, else null; while it is set, no auto save
+    // runs for a text that still declares one. An explicit save still tries, and a new text or note ends the hold.
+    private ActionResult? templateRefusal;
     private bool dirty;
     // The id of the editor's own latest message in the status bar (job 455), so clearing it never clears another's.
     private long statusId;
@@ -495,7 +499,9 @@
     /// <paramref name="auto"/> save does nothing when nothing is unsaved, ends with grey <c>Saved.</c>, and when it
     /// was refused as busy leaves the status as it was and waits for the next pause; an explicit one ends with accent
     /// <c>Saved &lt;name&gt;.</c>. A refusal or failure shows its red text and keeps the editor's text as it is. A
-    /// save keeps the editor clean only when its text is still what was saved. <c>null</c> when nothing was saved.
+    /// save keeps the editor clean only when its text is still what was saved. Job 1181: after a refusal as a second
+    /// template for daily notes, an auto save does nothing while the text still declares one. <c>null</c> when nothing
+    /// was saved.
     /// </summary>
     internal async Task<ActionResult?> SaveAsync(bool auto)
     {
@@ -516,6 +522,16 @@
             }
 
             string text = edited ? await Interop.GetMarkdownAsync(host) : note.Text;
+            if (templateRefusal is { } refusal && auto && DailyNoteTemplate.Declares(text))
+            {
+                // The line that was refused is still there: nothing is saved, and the reason is shown again in case
+                // another message replaced it (a save before leaving the note comes this way too).
+                ShowStatus(DesktopText.OneLine(refusal.Text), "red", refusal);
+                StateHasChanged();
+                return null;
+            }
+
+            templateRefusal = null;
             StatusBar.Message before = Bar.Current;
             long previousId = statusId;
             saving = true;
@@ -608,6 +624,7 @@
             }
             else
             {
+                templateRefusal = result.Reason == ActionReason.SecondTemplate ? result : null;
                 ShowStatus(DesktopText.OneLine(result.Text), "red", result);
             }
 
@@ -855,6 +872,7 @@
             await Interop.MountAsync(host, note.Text, await State.InlineImages(note.Target, note.Text), Name, Outline, Collapsed);
             opened = note;
             dirty = false;
+            templateRefusal = null;
             CloseFirstRow();
             await LoadAttributesAsync();
             await LoadOutlineAsync();
@@ -891,6 +909,7 @@
                 host, saved.Text, Sensitive ? [] : await State.InlineImages(saved.Target, saved.Text), Name, Outline, Collapsed);
             opened = saved;
             dirty = false;
+            templateRefusal = null;
             ShowStatus(string.Empty, string.Empty);
             CloseFirstRow();
             await LoadAttributesAsync();
@@ -1001,6 +1020,7 @@
             IReadOnlyList<InlineImage> images = Sensitive ? [] : await State.InlineImages(note.Target, note.Text);
             await Interop.MountAsync(host, note.Text, images, Name, Outline, Collapsed);
             opened = note;
+            templateRefusal = null;
             mounted = true;
             loadingAfterMount = true;
         }

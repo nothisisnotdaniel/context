@@ -2492,6 +2492,137 @@ public sealed class CliTests : IDisposable
         Assert.Equal(withTodo, Snapshot());
     }
 
+    private const string DailyLine = "template-for:: daily notes\n";
+
+    // 1181 AC-1: today creates a missing daily note from the graph's template; the stdout is the note, no stderr line.
+    [Fact]
+    public void Today_WithTemplate_CreatesFromIt()
+    {
+        Run("todo", "add", "today", "call Anna");
+        WriteTemplate("Day.md", DailyLine + "# {{date}}\n## Plan\n{{todos}}\n{{habits}}\n");
+
+        Result result = Run("today");
+
+        const string Expected = "# 2026-10-29\n## Plan\n- call Anna\n{{habits}}\n";
+        Assert.Equal((0, Expected, string.Empty), (result.Code, result.Out, result.Err));
+        Assert.Equal(Expected, Read("2026-10-29.md"));
+    }
+
+    // 1181 AC-4, AC-7, AC-10: two templates for daily notes: the standard note on stdout, one stderr line, exit 0.
+    [Fact]
+    public void Today_TwoTemplates_StandardNoteAndOneStderrLine()
+    {
+        WriteTemplate("A.md", DailyLine);
+        WriteTemplate("B.md", DailyLine);
+
+        Result result = Run("today");
+
+        Assert.Equal(0, result.Code);
+        Assert.StartsWith("# 2026-10-29\n- ## Appointments\n", result.Out, StringComparison.Ordinal);
+        Assert.Equal(
+            ["Templates A and B are both for daily notes, so 2026-10-29 got the standard sections."], result.ErrLines);
+    }
+
+    // 1181 AC-7: dayend names the template problem on stderr, once, and still closes the day.
+    [Fact]
+    public void Dayend_TemplateProblem_OneStderrLine()
+    {
+        Run("todo", "add", "today", "call Anna");
+        WriteTemplate("W.md", "template-for:: weekly notes\n");
+
+        Result result = Run("dayend");
+
+        Assert.Equal(0, result.Code);
+        Assert.StartsWith("Updated ", result.Out, StringComparison.Ordinal);
+        Assert.Equal(
+            ["Template W is for something Context doesn't know, so 2026-10-29 got the standard sections."], result.ErrLines);
+    }
+
+    // 1181 AC-7: every text, lists of two and three in order, names cleaned to one line.
+    [Fact]
+    public void DailyTemplateText_EveryKind()
+    {
+        const string Day = "2026-10-29";
+        Assert.Equal(
+            "Template a b is for something Context doesn't know, so 2026-10-29 got the standard sections.",
+            Cli.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.UnknownValue, ["a\nb"], Day)));
+        Assert.Equal(
+            "Templates a and b are for something Context doesn't know, so 2026-10-29 got the standard sections.",
+            Cli.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.UnknownValue, ["a", "b"], Day)));
+        Assert.Equal(
+            "Can't read template a, so 2026-10-29 got the standard sections.",
+            Cli.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.Unreadable, ["a"], Day)));
+        Assert.Equal(
+            "Can't read templates a and b, so 2026-10-29 got the standard sections.",
+            Cli.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.Unreadable, ["a", "b"], Day)));
+        Assert.Equal(
+            "Templates a and b are both for daily notes, so 2026-10-29 got the standard sections.",
+            Cli.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.Several, ["a", "b"], Day)));
+        Assert.Equal(
+            "Templates a, b and c are all for daily notes, so 2026-10-29 got the standard sections.",
+            Cli.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.Several, ["a", "b", "c"], Day)));
+        Assert.Equal(
+            "Can't read templates a, b and c, so 2026-10-29 got the standard sections.",
+            Cli.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.Unreadable, ["a", "b", "c"], Day)));
+        Assert.Equal(
+            "templates is sensitive, so its templates can't be used and 2026-10-29 got the standard sections.",
+            Cli.DailyTemplateText(new DailyTemplateProblem(DailyTemplateKind.TemplatesSensitive, [], Day)));
+        Assert.Equal(
+            "Template a is already for daily notes, and a graph has only one. Change or remove the template-for:: daily notes line.",
+            Cli.SecondDailyTemplateText("a"));
+    }
+
+    // 1181 AC-5, AC-9: import puts a template for daily notes into templates; a second one is refused, nothing written.
+    [Fact]
+    public void Import_DailyTemplate_GoesToTemplates_SecondRefused()
+    {
+        string first = Path.Combine(outside, "Day.md");
+        File.WriteAllText(first, DailyLine + "# {{date}}\n");
+        string second = Path.Combine(outside, "Other.md");
+        File.WriteAllText(second, DailyLine + "# other\n");
+
+        Result imported = Run("import", first);
+
+        Assert.Equal(0, imported.Code);
+        Assert.Equal("Imported templates/Day.", imported.Out.Split('\n')[0]);
+        Assert.Equal(DailyLine + "# {{date}}\n", Read(Path.Combine(NoteTemplates.FolderName, "Day.md")));
+        Assert.False(File.Exists(Path.Combine(root, "Day.md")));
+
+        Dictionary<string, string> before = Snapshot();
+        AssertError(
+            Run("import", second),
+            1,
+            "Template Day is already for daily notes, and a graph has only one. Change or remove the template-for:: daily notes line.");
+        Assert.Equal(before, Snapshot());
+
+        Result plain = Run("import", Path.Combine(outside, "Day.md"));
+        Assert.Equal((0, "Replaced templates/Day."), (plain.Code, plain.Out.Split('\n')[0]));
+    }
+
+    // 1181: a sensitive templates note refuses a daily template's import and writes nothing.
+    [Fact]
+    public void Import_DailyTemplate_TemplatesSensitive_Refused()
+    {
+        WriteSealed(NoteTemplates.FolderName);
+        string source = Path.Combine(outside, "Day.md");
+        File.WriteAllText(source, DailyLine);
+        Dictionary<string, string> before = Snapshot();
+
+        AssertError(Run("import", source), 1, "templates is sensitive, so its templates can't be used.");
+        Assert.Equal(before, Snapshot());
+    }
+
+    // 1181 AC-11: new --template with the daily template leaves out the template-for line.
+    [Fact]
+    public void New_WithDailyTemplate_LeavesOutTemplateForLine()
+    {
+        WriteTemplate("Day.md", DailyLine + "# {{title}}\nbody\n");
+
+        Assert.Equal(0, Run("new", "Plan", "--template", "Day").Code);
+
+        Assert.Equal("# Plan\nbody\n", Read("Plan.md"));
+    }
+
     // 164 AC-6: a sensitive daily note answers the sensitive line and writes nothing.
     [Fact]
     public void Today_SensitiveNote_SensitiveTextNothingWritten()

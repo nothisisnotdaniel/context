@@ -24,14 +24,27 @@ internal enum DayEndKind
 /// </summary>
 internal sealed record DayEndResult
 {
-    public DayEndResult(DayEndKind kind, string name, IReadOnlyList<TodoItem> moved, DateOnly to, bool changed)
+    public DayEndResult(
+        DayEndKind kind,
+        string name,
+        IReadOnlyList<TodoItem> moved,
+        DateOnly to,
+        bool changed,
+        DailyTemplateProblem? templateProblem = null)
     {
         Kind = kind;
         Name = name;
         Moved = moved;
         To = to;
         Changed = changed;
+        TemplateProblem = templateProblem;
     }
+
+    /// <summary>
+    /// Job 1181: why a daily note this run created got the standard sections instead of the graph's template: the
+    /// day's note's problem when the run created that note, else the next day's; <c>null</c> when there was none.
+    /// </summary>
+    public DailyTemplateProblem? TemplateProblem { get; }
 
     public DayEndKind Kind { get; }
 
@@ -76,17 +89,24 @@ internal sealed class DayEnd
     private readonly TodoStore todos;
     private readonly CalendarStore calendar;
     private readonly CalendarFeed? feed;
+    private readonly Func<DateTime> localNow;
 
+    /// <summary>
+    /// A day's end over the stores. <paramref name="localNow"/> is the local clock a daily note template's
+    /// <c>{{time}}</c> is filled from (job 1181); <see cref="DateTime.Now"/> when not given.
+    /// </summary>
     public DayEnd(
         NoteStore notes,
         TodoStore todos,
         CalendarStore calendar,
-        CalendarFeed? feed)
+        CalendarFeed? feed,
+        Func<DateTime>? localNow = null)
     {
         this.notes = notes;
         this.todos = todos;
         this.calendar = calendar;
         this.feed = feed;
+        this.localNow = localNow ?? (() => DateTime.Now);
     }
 
     /// <summary>Runs after each note read and before each save (tests change the note in between).</summary>
@@ -152,10 +172,11 @@ internal sealed class DayEnd
             string standup = Standup.Compose(todos, calendar, feed, day, zone);
             string section = StandupHeading + "\n\n" + standup;
             string bullet = "- " + StandupHeading + "\n" + NestedStandup(standup);
-            NoteEdit edit = Edit(day, text => DailyForm(text) == DailyNoteForm.Bullet
+            TemplateRun run = new TemplateRun(notes);
+            NoteEdit edit = Edit(day, run, text => DailyForm(text) == DailyNoteForm.Bullet
                 ? ReplaceBullet(text, "- " + StandupHeading, bullet)
                 : ReplaceSection(text, StandupHeading, section));
-            return new DayEndResult(edit.Kind, name, [], to, edit.Changed);
+            return new DayEndResult(edit.Kind, name, [], to, edit.Changed, run.Problem);
         }
         catch (Exception)
         {
@@ -208,23 +229,24 @@ internal sealed class DayEnd
 
         string lines = string.Concat(moved.Select(t => "- " + OneLine(t.Text) + "\n"));
         string children = string.Concat(moved.Select(t => "  - " + OneLine(t.Text) + "\n"));
-        NoteEdit here = Edit(day, text => DailyForm(text) == DailyNoteForm.Bullet
+        TemplateRun run = new TemplateRun(notes);
+        NoteEdit here = Edit(day, run, text => DailyForm(text) == DailyNoteForm.Bullet
             ? AddTodayBullet(text, children)
             : AddToday(text, lines));
-        NoteEdit there = Edit(to, text => DailyForm(text) == DailyNoteForm.Bullet
+        NoteEdit there = Edit(to, run, text => DailyForm(text) == DailyNoteForm.Bullet
             ? AppendToBullet(text, "- " + MovedFromHeading(day), children)
             : AppendToSection(text, MovedFromHeading(day), lines));
         if (here.Kind != DayEndKind.Done)
         {
-            return new DayEndResult(here.Kind, name, moved, to, true);
+            return new DayEndResult(here.Kind, name, moved, to, true, run.Problem);
         }
 
         if (there.Kind != DayEndKind.Done)
         {
-            return new DayEndResult(there.Kind, DailyNote.NameFor(to), moved, to, true);
+            return new DayEndResult(there.Kind, DailyNote.NameFor(to), moved, to, true, run.Problem);
         }
 
-        return new DayEndResult(DayEndKind.Done, name, moved, to, true);
+        return new DayEndResult(DayEndKind.Done, name, moved, to, true, run.Problem);
     }
 
     /// <summary>
@@ -241,16 +263,22 @@ internal sealed class DayEnd
             && notes.TryFindSensitive(name, out NoteInfo? sealedNote) && sealedNote is not null;
     }
 
-    // Ensures the day's note, then applies change through ReadForEdit and SaveIfUnchanged, retrying on a change on disk.
-    private NoteEdit Edit(DateOnly day, Func<string, string> change)
+    // Ensures the day's note (a missing one composed through run, job 1181), then applies change through
+    // ReadForEdit and SaveIfUnchanged, retrying on a change on disk.
+    private NoteEdit Edit(DateOnly day, TemplateRun run, Func<string, string> change)
     {
         bool changed = false;
         try
         {
             for (int attempt = 0; attempt <= MaxRetries; attempt++)
             {
-                DailyNoteResult ensured = DailyNote.Ensure(
-                    notes, day, () => DailyNote.Compose(todos, calendar, feed, day));
+                DailyNoteResult ensured = DailyNote.EnsureText(
+                    notes, day, () => DailyNote.ComposeWith(run.Lookup(), notes.Root, todos, calendar, feed, day, localNow()));
+                if (ensured.Problem is { } problem)
+                {
+                    run.Problem ??= problem;
+                }
+
                 if (ensured.Kind == DailyNoteKind.Sensitive)
                 {
                     return new NoteEdit(DayEndKind.Sensitive, changed);
@@ -534,6 +562,23 @@ internal sealed class DayEnd
     }
 
     private static string OneLine(string text) => SafeText.Clean(text).Replace('\n', ' ');
+
+    // One run's template lookup (job 1181): done at most once, when the first note is created, and the first
+    // template problem of the run (the day's note is ensured before the next day's).
+    private sealed class TemplateRun
+    {
+        private readonly NoteStore notes;
+        private DailyTemplateLookup? lookup;
+
+        public TemplateRun(NoteStore notes)
+        {
+            this.notes = notes;
+        }
+
+        public DailyTemplateProblem? Problem { get; set; }
+
+        public DailyTemplateLookup Lookup() => lookup ??= DailyNoteTemplate.Find(notes);
+    }
 
     private readonly record struct NoteEdit
     {

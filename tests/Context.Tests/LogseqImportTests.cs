@@ -533,6 +533,38 @@ public sealed class LogseqImportTests : IDisposable
         Assert.False(File.Exists(Path.Combine(folder, "big.png")));
     }
 
+    // 1181 AC-5, AC-9: of two pages that would be templates for daily notes, the second is skipped naming the first;
+    // a declaring page outside templates is imported as it is.
+    [Fact]
+    public void Plan_SecondDailyTemplate_Skipped()
+    {
+        Write("pages/templates___A.md", "template-for:: daily notes\n- a\n");
+        Write("pages/templates___B.md", "template-for:: daily notes\n- b\n");
+        Write("pages/Notes.md", "template-for:: daily notes\n- n\n");
+
+        (LogseqImportPlan plan, LogseqImportResult result) = Run();
+
+        LogseqSkip skip = Assert.Single(plan.Skipped);
+        Assert.Equal((LogseqSkipKind.SecondDailyTemplate, "pages/templates___B.md", "A"), (skip.Kind, skip.File, skip.Detail));
+        Assert.Contains("- a", Text("templates/A"), StringComparison.Ordinal);
+        Assert.Contains("- n", Text("Notes"), StringComparison.Ordinal);
+        Assert.False(Notes().TryFind("templates/B", out _));
+    }
+
+    // 1181 AC-9: a template already in Context counts as the first.
+    [Fact]
+    public void Plan_TemplateAlreadyInContext_GraphOneSkipped()
+    {
+        WriteContext("templates/Day.md", "template-for:: daily notes\n");
+        Write("pages/templates___B.md", "template-for:: daily notes\n- b\n");
+
+        (LogseqImportPlan plan, _) = Run();
+
+        LogseqSkip skip = Assert.Single(plan.Skipped);
+        Assert.Equal((LogseqSkipKind.SecondDailyTemplate, "Day"), (skip.Kind, skip.Detail));
+        Assert.Equal("template-for:: daily notes\n", File.ReadAllText(Path.Combine(root, "templates", "Day.md")));
+    }
+
     // A PNG header padded with zeros to the given length (sparse where the file system allows it).
     private void Padded(string relative, long length)
     {

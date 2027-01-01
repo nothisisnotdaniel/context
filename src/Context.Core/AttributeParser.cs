@@ -50,26 +50,34 @@ internal static class AttributeParser
         HashSet<(string Key, string ValueKey)> seen = [];
         foreach (string line in TagParser.LinesOutsideFences(markdown))
         {
-            int end = KeyEnd(line);
-            if (end == 0 || end > MaxKeyLength || !line.AsSpan(end).StartsWith(Separator, StringComparison.Ordinal))
+            if (ParseLine(line) is { } attribute && seen.Add((attribute.Key, ValueKey(attribute.Value))))
             {
-                continue;
-            }
-
-            string value = TagParser.CollapseWhitespace(line.AsSpan(end + Separator.Length));
-            if (value.Length == 0 || value.Length > MaxValueLength)
-            {
-                continue;
-            }
-
-            string key = line[..end].ToLowerInvariant();
-            if (seen.Add((key, ValueKey(value))))
-            {
-                attributes.Add(new PageAttribute(key, value));
+                attributes.Add(attribute);
             }
         }
 
         return attributes;
+    }
+
+    /// <summary>
+    /// The attribute of the one line <paramref name="line"/> (no line end) by the rules of <see cref="Parse"/>, or
+    /// <c>null</c> when it is no attribute line. Fences are the caller's matter. Used by <see cref="DailyNoteTemplate"/>.
+    /// </summary>
+    internal static PageAttribute? ParseLine(string line)
+    {
+        int end = KeyEnd(line);
+        if (end == 0 || end > MaxKeyLength || !line.AsSpan(end).StartsWith(Separator, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        string value = TagParser.CollapseWhitespace(line.AsSpan(end + Separator.Length));
+        if (value.Length == 0 || value.Length > MaxValueLength)
+        {
+            return null;
+        }
+
+        return new PageAttribute(line[..end].ToLowerInvariant(), value);
     }
 
     /// <summary>

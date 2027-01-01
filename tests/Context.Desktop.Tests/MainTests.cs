@@ -3794,6 +3794,110 @@ public sealed class MainTests : IDisposable
         Assert.False(File.Exists(Path.Combine(data.Root, "2026-10-29 extra words.md")));
     }
 
+    private const string DailyTemplateLine = "template-for:: daily notes\n";
+
+    // A template below the templates note, which has only its heading.
+    private void WriteDailyTemplate(string title, string text)
+    {
+        data.WriteNote(NoteTemplates.FolderName, "# " + NoteTemplates.FolderName + "\n");
+        Directory.CreateDirectory(Path.Combine(data.Root, NoteTemplates.FolderName));
+        File.WriteAllText(Path.Combine(data.Root, NoteTemplates.FolderName, title + ".md"), text);
+    }
+
+    // 1181 AC-4, AC-7: /today with two templates opens the standard note and shows the problem in red.
+    [Fact]
+    public async Task PaletteToday_TwoTemplates_OpensAndShowsProblemRed()
+    {
+        WriteDailyTemplate("A", DailyTemplateLine);
+        WriteDailyTemplate("B", DailyTemplateLine);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await RunPalette(cut, "/today");
+
+        cut.WaitForAssertion(() => Assert.Equal("2026-10-29", cut.Find(".note-title").TextContent), Wait);
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                "Templates A and B are both for daily notes, so 2026-10-29 got the standard sections.",
+                cut.Find(".main-status").TextContent),
+            Wait);
+        Assert.Contains("red", cut.Find(".main-status").ClassList);
+        Assert.Single(js.Calls("ContextEditor.mount"));
+    }
+
+    // 1181 AC-7: the start note opens and its problem shows in red.
+    [Fact]
+    public async Task StartNote_TemplateProblem_OpensAndShowsRed()
+    {
+        WriteDailyTemplate("W", "template-for:: weekly notes\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        await data.RefreshAsync();
+        await data.Actions!.AutoOpenToday();
+
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        cut.WaitForAssertion(() => Assert.Equal("2026-10-29", cut.Find(".note-title").TextContent), Wait);
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                "Template W is for something Context doesn't know, so 2026-10-29 got the standard sections.",
+                cut.Find(".main-status").TextContent),
+            Wait);
+        Assert.Contains("red", cut.Find(".main-status").ClassList);
+        Assert.Null(data.State!.TakeStartProblem());
+    }
+
+    // 1181 AC-5, AC-9: a refused auto save shows the refusal and keeps the text; edits that keep the line start no save
+    // (the first template is gone by then, so a save would go through); an edit that drops the line saves again.
+    [Fact]
+    public async Task AutoSave_SecondTemplate_RefusedThenHeldUntilTheLineChanges()
+    {
+        WriteDailyTemplate("A", DailyTemplateLine);
+        WriteDailyTemplate("B", "# B\n");
+        string path = Path.Combine(data.Root, NoteTemplates.FolderName, "B.md");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "templates/B");
+        const string Refused =
+            "Template A is already for daily notes, and a graph has only one. Change or remove the template-for:: daily notes line.";
+
+        await js.Change(cut, DailyTemplateLine + "# B\n");
+        cut.WaitForAssertion(() => Assert.Equal(1, data.AutoSave.Pending), Wait);
+        data.AutoSave.Elapse();
+
+        cut.WaitForAssertion(() => Assert.Equal(Refused, cut.Find(".main-status").TextContent), Wait);
+        Assert.Contains("red", cut.Find(".main-status").ClassList);
+        Assert.Equal("# B\n", File.ReadAllText(path));
+        Assert.Equal(DailyTemplateLine + "# B\n", js.Markdown);
+
+        // A save before leaving the note shows the reason again after another message replaced it.
+        NoteEditor editor = cut.FindComponent<NoteEditor>().Instance;
+        await cut.InvokeAsync(editor.ShowCloseSaveFailed);
+        cut.WaitForAssertion(() => Assert.NotEqual(Refused, cut.Find(".main-status").TextContent), Wait);
+        await cut.InvokeAsync(async () => Assert.False(await editor.SaveFirstAsync()));
+        cut.WaitForAssertion(() => Assert.Equal(Refused, cut.Find(".main-status").TextContent), Wait);
+
+        File.Delete(Path.Combine(data.Root, NoteTemplates.FolderName, "A.md"));
+        await js.Change(cut, DailyTemplateLine + "# B\nmore\n");
+        cut.WaitForAssertion(() => Assert.Equal(1, data.AutoSave.Pending), Wait);
+        data.AutoSave.Elapse();
+        await cut.InvokeAsync(() => { });
+        cut.WaitForAssertion(() => Assert.Equal(Refused, cut.Find(".main-status").TextContent), Wait);
+        Assert.Equal("# B\n", File.ReadAllText(path));
+
+        await js.Change(cut, "# B\nmore\n");
+        cut.WaitForAssertion(() => Assert.Equal(1, data.AutoSave.Pending), Wait);
+        data.AutoSave.Elapse();
+
+        cut.WaitForAssertion(() => Assert.Equal("# B\nmore\n", File.ReadAllText(path)), Wait);
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Saving", cut.Find(".main-status").TextContent, StringComparison.Ordinal), Wait);
+
+        // A save in the held step would have kept "# B" as a version and the declaring text as a second one.
+        Assert.True(data.Notes!.TryFind("templates/B", out NoteInfo? note));
+        string id = Assert.Single(data.State!.HistoryStore.Versions(note!)).Id;
+        Assert.True(data.State.HistoryStore.TryRead(note!, id, out byte[]? kept));
+        Assert.Equal("# B\n", System.Text.Encoding.UTF8.GetString(kept!));
+    }
+
     // 164 AC-8: an existing daily note opens as it is, with no "Created" line.
     [Fact]
     public async Task PaletteToday_Existing_OpensUnchanged()

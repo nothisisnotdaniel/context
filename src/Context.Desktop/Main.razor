@@ -1049,6 +1049,8 @@ else
             return false;
         }
 
+        // Job 1181: today's note got the standard sections instead of the graph's template; said whether or not it opens.
+        string? problem = State.TakeStartProblem();
         bool under = !split && RestoredShown;
         bool shown = split || openName is not null
             || (!under && (view.Covered || searchShown is not null || decisionsShown is not null)) || paletteOpen || switcherOpen
@@ -1056,6 +1058,7 @@ else
             || unsealing || sharing || linkAsk is not null || AiDialogOpen || restoring is not null || thinPreview is not null || running;
         if (shown)
         {
+            ShowStartProblem(problem);
             return false;
         }
 
@@ -1073,7 +1076,16 @@ else
             openedChangelog = start;
         }
 
+        ShowStartProblem(problem);
         return true;
+    }
+
+    private void ShowStartProblem(string? problem)
+    {
+        if (problem is not null)
+        {
+            ShowStatus(DesktopText.OneLine(problem), "red");
+        }
     }
 
     // The start note opens as in TakeStartNote. A briefing the automatic write offered opens when no note has unsaved
@@ -3846,7 +3858,12 @@ else
             ShowNote(daily.Text, other: other);
         }
 
-        if (daily.Reason != ActionReason.Unchanged)
+        if (daily.TemplateProblem is { } problem)
+        {
+            // Job 1181: the note was created with the standard sections; the red line says why.
+            ShowStatus(DesktopText.OneLine(problem), "red");
+        }
+        else if (daily.Reason != ActionReason.Unchanged)
         {
             ShowStatus($"Created {DesktopText.OneLine(daily.Text)}", "accent");
         }
@@ -4663,6 +4680,12 @@ else
                 }
 
                 result = new CommandBarResult(noted.Kind == ActionKind.Done, DesktopText.OneLine(noted.Text));
+                if (noted.TemplateProblem is { } problem)
+                {
+                    // Job 1181: the line was added to a note that got the standard sections.
+                    ShowStatus(DesktopText.OneLine(problem), "red");
+                }
+
                 if (noted.Kind == ActionKind.Done)
                 {
                     await ReloadClean(name => string.Equals(name, noted.Name, StringComparison.OrdinalIgnoreCase));
@@ -7053,7 +7076,7 @@ else
                 }
 
                 bool ok = ended.Kind == ActionKind.Done && ended.Reason is ActionReason.None or ActionReason.Unchanged;
-                ShowStatus(DesktopText.OneLine(ended.Text), ok ? "grey" : "red");
+                ShowDayEndStatus(ended, ok);
                 if (editor is not null && string.Equals(openName, name, StringComparison.Ordinal))
                 {
                     await editor.ReloadAsync();
@@ -7152,8 +7175,14 @@ else
     private void ShowStandup(ActionResult written)
     {
         bool ok = written.Kind == ActionKind.Done && (written.Reason is ActionReason.None or ActionReason.Unchanged);
-        ShowStatus(DesktopText.OneLine(written.Text), ok ? "grey" : "red");
+        ShowDayEndStatus(written, ok);
     }
+
+    // The answer of a day's end or standup: grey when done without a template problem, else red.
+    private void ShowDayEndStatus(ActionResult result, bool ok) =>
+        ShowStatus(
+            DesktopText.OneLine(DesktopActions.DayEndStatusText(result, ok)),
+            ok && result.TemplateProblem is null ? "grey" : "red");
 
     // The open note and where to write it, or null (with the reason in the status line) when there is nothing to
     // write: no note open, a sensitive note, unsaved changes, or the dialog was cancelled.

@@ -109,7 +109,23 @@ Read this before you change how notes, subpages, templates, attachments or todos
     front ends write the `Ready` text through `CreateWithText` (exact bytes, no `# title` line added). Texts (both front
     ends): `No template called <name>. Templates: <a>, <b>.` / `No template called <name>. Add one as templates/<name>.md.`,
     `Can't read template <name>.`, `Template <name> is too big.`, `templates is sensitive, so its templates can't be used.`,
-    plus the `CreateNote` title texts.
+    plus the `CreateNote` title texts. Job 1181: `Prepare` drops the `template-for::` line (`WithoutTemplateFor`), and
+    `Save(title, content, createOnly)` saves a template as `templates/<title>`, creating the `templates` note (its
+    heading only) when it is missing.
+  - **Daily note template** (job 1181, `DailyNoteTemplate.cs`): a template in `templates/` (a direct child, the parent
+    compared ignoring case) whose first `template-for:: daily notes` attribute line (`AttributeParser.ParseLine`, the
+    value compared ignoring case and trimmed) declares it is the graph's template for new daily notes. `Find(notes)`
+    reads at most `MaxChecked` (100) templates in `List()` order, each through `BoundedFile` at `MaxEditBytes`, and
+    gives a `DailyTemplateLookup`: the one text, or a `DailyTemplateProblem` (`DailyTemplateKind` by the order
+    `TemplatesSensitive`, `Several`, `Unreadable`, `UnknownValue`; the names raw, the front ends clean them) and the
+    standard note. An unreadable template is skipped when another one matches. `Compose(template, day, localNow,
+    sections)` fills `{{date}}`, `{{time}}`, `{{title}}` like `Fill`, and `{{appointments}}`/`{{todos}}` with the
+    `DailyNote.SectionLines` of the standard note (read only when used, never expanded again); `{{habits}}` and every
+    other token stay; the `template-for::` line is dropped. `SecondTemplate(notes, arriving, notCounted)` and
+    `SecondTemplateAfterMove` give the first template's name when a write would make a second declaring template;
+    every writing front end refuses it with `Template <first> is already for daily notes, and a graph has only one.
+    Change or remove the template-for:: daily notes line.` and writes nothing. A second one that arrives outside
+    Context is not refused; the next daily note then gets the standard sections and the `Several` text.
   - **Attachments** (job 177, `NoteAttachments.cs`, desktop only): images (PNG, JPEG, GIF, WebP), PDFs and (job 384) Excalidraw drawings live in
     `<level folder>/.attachments/<name>` (the folder of the note file; `List()` never lists it, it starts with `.`).
     `CleanName` is the one stored-name rule (last segment, lower-case `[a-z0-9]` extension, stem `[A-Za-z0-9_-]` with

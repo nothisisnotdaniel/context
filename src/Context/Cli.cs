@@ -1030,15 +1030,18 @@ internal sealed class Cli
         return ExitOk;
     }
 
-    // Prints today's note like note show, creating it first (title, appointments, due todos) when it is missing.
+    // Prints today's note like note show, creating it first (title, appointments, due todos, or the graph's template
+    // for daily notes, job 1181) when it is missing. A template problem is one stderr line; the exit code stays.
     private int Today(Session session)
     {
         DateOnly day = today();
         DailyNoteResult result;
         try
         {
-            result = DailyNote.Ensure(
-                session.Notes, day, () => DailyNote.Compose(session.Todos, session.Calendar, session.Feed, day));
+            result = DailyNote.EnsureText(
+                session.Notes,
+                day,
+                () => DailyNote.ComposeFor(session.Notes, session.Todos, session.Calendar, session.Feed, day, now()));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1050,15 +1053,58 @@ internal sealed class Cli
             return Error(SensitiveText(OneLine(result.Name)));
         }
 
+        if (result.Problem is { } problem)
+        {
+            Err(DailyTemplateText(problem));
+        }
+
         return ShowNote(session, result.Name);
     }
+
+    // Job 1181: the line for a daily note that got the standard sections instead of the graph's template.
+    internal static string DailyTemplateText(DailyTemplateProblem problem)
+    {
+        string day = OneLine(problem.Note);
+        IReadOnlyList<string> names = problem.Names.Select(OneLine).ToList();
+        string list = NameList(names);
+        bool one = names.Count == 1;
+        return problem.Kind switch
+        {
+            DailyTemplateKind.TemplatesSensitive =>
+                $"{NoteTemplates.FolderName} is sensitive, so its templates can't be used and {day} got the standard sections.",
+            DailyTemplateKind.Several =>
+                $"Templates {list} are {(names.Count == 2 ? "both" : "all")} for daily notes, so {day} got the standard sections.",
+            DailyTemplateKind.Unreadable => one
+                ? $"Can't read template {list}, so {day} got the standard sections."
+                : $"Can't read templates {list}, so {day} got the standard sections.",
+            _ => one
+                ? $"Template {list} is for something Context doesn't know, so {day} got the standard sections."
+                : $"Templates {list} are for something Context doesn't know, so {day} got the standard sections.",
+        };
+    }
+
+    // Job 1181: the refusal of a second template for daily notes, naming the first one.
+    internal static string SecondDailyTemplateText(string first) =>
+        $"Template {OneLine(first)} is already for daily notes, and a graph has only one. "
+        + $"Change or remove the {DailyNoteTemplate.Key}:: {DailyNoteTemplate.DailyNotes} line.";
+
+    // "a", "a and b", "a, b and c".
+    private static string NameList(IReadOnlyList<string> names) =>
+        names.Count <= 1
+            ? string.Concat(names)
+            : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1];
 
     // Closes the day: its due todos moved to the next day and listed in both daily notes. Never reads or writes
     // settings.json.
     private int DayEndCommand(Session session, DateOnly day)
     {
-        DayEnd dayEnd = new DayEnd(session.Notes, session.Todos, session.Calendar, session.Feed);
+        DayEnd dayEnd = new DayEnd(session.Notes, session.Todos, session.Calendar, session.Feed, now);
         DayEndResult result = dayEnd.CloseDay(day);
+        if (result.TemplateProblem is { } problem)
+        {
+            Err(DailyTemplateText(problem));
+        }
+
         switch (result.Kind)
         {
             case DayEndKind.Sensitive:
@@ -2213,11 +2259,6 @@ internal sealed class Cli
             return Error($"{OneLine(invalid)} Rename the file and import it again.");
         }
 
-        if (Sensitive(session, title) is { } sensitive)
-        {
-            return Error(sensitive);
-        }
-
         byte[] content;
         try
         {
@@ -2247,19 +2288,47 @@ internal sealed class Cli
 
         NoteInfo note;
         bool replaced;
+        string decoded = NoteStore.DecodeText(content);
+        bool template = DailyNoteTemplate.Declares(decoded);
+        if (template && TemplateImportRefusal(store, title, decoded) is { } refusal)
+        {
+            return Error(refusal);
+        }
+
+        // A template goes into templates (job 1181), so only a top-level import can meet a sensitive note of its name.
+        if (!template && Sensitive(session, title) is { } sensitive)
+        {
+            return Error(sensitive);
+        }
+
         try
         {
-            (note, replaced) = store.Save(title, content);
+            // Job 1181: a template for daily notes goes into templates, so it works straight away.
+            (note, replaced) = template ? new NoteTemplates(store).Save(title, content) : store.Save(title, content);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            return Error($"Can't save {OneLine(title)}. Nothing changed.");
+            return Error($"Can't save {OneLine(template ? NoteTemplates.FolderName + "/" + title : title)}. Nothing changed.");
         }
 
         NumberDecisions(session, note.Name);
         Out($"{(replaced ? "Replaced" : "Imported")} {OneLine(note.Name)}.");
         Out($"The source is unchanged; delete it if you don't need the plain copy: {shownSource}");
         return ExitOk;
+    }
+
+    // Why an import of a template for daily notes as templates/<title> is refused, or null: a sensitive templates
+    // note, or a second template for daily notes (job 1181).
+    private static string? TemplateImportRefusal(NoteStore store, string title, string text)
+    {
+        if (new NoteTemplates(store).IsSensitive())
+        {
+            return $"{NoteTemplates.FolderName} is sensitive, so its templates can't be used.";
+        }
+
+        return DailyNoteTemplate.SecondTemplate(store, [(NoteTemplates.FolderName + "/" + title, text)], []) is { } first
+            ? SecondDailyTemplateText(first)
+            : null;
     }
 
     private int Export(Session session, string name, string path)

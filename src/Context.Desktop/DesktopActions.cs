@@ -77,6 +77,12 @@ internal enum ActionReason
     /// and <see cref="ActionResult.LinkNotes"/> holds the notes it would change now.
     /// </summary>
     LinksChanged,
+
+    /// <summary>
+    /// The write, rename, move or import would give the graph a second template for daily notes (job 1181); nothing
+    /// was written.
+    /// </summary>
+    SecondTemplate,
 }
 
 /// <summary>
@@ -191,6 +197,12 @@ internal sealed record ActionResult
     /// stayed.
     /// </summary>
     public bool DoneLogLineStayed { get; init; }
+
+    /// <summary>
+    /// For an action that created a daily note with the standard sections instead of the graph's template (job 1181):
+    /// the raw red line that says why (<see cref="DesktopActions.DailyTemplateText"/>); else <c>null</c>.
+    /// </summary>
+    public string? TemplateProblem { get; init; }
 
     /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
     public override string ToString() => nameof(ActionResult);
@@ -592,6 +604,7 @@ internal sealed class DesktopActions
     {
         LogseqSkipKind.AlreadyInContext => $"Already in Context: {skip.Name}",
         LogseqSkipKind.SameName => $"Same name as {skip.Detail}: {skip.Name}",
+        LogseqSkipKind.SecondDailyTemplate => $"{SecondTemplateText(skip.Detail ?? string.Empty)} Skipped: {skip.File}",
         LogseqSkipKind.NotJournalDate => $"Not a journal date: {skip.File}",
         LogseqSkipKind.NotMarkdown => $"Not a Markdown page: {skip.File}",
         LogseqSkipKind.NotRegular => $"Not a regular file: {skip.File}",
@@ -880,7 +893,7 @@ internal sealed class DesktopActions
         pinnedStore = new PinnedNotesStore(notes.Root);
         outlineStore = new OutlineNotesStore(notes.Root);
         collapsedStore = new CollapsedBulletsStore(notes.Root);
-        dayEnd = new DayEnd(notes, todos, this.calendar, calendarFeed);
+        dayEnd = new DayEnd(notes, todos, this.calendar, calendarFeed, () => this.localNow());
         this.calendarLink = calendarLink;
         this.calendarFeed = calendarFeed;
         this.notes = notes;
@@ -1509,6 +1522,41 @@ internal sealed class DesktopActions
 
     /// <summary>The red line when the daily note can't be created.</summary>
     public static string DailyNoteFailedText(string name) => $"Can't write {name}. Nothing was done.";
+
+    /// <summary>
+    /// Job 1181: the red line for a daily note that got the standard sections instead of the graph's template; the
+    /// names and the day raw, as everywhere in <see cref="ActionResult.Text"/>.
+    /// </summary>
+    public static string DailyTemplateText(DailyTemplateProblem problem)
+    {
+        string day = problem.Note;
+        string list = NameList(problem.Names);
+        bool one = problem.Names.Count == 1;
+        return problem.Kind switch
+        {
+            DailyTemplateKind.TemplatesSensitive =>
+                $"{NoteTemplates.FolderName} is sensitive, so its templates can't be used and {day} got the standard sections.",
+            DailyTemplateKind.Several =>
+                $"Templates {list} are {(problem.Names.Count == 2 ? "both" : "all")} for daily notes, so {day} got the standard sections.",
+            DailyTemplateKind.Unreadable => one
+                ? $"Can't read template {list}, so {day} got the standard sections."
+                : $"Can't read templates {list}, so {day} got the standard sections.",
+            _ => one
+                ? $"Template {list} is for something Context doesn't know, so {day} got the standard sections."
+                : $"Templates {list} are for something Context doesn't know, so {day} got the standard sections.",
+        };
+    }
+
+    /// <summary>Job 1181: the refusal of a second template for daily notes, naming the first one.</summary>
+    public static string SecondTemplateText(string first) =>
+        $"Template {first} is already for daily notes, and a graph has only one. "
+        + $"Change or remove the {DailyNoteTemplate.Key}:: {DailyNoteTemplate.DailyNotes} line.";
+
+    // "a", "a and b", "a, b and c".
+    private static string NameList(IReadOnlyList<string> names) =>
+        names.Count <= 1
+            ? string.Concat(names)
+            : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1];
 
     /// <summary>The red line when a todo's text is too long.</summary>
     public static string TodoTooLongText => $"A todo can be at most {MaxTodoLength} characters. Nothing was done.";
@@ -2401,6 +2449,12 @@ internal sealed class DesktopActions
             else if (daily.Kind == ActionKind.Done)
             {
                 state.OfferStartNote(daily.Text);
+            }
+
+            if (daily.TemplateProblem is { } problem)
+            {
+                // Job 1181: Program.cs drops the result, so Main shows the problem with the start note.
+                state.OfferStartProblem(problem);
             }
 
             return daily;
@@ -6051,6 +6105,12 @@ internal sealed class DesktopActions
 
         try
         {
+            // Job 1181: a save or restore never gives the graph a second template for daily notes.
+            if (SecondTemplateRefused(DailyNoteTemplate.SecondTemplate(notes, [(opened.Name, text)], [])) is { } second)
+            {
+                return second;
+            }
+
             // Jobs 349, 1110: !d and ?d markers get their numbers (reserved before the write, so a failed write only
             // leaves a gap); an unreadable index saves the text as typed.
             DecisionEdits? decisions = state.NumberDecisions(opened.Name, text);
@@ -6582,8 +6642,10 @@ internal sealed class DesktopActions
         string line = now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " " + cleaned;
         try
         {
-            DailyNoteResult ensured = DailyNote.Ensure(notes, day, () => DailyNote.Compose(todos, calendar, calendarFeed, day));
+            DailyNoteResult ensured = DailyNote.EnsureText(
+                notes, day, () => DailyNote.ComposeFor(notes, todos, calendar, calendarFeed, day, now));
             state.ReloadOutline();
+            string? problem = ensured.Problem is { } lookup ? DailyTemplateText(lookup) : null;
             if (ensured.Kind == DailyNoteKind.Sensitive)
             {
                 return Refused(ActionReason.Locked, NoteSensitiveText(ensured.Name));
@@ -6605,7 +6667,10 @@ internal sealed class DesktopActions
                 {
                     case NoteSaveResult.Saved:
                         state.RecordSavedDecisions(numbered);
-                        return new ActionResult(ActionKind.Done, ActionReason.None, NoteAddedText(found.Name), name: found.Name);
+                        return new ActionResult(ActionKind.Done, ActionReason.None, NoteAddedText(found.Name), name: found.Name)
+                        {
+                            TemplateProblem = problem,
+                        };
                     case NoteSaveResult.TooLarge:
                         return Refused(ActionReason.Invalid, TooLargeText(found.Name));
                     default:
@@ -6873,12 +6938,16 @@ internal sealed class DesktopActions
     {
         try
         {
-            DailyNoteResult result = DailyNote.Ensure(notes, day, () => DailyNote.Compose(todos, calendar, calendarFeed, day));
+            DailyNoteResult result = DailyNote.EnsureText(
+                notes, day, () => DailyNote.ComposeFor(notes, todos, calendar, calendarFeed, day, localNow()));
             state.ReloadOutline();
             return new ActionResult(
                 ActionKind.Done,
                 result.Kind == DailyNoteKind.Created ? ActionReason.None : ActionReason.Unchanged,
-                result.Name);
+                result.Name)
+            {
+                TemplateProblem = result.Problem is { } problem ? DailyTemplateText(problem) : null,
+            };
         }
         catch (Exception)
         {
@@ -7156,18 +7225,31 @@ internal sealed class DesktopActions
             todos, calendar, calendarFeed, day, state.ReviewsForBriefing(), outlook, OutlookStatusLine.Text(status));
     }
 
+    /// <summary>
+    /// Job 1181: the status text of a day's end or standup. A run that created a note with the standard sections says
+    /// why: in place of the success text, after the text of a failure (the note exists then, so nothing would say it
+    /// again). Else the result's text.
+    /// </summary>
+    internal static string DayEndStatusText(ActionResult result, bool ok) =>
+        result.TemplateProblem is not { } problem ? result.Text
+            : ok ? problem
+            : $"{result.Text} {problem}";
+
     private ActionResult EndDayNow(DateOnly day)
     {
         DayEndResult result = dayEnd.CloseDay(day);
         NumberDayEnd(result);
-        return DayEndAnswer(result, DayClosedText(result.Moved.Count, result.To));
+        return DayEndAnswer(result, DayClosedText(result.Moved.Count, result.To)) with
+        {
+            TemplateProblem = result.TemplateProblem is { } problem ? DailyTemplateText(problem) : null,
+        };
     }
 
     private ActionResult WriteStandupNow(DateOnly day)
     {
         DayEndResult result = dayEnd.RefreshStandup(day, calendar.Zone);
         NumberDayEnd(result);
-        return result.Kind switch
+        ActionResult answer = result.Kind switch
         {
             DayEndKind.Done => new ActionResult(
                 ActionKind.Done, result.Changed ? ActionReason.None : ActionReason.Unchanged, StandupWrittenText(day)),
@@ -7178,7 +7260,17 @@ internal sealed class DesktopActions
                 result.Changed ? ActionKind.Done : ActionKind.Failed, ActionReason.WriteFailed,
                 DayEndWriteFailedText(result.Name)),
         };
+
+        // Job 1181: the Standup item can create the day's note too, so it shows the template problem the same way.
+        return answer with
+        {
+            TemplateProblem = result.TemplateProblem is { } problem ? DailyTemplateText(problem) : null,
+        };
     }
+
+    // The refusal when the write would give the graph a second template for daily notes (job 1181), else null.
+    private static ActionResult? SecondTemplateRefused(string? first) =>
+        first is null ? null : Refused(ActionReason.SecondTemplate, SecondTemplateText(first));
 
     // A day's end that wrote its daily note numbers it (job 343).
     private void NumberDayEnd(DayEndResult result)
@@ -7311,6 +7403,13 @@ internal sealed class DesktopActions
             if (plan.Invalid)
             {
                 return Refused(ActionReason.Invalid, LinksInvalidText(plan.OldName, plan.NewName));
+            }
+
+            // Job 1181: before the question, so nothing is asked for a rename that is refused anyway.
+            if (plain && SecondTemplateRefused(DailyNoteTemplate.SecondTemplateAfterMove(
+                    notes, source.Name, source.Parent is { } parent ? parent + "/" + title : title)) is { } second)
+            {
+                return second;
             }
 
             if (confirmed is not null && shown is not null
@@ -7523,6 +7622,12 @@ internal sealed class DesktopActions
             if (size > NoteStore.MaxEditBytes)
             {
                 return Refused(ActionReason.Invalid, MergeTooBigText);
+            }
+
+            // Job 1181: the target's merged text counts; the source, which goes, does not.
+            if (SecondTemplateRefused(DailyNoteTemplate.SecondTemplate(notes, [(kept.Name, combined)], [merged.Name])) is { } second)
+            {
+                return second;
             }
 
             // The source's bytes as they were read are its last version; a file changed since then is not merged.
@@ -8296,6 +8401,12 @@ internal sealed class DesktopActions
                 return new ActionResult(ActionKind.Done, ActionReason.Unchanged, source.Name);
             }
 
+            if (SecondTemplateRefused(DailyNoteTemplate.SecondTemplateAfterMove(
+                    notes, source.Name, owner is null ? source.Title : owner.Name + "/" + source.Title)) is { } second)
+            {
+                return second;
+            }
+
             using JournalDirectory? workspace = reference.Source is null
                 ? JournalDirectory.Bind(notes.Root) ?? throw new IOException() : null;
             NoteReference selected = workspace is null ? reference.Resolved(source) : NoteReference.Bound(source, workspace);
@@ -8997,11 +9108,6 @@ internal sealed class DesktopActions
         byte[] content;
         try
         {
-            if (notes.TryFindSensitive(title, out NoteInfo? locked) && locked is not null)
-            {
-                return Refused(ActionReason.Exists, ImportSensitiveText(locked.Name));
-            }
-
             // Job 602: every todo of an imported file becomes a global todo.
             content = TodoNotation.ToGlobal(NoteStore.ReadImport(source));
         }
@@ -9026,11 +9132,40 @@ internal sealed class DesktopActions
             return Failed(ActionReason.Unreadable, CantReadText(shown));
         }
 
+        // Job 1181: a template for daily notes is stored as templates/<title>, so it works straight away.
+        string decoded = NoteStore.DecodeText(content);
+        bool template = DailyNoteTemplate.Declares(decoded);
+        NoteTemplates templates = new NoteTemplates(notes);
+        try
+        {
+            if (template && templates.IsSensitive())
+            {
+                return Refused(ActionReason.Locked, TemplatesSensitiveText);
+            }
+
+            if (template && SecondTemplateRefused(DailyNoteTemplate.SecondTemplate(
+                    notes, [(NoteTemplates.FolderName + "/" + title, decoded)], [])) is { } second)
+            {
+                return second;
+            }
+
+            if (!template && notes.TryFindSensitive(title, out NoteInfo? locked) && locked is not null)
+            {
+                return Refused(ActionReason.Exists, ImportSensitiveText(locked.Name));
+            }
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.Unreadable, CantReadText(shown));
+        }
+
         try
         {
             // Replacing a note destroys its text: only with the user's confirmation. Without one the save is
             // create-only, so a note that appears after any check is never replaced either.
-            (NoteInfo note, bool replaced) = notes.Save(title, content, createOnly: confirmed is null);
+            (NoteInfo note, bool replaced) = template
+                ? templates.Save(title, content, createOnly: confirmed is null)
+                : notes.Save(title, content, createOnly: confirmed is null);
             NumberWritten(note.Name);
             List<string> overTotal = [];
             (int copied, int images, bool imagesFailed) = CopyImportImages(note, source, content, overTotal);
@@ -9051,7 +9186,7 @@ internal sealed class DesktopActions
         }
         catch (Exception)
         {
-            return Failed(ActionReason.WriteFailed, ImportSaveFailedText(title));
+            return Failed(ActionReason.WriteFailed, ImportSaveFailedText(template ? NoteTemplates.FolderName + "/" + title : title));
         }
     }
 
@@ -9144,7 +9279,16 @@ internal sealed class DesktopActions
 
             if (stored.Count > 0)
             {
-                notes.Save(note.Name, ImportImages.Rewrite(content, map));
+                // Job 1181: an imported template is a subpage, which NoteStore.Save (top level only) can't write.
+                byte[] rewritten = ImportImages.Rewrite(content, map);
+                if (note.Parent is { } parent)
+                {
+                    notes.SaveChild(parent, note.Title, rewritten);
+                }
+                else
+                {
+                    notes.Save(note.Name, rewritten);
+                }
             }
 
             return (stored.Count, order.Count, false);

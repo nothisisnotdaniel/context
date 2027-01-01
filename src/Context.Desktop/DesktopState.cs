@@ -73,6 +73,7 @@ internal sealed class DesktopState
     private string? offeredBriefing;
     private Appointment? offeredCall;
     private string? offeredStartNote;
+    private string? offeredStartProblem;
     private string? changelogNote;
     private int offeredOnThisDay;
 
@@ -392,6 +393,16 @@ internal sealed class DesktopState
 
     /// <summary>The offered start note's name once, then <c>null</c> until the next offer.</summary>
     public string? TakeStartNote() => Interlocked.Exchange(ref offeredStartNote, null);
+
+    /// <summary>
+    /// Offers the raw red line (job 1181) for today's note that got the standard sections instead of the graph's
+    /// template at start, for <c>Main</c> to show with the start note. An in-memory value only: nothing is written.
+    /// Called only by the actions' start-up call.
+    /// </summary>
+    public void OfferStartProblem(string text) => Interlocked.Exchange(ref offeredStartProblem, text);
+
+    /// <summary>The offered start problem once, then <c>null</c> until the next offer.</summary>
+    public string? TakeStartProblem() => Interlocked.Exchange(ref offeredStartProblem, null);
 
     /// <summary>
     /// Offers the On this day banner (job 1005), for <c>Main</c> to show at the top of the main card. An in-memory flag

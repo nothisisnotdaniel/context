@@ -38,8 +38,9 @@ public sealed class DayEndTests : IDisposable
 
     private void WriteNote(string name, string text)
     {
-        Directory.CreateDirectory(root);
-        File.WriteAllText(Path.Combine(root, name + ".md"), text);
+        string path = Path.Combine(root, name + ".md");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
     }
 
     private void Seal(string name)
@@ -312,6 +313,73 @@ public sealed class DayEndTests : IDisposable
             "# 2026-11-15\n- ## Appointments\n  - No appointments.\n- ## Todos\n  - Task\n- ## Moved from 2026-11-14\n  - Task\n",
             Note(Next));
         Assert.Contains("2026-11-15", new OutlineNotesStore(root).Read());
+    }
+
+    // 1181 AC-1: closing the day creates a missing D+1 note from the graph's template, filled for that day with the
+    // injected clock's time; the day's own note exists, so no problem is named.
+    [Fact]
+    public void CloseDay_MissingNextNote_FromTemplate()
+    {
+        Todos().Add("Task", Day);
+        WriteNote("2026-11-14", "# 2026-11-14\n");
+        WriteNote(Path.Combine(NoteTemplates.FolderName, "day"), "template-for:: daily notes\n# {{date}} at {{time}}\n## Plan\n- {{todos}}\n");
+        DayEnd dayEnd = new DayEnd(
+            Notes(), Todos(), new CalendarStore(root, IcsParserTests.Zone), null, () => new DateTime(2026, 11, 14, 18, 30, 0));
+
+        DayEndResult result = dayEnd.CloseDay(Day);
+
+        Assert.Equal(DayEndKind.Done, result.Kind);
+        Assert.Null(result.TemplateProblem);
+        string next = Note(Next);
+        Assert.StartsWith("# 2026-11-15 at 18:30\n## Plan\n", next, StringComparison.Ordinal);
+        Assert.DoesNotContain("template-for", next, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Appointments", next, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Todos", next, StringComparison.Ordinal);
+    }
+
+    // 1181 AC-7: a day's end that creates both notes with a template problem names the day's note, once.
+    [Fact]
+    public void CloseDay_BothNotesCreated_ProblemNamesTheDaysNote()
+    {
+        Todos().Add("Task", Day);
+        WriteNote(Path.Combine(NoteTemplates.FolderName, "a"), "template-for:: daily notes\n");
+        WriteNote(Path.Combine(NoteTemplates.FolderName, "b"), "template-for:: daily notes\n");
+
+        DayEndResult result = Make().CloseDay(Day);
+
+        Assert.Equal(DayEndKind.Done, result.Kind);
+        Assert.Equal(DailyTemplateKind.Several, result.TemplateProblem!.Kind);
+        Assert.Equal(["a", "b"], result.TemplateProblem.Names);
+        Assert.Equal("2026-11-14", result.TemplateProblem.Note);
+        Assert.Contains("## Todos", Note(Next), StringComparison.Ordinal);
+    }
+
+    // 1181 AC-7: only the next day's note was created: its problem is the one named.
+    [Fact]
+    public void CloseDay_OnlyNextCreated_ProblemNamesTheNextNote()
+    {
+        Todos().Add("Task", Day);
+        WriteNote("2026-11-14", "# 2026-11-14\n");
+        WriteNote(Path.Combine(NoteTemplates.FolderName, "a"), "template-for:: weekly notes\n");
+
+        DayEndResult result = Make().CloseDay(Day);
+
+        Assert.Equal(DailyTemplateKind.UnknownValue, result.TemplateProblem!.Kind);
+        Assert.Equal("2026-11-15", result.TemplateProblem.Note);
+    }
+
+    // 1181: the Standup item creates a missing day's note from the template too, and says so.
+    [Fact]
+    public void RefreshStandup_MissingNote_TemplateProblem()
+    {
+        WriteNote(Path.Combine(NoteTemplates.FolderName, "a"), "template-for:: daily notes\n");
+        WriteNote(Path.Combine(NoteTemplates.FolderName, "b"), "template-for:: daily notes\n");
+
+        DayEndResult result = Make().RefreshStandup(Day, IcsParserTests.Zone);
+
+        Assert.Equal(DayEndKind.Done, result.Kind);
+        Assert.Equal(DailyTemplateKind.Several, result.TemplateProblem!.Kind);
+        Assert.Equal("2026-11-14", result.TemplateProblem.Note);
     }
 
     [Fact]
