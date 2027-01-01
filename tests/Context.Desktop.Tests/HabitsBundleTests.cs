@@ -1,8 +1,10 @@
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Context.Tests;
 
-// Job 1182 AC-5, AC-6, AC-11: the habits widget in the bundled editor.js, run in Jint (no browser, no DOM) through the
+// Job 1182 AC-5, AC-6, AC-11 (job 1184 AC-3, AC-4: the title, the frame and the todo-style box): the habits widget in the bundled editor.js, run in Jint (no browser, no DOM) through the
 // habitsJson and habitsWidgetTest hooks, and the sources and built files it needs.
 public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
 {
@@ -123,6 +125,7 @@ public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
 
     // AC-5, AC-11: one checkbox per habit, names as textContent (<b>x</b> shows those characters, no child element); a
     // change calls OnHabitToggled with the id and the new tick, and never changes the document or marks it dirty.
+    // Job 1184 AC-3: the small Habits title comes first, then the labels, each still a real checkbox.
     [Fact]
     public void Widget_CheckboxesCallOnHabitToggled_DocUnchanged()
     {
@@ -133,8 +136,11 @@ public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("habits", div.GetProperty("className").GetString());
         Assert.Equal("false", div.GetProperty("contentEditable").GetString());
         Assert.Equal(["mousedown"], Strings(div.GetProperty("listeners")));
-        JsonElement[] labels = div.GetProperty("children").EnumerateArray().ToArray();
-        Assert.Equal(2, labels.Length);
+        JsonElement[] children = div.GetProperty("children").EnumerateArray().ToArray();
+        Assert.Equal(3, children.Length);
+        AssertTitle(children[0]);
+        JsonElement[] labels = children[1..];
+        Assert.All(labels, l => Assert.Equal("habit", l.GetProperty("className").GetString()));
         Assert.All(labels, l => Assert.Equal("LABEL", l.GetProperty("tag").GetString()));
         JsonElement[] boxes = labels.Select(l => l.GetProperty("children")[0]).ToArray();
         Assert.All(boxes, b => Assert.Equal("checkbox", b.GetProperty("type").GetString()));
@@ -213,17 +219,35 @@ public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
         Assert.False(root.GetProperty("dirty").GetBoolean());
     }
 
-    // The problem and the no-habits texts.
+    // Job 1184 AC-3: the widget's first child, the small Habits title (fixed text, no child element).
+    private static void AssertTitle(JsonElement title)
+    {
+        Assert.Equal("P", title.GetProperty("tag").GetString());
+        Assert.Equal("habits-title", title.GetProperty("className").GetString());
+        Assert.Equal("Habits", title.GetProperty("textContent").GetString());
+        Assert.Empty(title.GetProperty("children").EnumerateArray());
+        Assert.Empty(title.GetProperty("listeners").EnumerateArray());
+    }
+
+    // The problem and the no-habits texts; job 1184 AC-6: with the same title (and so the same frame) as the habits.
     [Fact]
     public void Widget_ProblemAndNone()
     {
         JsonElement problem = Widget(Daily, "{\"problem\":\"Can't read habits.json.\"}").GetProperty("dom");
-        JsonElement line = Assert.Single(problem.GetProperty("children").EnumerateArray());
+        Assert.Equal("habits", problem.GetProperty("className").GetString());
+        JsonElement[] problemChildren = problem.GetProperty("children").EnumerateArray().ToArray();
+        Assert.Equal(2, problemChildren.Length);
+        AssertTitle(problemChildren[0]);
+        JsonElement line = problemChildren[1];
         Assert.Equal("habits-problem red", line.GetProperty("className").GetString());
         Assert.Equal("Can't read habits.json.", line.GetProperty("textContent").GetString());
 
         JsonElement none = Widget(Daily, "{\"habits\":[]}").GetProperty("dom");
-        JsonElement grey = Assert.Single(none.GetProperty("children").EnumerateArray());
+        Assert.Equal("habits", none.GetProperty("className").GetString());
+        JsonElement[] noneChildren = none.GetProperty("children").EnumerateArray().ToArray();
+        Assert.Equal(2, noneChildren.Length);
+        AssertTitle(noneChildren[0]);
+        JsonElement grey = noneChildren[1];
         Assert.Equal("habits-none grey", grey.GetProperty("className").GetString());
         Assert.Equal("No habits yet. Add them in Settings.", grey.GetProperty("textContent").GetString());
     }
@@ -248,6 +272,50 @@ public sealed class HabitsBundleTests : IClassFixture<EditorBundle>
         foreach (string forbidden in new[] { "innerHTML", "outerHTML", "insertAdjacentHTML", "document.", "eval(", "new Function" })
         {
             Assert.DoesNotContain(forbidden, habits, StringComparison.Ordinal);
+        }
+    }
+
+    // The rules of a stylesheet whose selector names .habits, comments left out, one after another.
+    private static string HabitsRules(string css)
+    {
+        string bare = Regex.Replace(css, @"/\*.*?\*/", "", RegexOptions.Singleline);
+        StringBuilder rules = new StringBuilder();
+        foreach (Match rule in Regex.Matches(bare, @"[^{}]*\{[^{}]*\}"))
+        {
+            string selector = rule.Value[..rule.Value.IndexOf('{', StringComparison.Ordinal)];
+            if (selector.Contains(".habits", StringComparison.Ordinal))
+            {
+                rules.Append(rule.Value.Trim()).Append('\n');
+            }
+        }
+
+        return rules.ToString();
+    }
+
+    // Job 1184 AC-4: in both stylesheets the box is the real checkbox drawn as the todo box (appearance none, the
+    // ☐ and, checked, ☑ glyphs of .task-box), the habits stand in one column in a thin theme-coloured frame, the box
+    // keeps a visible focus ring, a long name wraps beside it, and no habits rule has a fixed colour.
+    [Fact]
+    public void Css_TodoBoxFrameColumnFocusAndThemeColoursOnly()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        foreach (string file in new[] { Path.Combine(desktop, "editor", "src", "editor.css"), Path.Combine(desktop, "wwwroot", "editor", "editor.css") })
+        {
+            string css = File.ReadAllText(file).ReplaceLineEndings("\n");
+            string rules = HabitsRules(css);
+            Assert.Contains(".note-editor-body .habits {\n  border: 1px solid var(--line);", rules, StringComparison.Ordinal);
+            Assert.Matches(@"\.note-editor-body \.habits \{[^}]*flex-direction: column;", rules);
+            Assert.Matches(@"\.note-editor-body \.habits \.habits-title \{[^}]*color: var\(--grey\);", rules);
+            Assert.Matches(@"\.note-editor-body \.habits \.habit input \{[^}]*\bappearance: none;", rules);
+            Assert.Matches(@"\.note-editor-body \.habits \.habit input::before \{\s*content: ""\\2610"";", rules);
+            Assert.Matches(@"\.note-editor-body \.habits \.habit input:checked::before \{\s*content: ""\\2611"";", rules);
+            Assert.Matches(@"\.note-editor-body \.habits \.habit input:focus-visible \{[^}]*outline: 2px solid var\(--accent-strong\);", rules);
+            Assert.Matches(@"\.note-editor-body \.habits \.habit-name \{[^}]*overflow-wrap: anywhere;", rules);
+            Assert.Matches(@"\.note-editor-body \.habits \.habit \{[^}]*align-items: flex-start;", rules);
+            Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", rules);
+            // The todo box draws the same two glyphs.
+            Assert.Contains(".note-editor-body .task-box::before {\n  content: \"\\2610\";\n}", css, StringComparison.Ordinal);
+            Assert.Contains(".note-editor-body li.task.done > .task-box::before {\n  content: \"\\2611\";\n}", css, StringComparison.Ordinal);
         }
     }
 }

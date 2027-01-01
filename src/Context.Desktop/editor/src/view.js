@@ -2537,14 +2537,23 @@ function syncHabitBoxes(dom, habits) {
 // The text shown in a widget while the graph has no habit yet.
 const HabitsNoneText = "No habits yet. Add them in Settings.";
 
-// The habits widget's DOM: div.habits with one label.habit per habit (a checkbox with data-id, then the name as text)
-// or one red p.habits-problem, built with createElement and textContent only (a name never becomes markup), not
-// editable. A change of a checkbox calls OnHabitToggled(id, checked) on dotnet; a mouse down on the div itself (not on
-// a habit) puts the caret into the {{habits}} line at the widget's position, so it can be edited.
+// Job 1184: the small title at the top of every habits widget, inside its frame.
+const HabitsTitleText = "Habits";
+
+// The habits widget's DOM: div.habits (a thin frame, editor.css) with a small p.habits-title first, then one
+// label.habit per habit, one per line (a real checkbox with data-id, drawn as a todo box by editor.css, then the name
+// as text), the grey no-habits line or one red p.habits-problem, built with createElement and textContent only (a name
+// never becomes markup), not editable. A change of a checkbox calls OnHabitToggled(id, checked) on dotnet; a mouse
+// down on the div itself (not on a habit) puts the caret into the {{habits}} line at the widget's position, so it can
+// be edited.
 function habitsDom(view, getPos, habits, dotnet) {
   const dom = document.createElement("div");
   dom.className = "habits";
   dom.contentEditable = "false";
+  const title = document.createElement("p");
+  title.className = "habits-title";
+  title.textContent = HabitsTitleText;
+  dom.appendChild(title);
   if (habits.problem !== undefined) {
     const problem = document.createElement("p");
     problem.className = "habits-problem red";
