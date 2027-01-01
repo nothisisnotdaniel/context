@@ -54,11 +54,40 @@ the strong-name signing, the hang timeout or a timing test.
   set only when the build runs on Windows (`$([MSBuild]::IsOSPlatform('Windows'))`): its deployment step runs
   Windows tools such as `mt.exe`, which fail with `Exec format error` on the Linux CI. Off Windows both target
   frameworks still compile (title bar code included) without that step; the shipped self-contained app comes only
-  from `release.yml`'s Windows job. `DesktopDependencyTests` pins the condition. Measured on job
+  from `release.yml`'s Windows job. `DesktopDependencyTests` pins the condition and the App SDK versions; before you
+  change a version, follow the Windows App SDK update checklist below. Measured on job
   583 (self-contained `win-x64` publish folder): 97,869,085 bytes in 271 files for `net10.0` before, 139,638,051
   bytes in 294 files for the Windows target after (+41.8 MB, of which `Microsoft.Windows.SDK.NET.dll` is 24.9 MB;
   new: `Microsoft.UI*.dll`, `Microsoft.UI.Windowing*.dll`, `Microsoft.InteractiveExperiences.Projection.dll`,
   `CoreMessagingXP.dll`, `dcompi.dll`, `WinRT.Runtime.dll` and others).
+
+### Windows App SDK update checklist
+
+`src/Context.Desktop/Directory.Build.targets` replaces a target of the Windows App SDK. The target comes from the
+package `Microsoft.WindowsAppSDK.Base`, which `Microsoft.WindowsAppSDK.InteractiveExperiences` brings in. When a new
+version renames or changes that target, the Linux build can break, or a broken Windows app can ship. So do these steps,
+in this order, on every update of either package:
+
+1. **Compare the replaced target.** Compare the target `WindowsAppSDKFrameworkPackageDependentWithoutPackages` in
+   `Directory.Build.targets` with the one in the new Base package's
+   `buildTransitive/Microsoft.WindowsAppSDK.Base.targets`. To find that file, run `dotnet restore`, then
+   `dotnet nuget locals global-packages -l`; the package is in `microsoft.windowsappsdk.base/<new version>/` below the
+   folder it prints, and the new version is in `src/Context.Desktop/packages.lock.json`.
+   - Name, condition and error text must be the same. Ours only adds the Windows condition
+     (`$([MSBuild]::IsOSPlatform('Windows'))`) in front; carry over any other difference.
+   - Check that the package's file still imports `Microsoft.WindowsAppSDK.SelfContained.targets` (the step that runs
+     `mt.exe`) only when `WindowsAppSDKSelfContained` is `true`.
+2. **Build on Linux without warnings.** Run `dotnet build --no-incremental -warnaserror` on Linux, or let the `build`
+   job of `ci.yml` do it on the pull request (its `Build` step; the `Test` step fails until step 4).
+3. **Make a self-contained build on Windows, before the merge** (`release.yml` builds Windows only after it). The
+   command restores packages, so it needs the `read:packages` token (README, Building Context):
+
+   ```sh
+   dotnet publish src/Context.Desktop -c Release --self-contained -f net10.0-windows10.0.19041.0 -r win-x64
+   ```
+
+4. **Last, update the versions in `DesktopDependencyTests`** (`AppSdkVersion` and `AppSdkBaseVersion`). Its version test
+   fails until then.
 
 ## Hang timeout
 

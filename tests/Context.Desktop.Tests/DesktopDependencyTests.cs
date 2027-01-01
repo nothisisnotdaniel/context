@@ -8,6 +8,12 @@ namespace Context.Tests;
 public sealed class DesktopDependencyTests
 {
     private const string DesktopProject = "src/Context.Desktop/Context.Desktop.csproj";
+    private const string AppSdkPackage = "Microsoft.WindowsAppSDK.InteractiveExperiences";
+    private const string AppSdkVersion = "1.8.260708001";
+    private const string AppSdkBasePackage = "Microsoft.WindowsAppSDK.Base";
+    private const string AppSdkBaseVersion = "1.8.251216001";
+    private const string AppSdkChecklistFile = "docs/release.md";
+    private const string AppSdkChecklist = "Windows App SDK update checklist";
 
     [Fact]
     public void DesktopAssembly_ReferencesNoSpectreAssembly()
@@ -196,6 +202,16 @@ public sealed class DesktopDependencyTests
         }
     }
 
+    private static void AssertAppSdkVersion(string package, string expected, string[] found)
+    {
+        Assert.True(
+            found.Length > 0 && found.All(v => v == expected),
+            package + ": expected version " + expected + ", found "
+                + (found.Length == 0 ? "no entry" : string.Join(", ", found.Distinct()))
+                + ". Before you change the version here, follow " + AppSdkChecklistFile
+                + ", \"" + AppSdkChecklist + "\".");
+    }
+
     private static bool IsSpectre(string name) => name.StartsWith("Spectre", StringComparison.OrdinalIgnoreCase);
 
     // 136 AC-10: sensitive notes use only what .NET ships; the desktop project gets no new package. 583 adds the
@@ -271,6 +287,57 @@ public sealed class DesktopDependencyTests
         Assert.Equal("WindowsAppSDKFrameworkPackageDependentWithoutPackages", check.Attribute("Name")?.Value);
         Assert.StartsWith(OnWindows + " and ", check.Attribute("Condition")?.Value, StringComparison.Ordinal);
         Assert.Single(check.Elements("Error"));
+    }
+
+    // 1176 AC-1, AC-3: Directory.Build.targets replaces a target of the App SDK's Base package, so a new version of
+    // either package needs the checklist first. Base comes in through InteractiveExperiences, so only the lock file
+    // has it.
+    [Fact]
+    public void WindowsAppSdk_VersionsArePinned_UntilTheChecklistIsDone()
+    {
+        string root = RepoFiles.Root();
+        XDocument desktop = XDocument.Load(Path.Combine(root, DesktopProject));
+        string[] referenced = desktop.Descendants("PackageReference")
+            .Where(e => e.Attribute("Include")?.Value == AppSdkPackage)
+            .Select(e => e.Attribute("Version")?.Value ?? "no version")
+            .ToArray();
+        AssertAppSdkVersion(AppSdkPackage, AppSdkVersion, referenced);
+
+        using JsonDocument locked = JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(root, "src/Context.Desktop/packages.lock.json")));
+        string[] resolved = locked.RootElement.GetProperty("dependencies").EnumerateObject()
+            .SelectMany(target => target.Value.EnumerateObject())
+            .Where(p => p.Name == AppSdkBasePackage)
+            .Select(p => p.Value.GetProperty("resolved").GetString() ?? "no version")
+            .ToArray();
+        AssertAppSdkVersion(AppSdkBasePackage, AppSdkBaseVersion, resolved);
+    }
+
+    // 1176 AC-2, AC-4, AC-5: the checklist the version test points to is there, with its steps in order.
+    [Fact]
+    public void ReleaseDocs_HaveTheWindowsAppSdkChecklist_InOrder()
+    {
+        string[] lines = File.ReadAllLines(Path.Combine(RepoFiles.Root(), AppSdkChecklistFile));
+        int heading = Array.IndexOf(lines, "### " + AppSdkChecklist);
+        Assert.True(heading >= 0, AppSdkChecklistFile + " has no heading \"### " + AppSdkChecklist + "\".");
+        string section = string.Join('\n', lines.Skip(heading + 1).TakeWhile(l => !l.StartsWith('#')));
+
+        int position = 0;
+        foreach (string part in new[]
+        {
+            "WindowsAppSDKFrameworkPackageDependentWithoutPackages",
+            "Microsoft.WindowsAppSDK.Base.targets",
+            "-warnaserror",
+            "dotnet publish src/Context.Desktop -c Release --self-contained -f net10.0-windows10.0.19041.0 -r win-x64",
+            "DesktopDependencyTests",
+        })
+        {
+            int found = section.IndexOf(part, position, StringComparison.Ordinal);
+            Assert.True(
+                found >= 0,
+                AppSdkChecklistFile + ", " + AppSdkChecklist + ": \"" + part + "\" is missing or out of order.");
+            position = found + part.Length;
+        }
     }
 
     // 217 AC-8: Outlook is read late-bound through dynamic: no Office interop assembly and no Outlook package, in the
