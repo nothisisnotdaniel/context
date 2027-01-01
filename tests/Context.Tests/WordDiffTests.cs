@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 
 namespace Context.Tests;
 
@@ -194,27 +193,26 @@ public sealed class WordDiffTests
         Assert.Equal([null, null, null, "a b [c]", "a b [d]"], Marked(result));
     }
 
-    // AC-8: many words that are nearly all shared, but in another order, so every pair runs up to the word limit.
+    // AC-8: many words that are nearly all shared, but in another order, up to the length limit of one comparison.
+    // Work is counted, never timed, so a busy machine changes nothing. Without the limit on changed words the lines of
+    // 2,000 and 10,000 characters take far more steps than this.
     [Theory]
-    [InlineData(1_000)]
-    [InlineData(2_000)]
-    [InlineData(10_000)]
-    public void Pieces_Hostile_StaysWithinTheTimeBound(int length)
+    [InlineData(1_000, 30_000_000)]
+    [InlineData(2_000, 15_000_000)]
+    [InlineData(10_000, 3_000_000)]
+    public void Pieces_Hostile_StaysWithinTheStepBound(int length, long bound)
     {
-        StringBuilder all = new StringBuilder();
         List<DiffLine> lines = [];
         uint seed = 1172;
         for (int used = 0; used < WordDiff.MaxComparedLength; used += 2 * length)
         {
-            string old = Noise(length, ref seed);
-            string current = Noise(length, ref seed);
-            lines.AddRange(Pair(old, current));
+            lines.AddRange(Pair(Noise(length, ref seed), Noise(length, ref seed)));
             lines.Add(new DiffLine(DiffKind.Same, ""));
-            all.Append(old).Append(current);
         }
 
-        ScaledTiming.AssertWithin(
-            ScaledTiming.HostileBound, ScaledTiming.HostileLimit, all.ToString(), () => WordDiff.Pieces(lines));
+        WordDiff.Pieces(lines, out long steps);
+
+        Assert.InRange(steps, 1, bound);
     }
 
     [Fact]

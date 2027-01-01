@@ -44,8 +44,16 @@ internal static class WordDiff
     /// For each of <paramref name="lines"/> its text cut into pieces (joined together they are the line's text), or
     /// null for a line without word marks.
     /// </summary>
-    public static IReadOnlyList<IReadOnlyList<WordPiece>?> Pieces(IReadOnlyList<DiffLine> lines)
+    public static IReadOnlyList<IReadOnlyList<WordPiece>?> Pieces(IReadOnlyList<DiffLine> lines) =>
+        Pieces(lines, out _);
+
+    /// <summary>
+    /// As <see cref="Pieces(IReadOnlyList{DiffLine})"/>, with the <paramref name="steps"/> the word comparisons took
+    /// (one per visited diagonal and per equal word on it), so a test can count the work instead of timing it.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<WordPiece>?> Pieces(IReadOnlyList<DiffLine> lines, out long steps)
     {
+        steps = 0;
         IReadOnlyList<WordPiece>?[] pieces = new IReadOnlyList<WordPiece>?[lines.Count];
         List<int> removed = [];
         List<int> added = [];
@@ -76,7 +84,7 @@ internal static class WordDiff
                     return pieces;
                 }
 
-                if (Compare(old, current) is { } pair)
+                if (Compare(old, current, ref steps) is { } pair)
                 {
                     pieces[removed[i]] = pair.Old;
                     pieces[added[i]] = pair.Current;
@@ -89,7 +97,8 @@ internal static class WordDiff
         return pieces;
     }
 
-    private static (IReadOnlyList<WordPiece> Old, IReadOnlyList<WordPiece> Current)? Compare(string old, string current)
+    private static (IReadOnlyList<WordPiece> Old, IReadOnlyList<WordPiece> Current)? Compare(
+        string old, string current, ref long steps)
     {
         int total = VisibleLength(old) + VisibleLength(current);
         if (total == 0)
@@ -107,9 +116,13 @@ internal static class WordDiff
             return null;
         }
 
+        // When half is in common, at most half of the visible characters changed, so at most that many words that have
+        // one, plus every word of whitespace.
+        int blank = BlankWords(old, oldStarts) + BlankWords(current, currentStarts);
+        int most = Math.Min(MaxChangedWords, (total / 2) + blank);
         bool[] changedA = new bool[a.Length];
         bool[] changedB = new bool[b.Length];
-        if (!MarkChanges(a, b, changedA, changedB))
+        if (!MarkChanges(a, b, most, changedA, changedB, ref steps))
         {
             return null;
         }
@@ -135,6 +148,20 @@ internal static class WordDiff
         foreach (char c in text)
         {
             if (!char.IsWhiteSpace(c))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private static int BlankWords(string text, List<int> starts)
+    {
+        int count = 0;
+        for (int i = 0; i < starts.Count - 1; i++)
+        {
+            if (VisibleLength(Word(text, starts, i)) == 0)
             {
                 count++;
             }
@@ -223,8 +250,8 @@ internal static class WordDiff
     }
 
     // Sets the flag of every word that only one of the lines has: the common start and end are matched first, then
-    // Myers' algorithm runs on the rest. False when it needs more than MaxChangedWords removed plus added words.
-    private static bool MarkChanges(int[] a, int[] b, bool[] changedA, bool[] changedB)
+    // Myers' algorithm runs on the rest. False when it needs more than most removed plus added words.
+    private static bool MarkChanges(int[] a, int[] b, int most, bool[] changedA, bool[] changedB, ref long steps)
     {
         int start = 0;
         while (start < a.Length && start < b.Length && a[start] == b[start])
@@ -240,32 +267,44 @@ internal static class WordDiff
             endB--;
         }
 
-        int n = endA - start;
-        int m = endB - start;
-        int max = Math.Min(n + m, MaxChangedWords);
+        int[] restA = a[start..endA];
+        int[] restB = b[start..endB];
+        int n = restA.Length;
+        int m = restB.Length;
+        int goal = n - m;
+        int max = Math.Min(n + m, most);
         int offset = max + 1;
         int[] v = new int[(2 * max) + 3];
-        List<int[]> trace = [];
+
+        // For step d and diagonal k, whether the path came from the diagonal above (an added word) or the one below.
+        List<bool[]> fromAbove = [];
         for (int d = 0; d <= max; d++)
         {
-            // Step d reads only the diagonals -d-1 to d+1, so only those are kept for the way back.
-            trace.Add(v[(offset - d - 1)..(offset + d + 2)]);
-            for (int k = -d; k <= d; k += 2)
+            bool[] above = new bool[d + 1];
+            fromAbove.Add(above);
+
+            // Each step moves one diagonal, so those too far from the goal for the steps that are left are skipped.
+            int low = Math.Max(-d, goal - (max - d));
+            int high = Math.Min(d, goal + (max - d));
+            low += (low + d) & 1;
+            for (int k = low; k <= high; k += 2)
             {
-                int x = k == -d || (k != d && v[k - 1 + offset] < v[k + 1 + offset])
-                    ? v[k + 1 + offset]
-                    : v[k - 1 + offset] + 1;
+                bool down = k == -d || (k != d && v[k - 1 + offset] < v[k + 1 + offset]);
+                int x = down ? v[k + 1 + offset] : v[k - 1 + offset] + 1;
                 int y = x - k;
-                while (x < n && y < m && a[start + x] == b[start + y])
+                steps++;
+                while (x < n && y < m && restA[x] == restB[y])
                 {
                     x++;
                     y++;
+                    steps++;
                 }
 
                 v[k + offset] = x;
+                above[(k + d) / 2] = down;
                 if (x >= n && y >= m)
                 {
-                    Backtrack(trace, n, m, start, changedA, changedB);
+                    Replay(fromAbove, goal, restA, restB, changedA.AsSpan(start), changedB.AsSpan(start));
                     return true;
                 }
             }
@@ -274,29 +313,39 @@ internal static class WordDiff
         return false;
     }
 
-    private static void Backtrack(List<int[]> trace, int n, int m, int start, bool[] changedA, bool[] changedB)
+    // Finds the diagonals of the path from its end back to its start, then walks it from the start. Each step took all
+    // the equal words it could, so walking does the same and the lengths need not be kept.
+    private static void Replay(
+        List<bool[]> fromAbove, int goal, int[] a, int[] b, Span<bool> changedA, Span<bool> changedB)
     {
-        int x = n;
-        int y = m;
-        for (int d = trace.Count - 1; d > 0; d--)
+        bool[] down = new bool[fromAbove.Count];
+        int k = goal;
+        for (int d = fromAbove.Count - 1; d > 0; d--)
         {
-            int[] v = trace[d];
-            int offset = d + 1;
-            int k = x - y;
-            int prevK = k == -d || (k != d && v[k - 1 + offset] < v[k + 1 + offset]) ? k + 1 : k - 1;
-            int prevX = v[prevK + offset];
-            int prevY = prevX - prevK;
-            if (prevK > k)
+            down[d] = fromAbove[d][(k + d) / 2];
+            k += down[d] ? 1 : -1;
+        }
+
+        int x = 0;
+        int y = 0;
+        for (int d = 0; d < down.Length; d++)
+        {
+            if (d > 0 && down[d])
             {
-                changedB[start + prevY] = true;
+                changedB[y] = true;
+                y++;
             }
-            else
+            else if (d > 0)
             {
-                changedA[start + prevX] = true;
+                changedA[x] = true;
+                x++;
             }
 
-            x = prevX;
-            y = prevY;
+            while (x < a.Length && y < b.Length && a[x] == b[y])
+            {
+                x++;
+                y++;
+            }
         }
     }
 
