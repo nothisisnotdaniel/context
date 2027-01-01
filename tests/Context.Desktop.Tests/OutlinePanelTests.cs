@@ -7,6 +7,7 @@ namespace Context.Tests;
 
 // 205 AC-9 and AC-10, 210 AC-1 to AC-6: the outline of the open note, alone and in Main's right sidebar, with the page's
 // editor mocked: headings returns canned JSON (or a held answer) and every scrollToHeading call is recorded.
+// 1169 AC-1, AC-2, AC-4: its visible title, which names the nav, above the links that scroll without it.
 public sealed class OutlinePanelTests : IDisposable
 {
     // Opening a note reads it on Task.Run; every wait passes this bounded timeout, a real failure still fails within it.
@@ -26,8 +27,7 @@ public sealed class OutlinePanelTests : IDisposable
         IRenderedComponent<OutlinePanel> cut = data.Bunit.Render<OutlinePanel>(p => p
             .Add(e => e.Headings, OutlineHeading.Parse(ThreeHeadings)));
 
-        IElement nav = cut.Find("nav.outline-panel");
-        Assert.Equal("Outline", nav.GetAttribute("aria-label"));
+        AssertNamedByTitle(cut.Find("nav.outline-panel"));
         IReadOnlyList<IElement> buttons = cut.FindAll("nav.outline-panel button");
         Assert.Equal(["Top", "<b>Goals</b>", "Deep line"], buttons.Select(b => b.TextContent));
         Assert.All(buttons, b => Assert.Equal("button", b.GetAttribute("type")));
@@ -36,7 +36,22 @@ public sealed class OutlinePanelTests : IDisposable
         Assert.Equal(3, OutlinePanel.MinHeadings);
     }
 
-    // AC-9: fewer than MinHeadings headings show no outline.
+    // 1169 AC-1, AC-4: one visible title, before the links and outside the list that scrolls; every link is inside it.
+    [Fact]
+    public void Panel_ThreeHeadings_TitleAboveTheLinks()
+    {
+        IRenderedComponent<OutlinePanel> cut = data.Bunit.Render<OutlinePanel>(p => p
+            .Add(e => e.Headings, OutlineHeading.Parse(ThreeHeadings)));
+
+        IElement nav = cut.Find("nav.outline-panel");
+        Assert.Equal("Outline", Assert.Single(cut.FindAll("h3")).TextContent);
+        Assert.Equal(["H3", "DIV"], nav.Children.Select(c => c.TagName));
+        Assert.Equal("outline-links", nav.Children[1].ClassName);
+        Assert.Equal(3, cut.FindAll("button").Count);
+        Assert.Equal(3, cut.FindAll("nav.outline-panel > .outline-links > button").Count);
+    }
+
+    // AC-9, 1169 AC-1: fewer than MinHeadings headings show no outline, so neither its title nor its box.
     [Theory]
     [InlineData("[]")]
     [InlineData("""[{"level":2,"text":"A"},{"level":2,"text":"B"}]""")]
@@ -46,6 +61,7 @@ public sealed class OutlinePanelTests : IDisposable
             .Add(e => e.Headings, OutlineHeading.Parse(json)));
 
         Assert.Empty(cut.FindAll("nav"));
+        Assert.Empty(cut.FindAll("h3"));
     }
 
     // AC-9: the editor's list is read all or nothing.
@@ -116,7 +132,7 @@ public sealed class OutlinePanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll("aside.todos-region nav.outline-panel button").Count), Wait);
 
         IElement nav = cut.Find("aside.todos-region nav.outline-panel");
-        Assert.Equal("Outline", nav.GetAttribute("aria-label"));
+        AssertNamedByTitle(nav);
         Assert.Equal("todos-region", nav.ParentElement?.ParentElement?.ClassName);
         Assert.Equal("todos", nav.NextElementSibling?.ClassName);
         Assert.Equal("SECTION", nav.NextElementSibling?.TagName);
@@ -402,6 +418,27 @@ public sealed class OutlinePanelTests : IDisposable
         await data.Bunit.DisposeComponentsAsync();
         Assert.Equal(2, reports.Count);
         Assert.Empty(reports[^1]);
+    }
+
+    // 1169 AC-2: the nav's only name is its visible title: no aria-label, and aria-labelledby names exactly one element
+    // of the whole page, the h3 Outline, which screen readers can read.
+    private static void AssertNamedByTitle(IElement nav)
+    {
+        Assert.False(nav.HasAttribute("aria-label"));
+        string? id = nav.GetAttribute("aria-labelledby");
+        Assert.False(string.IsNullOrEmpty(id));
+        INode root = nav;
+        while (root.Parent is { } parent)
+        {
+            root = parent;
+        }
+
+        IElement title = Assert.Single(root.Descendants<IElement>(), e => e.Id == id);
+        Assert.Equal("H3", title.TagName);
+        Assert.Equal("Outline", title.TextContent);
+        Assert.Equal("outline-panel", title.ParentElement?.ClassName);
+        Assert.False(title.HasAttribute("aria-hidden"));
+        Assert.False(title.HasAttribute("hidden"));
     }
 
     // Opens a note from the notes panel, waits for its mount and ready editor, and for the links panel to land.

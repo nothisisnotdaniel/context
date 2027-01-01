@@ -4,7 +4,7 @@ namespace Context.Tests;
 
 public sealed class ThemeContrastCssTests
 {
-    internal static string Css() => File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+    internal static string Css() => File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css")).ReplaceLineEndings("\n");
 
     internal static string Body(string selector)
     {
@@ -62,16 +62,51 @@ public sealed class ThemeContrastCssTests
         Assert.Matches(@"(?<![-\w])color:\s*var\(--accent-strong\)\s*;", Body(".outline-item"));
     }
 
+    // 1169 AC-3: the outline is a --panel box on the sidebar's --background card, its title is --grey.
+    [Fact]
+    public void Outline_PanelBoxOnBackgroundCard_GreyTitle()
+    {
+        Assert.Matches(@"(?<![-\w])background:\s*var\(--panel\)\s*;", Body(".todos-region .outline-panel"));
+        Assert.Matches(@"(?<![-\w])color:\s*var\(--grey\)\s*;", Body(".todos-region .outline-panel h3"));
+        Assert.Matches(@"(?<![-\w])background:\s*var\(--background\)\s*;", Body("\n.current-region,\n.todos-region"));
+    }
+
+    // 798, 1169 AC-3: in every built-in theme the outline's box differs from the card it sits on, and its title and
+    // links have enough contrast on it.
     [Theory]
     [InlineData(":root")]
+    [InlineData(":root:not([data-theme=\"light\"])")]
     [InlineData(":root[data-theme=\"dark\"]")]
     [InlineData(":root[data-theme=\"cream\"] .dialog")]
-    public void OutlineLink_HasContrastOnPanel(string themeSelector)
+    public void Outline_HasOwnBackgroundAndContrast(string themeSelector)
     {
         // The Cream block `.dialog` is shared with `.todos-region` (app.css); keep it so if the rule is split.
-        // Light has --panel and --accent-strong in :root; Dark and Cream set both in their own block.
+        // Light has every colour in :root; Dark (chosen or the system's) and Cream set all four in their own block.
         string body = Body(themeSelector);
-        double ratio = Contrast(Var(body, "--accent-strong"), Var(body, "--panel"));
-        Assert.True(ratio >= 4.5, themeSelector + " " + ratio);
+        AssertOutlineReadable(
+            themeSelector, Var(body, "--background"), Var(body, "--panel"), Var(body, "--grey"), Var(body, "--accent-strong"));
+    }
+
+    // 1169 AC-3: the same for each preset theme, with its card colours merged over those of its base.
+    [Fact]
+    public void Outline_Presets_HaveOwnBackgroundAndContrast()
+    {
+        Assert.Contains(ThemePresets.All, p => p.Slug == ThemePresets.DimCream);
+        Assert.All(ThemePresets.All, preset =>
+        {
+            Assert.Equal(AppTheme.Cream, preset.Base);
+            IReadOnlyDictionary<string, string> card =
+                ThemeColours.Merged(preset.CardColours, ThemeColours.BuiltIn(preset.Base, card: true));
+            AssertOutlineReadable(preset.Name, card["background"], card["panel"], card["grey"], card["accent-strong"]);
+        });
+    }
+
+    private static void AssertOutlineReadable(string theme, string background, string panel, string title, string link)
+    {
+        Assert.False(string.Equals(background, panel, StringComparison.OrdinalIgnoreCase), theme + ": no tint");
+        double titleRatio = Contrast(title, panel);
+        Assert.True(titleRatio >= 4.5, theme + " title " + titleRatio);
+        double linkRatio = Contrast(link, panel);
+        Assert.True(linkRatio >= 4.5, theme + " link " + linkRatio);
     }
 }

@@ -284,13 +284,16 @@ the top and grey `<name> has no heading <heading>.` (both through `DesktopText.O
 written (no brackets); `Main.CreateLinked` saves first (`KeptUnsaved`; a failed save asks `Discard changes to <name>?`
 with the target in `pendingLink`), keeps the `running` gate, calls `DesktopActions.CreateLinkedNote` and opens the
 note through `ShowDaily` (accent `Created <name>`, else the red one-line refusal). Without an `OnCreateNote` delegate
-the editor still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`)
-sits in `Main`'s right sidebar
-after `DayAppointmentsPanel` in `aside.todos-region`, before `TodoPanel` (job 210; `.todos-region .outline-panel`: own 40vh
-scroll, `--line` border), and shows one `button type="button"` (`outline-item level-<n>`, plain text) per heading from
-`OutlinePanel.MinHeadings` (3) on; a click calls `scrollToHeading` with its index and never takes focus by itself.
-A test (`ThemeContrastCssTests`, job 798) guards the outline links (`--accent-strong`) at 4.5:1 or more on
-`--panel` in Light, Dark and Cream.
+the editor still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`) sits in
+`Main`'s right sidebar after `DayAppointmentsPanel` in `aside.todos-region`, before `TodoPanel` (job 210). From
+`OutlinePanel.MinHeadings` (3) headings on it shows the visible title `Outline` (`h3#outline-heading`, styled like
+To review's), which names the nav through `aria-labelledby` (job 1169), then in `div.outline-links` one
+`button type="button"` (`outline-item level-<n>`, plain text) per heading; a click calls `scrollToHeading` with its
+index and never takes focus by itself. The nav is a rounded `--panel` box on the sidebar's `--background` card, at
+most 40vh high with its title: in a long outline only `.outline-links` scrolls, the title stays and each link keeps
+its height (`flex: none`). `ThemeContrastCssTests` (jobs 798, 1169) checks that `--panel` differs from `--background`
+and that the title (`--grey`) and the links (`--accent-strong`) reach 4.5:1 or more on it, in Light, Dark (chosen or
+from the system), Cream and the presets.
 
 ## Sidebar appointments
 
