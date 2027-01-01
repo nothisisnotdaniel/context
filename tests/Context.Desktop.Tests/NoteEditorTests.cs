@@ -5,6 +5,7 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
+using Microsoft.JSInterop.Infrastructure;
 
 namespace Context.Tests;
 
@@ -1799,6 +1800,385 @@ public sealed class NoteEditorTests : IDisposable
         Assert.Equal("false", cut.Find("button.attribute-first-button").GetAttribute("aria-expanded"));
         cut.WaitForAssertion(() => Assert.Equal(ElementRefs.Id<NoteEditor, NoteEditor>(cut, "firstButton"), LastFocusId()), Wait);
     }
+
+    private const string BoxKey = ".note-attributes input.attribute-new-key";
+    private const string BoxValue = ".note-attributes input.attribute-new-value";
+    private const string FirstKey = ".attribute-first input.attribute-new-key";
+    private const string FirstValue = ".attribute-first input.attribute-new-value";
+
+    // 1174 AC-1, AC-4: Enter in the box's Value field adds as Add does (normalized key, collapsed value, the dot, one
+    // pending save), clears both fields and puts the focus in the Name field.
+    [Fact]
+    public async Task AttributeEnter_BoxValue_AddsAndFocusesEmptyName()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box: true);
+        await TypeAttribute(cut, "  Start-Date_2 ", "  2026  11 ");
+
+        await PressEnter(cut, BoxValue);
+
+        Assert.Equal(
+            ["[{\"line\":0,\"key\":\"aliases\",\"value\":\"A, B\"},{\"line\":1,\"key\":\"Role\",\"value\":\"\"},{\"line\":-1,\"key\":\"start-date_2\",\"value\":\"2026 11\"}]"],
+            js.AttributeEdits());
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("span.dirty-dot")), Wait);
+        Assert.Equal(1, data.AutoSave.Pending);
+        WaitForFocus(cut, "boxKeyField");
+        Assert.Empty(cut.FindAll(".attribute-error"));
+        AssertTyped(cut, string.Empty, string.Empty);
+    }
+
+    // 1174 AC-1, AC-5: Enter in the first row's Value field adds the note's first attribute as Add does: the closed box
+    // shows with the focus on its summary line.
+    [Fact]
+    public async Task AttributeEnter_FirstValue_AddsAndFocusesSummary()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box: false);
+        js.SetAttributeRows("[{\"key\":\"status\",\"value\":\"in review\"}]");
+        await TypeAttribute(cut, "Status", "  in   review ");
+
+        await PressEnter(cut, FirstValue);
+
+        Assert.Equal(["[{\"line\":-1,\"key\":\"status\",\"value\":\"in review\"}]"], js.AttributeEdits());
+        cut.WaitForAssertion(() => Assert.Equal("Attributes (1)", cut.Find(".note-attributes summary").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("span.dirty-dot")), Wait);
+        Assert.Equal(1, data.AutoSave.Pending);
+        WaitForFocus(cut, "attributesSummary");
+        Assert.False(cut.Find(".note-attributes").HasAttribute("open"));
+        Assert.Empty(cut.FindAll(".attribute-first"));
+    }
+
+    // 1174 AC-2: Enter in the Name field moves to the Value field of the same row and adds nothing, whatever the name.
+    [Theory]
+    [InlineData(true, "Status")]
+    [InlineData(true, "1x")]
+    [InlineData(false, "Status")]
+    [InlineData(false, "1x")]
+    public async Task AttributeEnter_Name_FocusesValue(bool box, string name)
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box);
+        await TypeAttribute(cut, name, "v");
+
+        await PressEnter(cut, box ? BoxKey : FirstKey);
+
+        WaitForFocus(cut, box ? "boxValueField" : "firstValueField");
+        AssertNothingAdded(cut, js);
+        AssertTyped(cut, name, "v");
+    }
+
+    // 1174 AC-3, AC-8: Enter in the Value field with a refused name adds nothing, shows the red line and keeps the text;
+    // once the name is corrected, the next Enter adds.
+    [Theory]
+    [InlineData(true, "")]
+    [InlineData(true, "1x")]
+    [InlineData(false, "")]
+    [InlineData(false, "1x")]
+    public async Task AttributeEnter_InvalidName_RedLineThenCorrectedAdds(bool box, string name)
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box);
+        await TypeAttribute(cut, name, "v");
+        int focused = FocusCount();
+
+        await PressEnter(cut, box ? BoxValue : FirstValue);
+
+        IElement error = cut.Find("p.attribute-error");
+        Assert.Equal("Type an attribute name that starts with a letter.", error.TextContent);
+        Assert.Equal("alert", error.GetAttribute("role"));
+        Assert.Empty(js.AttributeEdits());
+        Assert.Equal(focused, FocusCount());
+        AssertTyped(cut, name, "v");
+
+        await TypeAttribute(cut, "status", "v");
+        await PressEnter(cut, box ? BoxValue : FirstValue);
+
+        Assert.Single(js.AttributeEdits());
+        Assert.Empty(cut.FindAll(".attribute-error"));
+    }
+
+    // 1174 AC-6: an Enter that confirms a character suggestion (a key down with no key press after it, or one marked as
+    // composing) does nothing; a real Enter afterwards works.
+    [Theory]
+    [InlineData(BoxKey, true)]
+    [InlineData(BoxKey, false)]
+    [InlineData(BoxValue, true)]
+    [InlineData(BoxValue, false)]
+    [InlineData(FirstKey, true)]
+    [InlineData(FirstKey, false)]
+    [InlineData(FirstValue, true)]
+    [InlineData(FirstValue, false)]
+    public async Task AttributeEnter_ConfirmsSuggestion_DoesNothing(string field, bool composing)
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box: field is BoxKey or BoxValue);
+        await TypeAttribute(cut, "1x", "v");
+        int focused = FocusCount();
+
+        if (composing)
+        {
+            await PressEnter(cut, field, new KeyboardEventArgs { Key = "Enter", IsComposing = true });
+        }
+        else
+        {
+            await StaleClick.KeyDownAsync(cut, field, new KeyboardEventArgs { Key = "Enter" });
+        }
+
+        AssertNothingAdded(cut, js);
+        Assert.Equal(focused, FocusCount());
+        AssertTyped(cut, "1x", "v");
+
+        await AssertRealEnterWorks(cut, js, field);
+    }
+
+    // 1174 AC-7: a held Enter in the Name field moves on once; its repeats in the Value field add nothing.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AttributeEnter_HeldInName_MovesOnce(bool box)
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box);
+        await TypeAttribute(cut, "status", "v");
+        int focused = FocusCount();
+
+        await PressEnter(cut, box ? BoxKey : FirstKey);
+        WaitForFocus(cut, box ? "boxValueField" : "firstValueField");
+        await PressHeldEnter(cut, box ? BoxKey : FirstKey);
+        await PressHeldEnter(cut, box ? BoxValue : FirstValue);
+
+        AssertNothingAdded(cut, js);
+        Assert.Equal(focused + 1, FocusCount());
+        AssertTyped(cut, "status", "v");
+    }
+
+    // 1174 AC-7: a held Enter in the box's Value field adds once; its repeats in the Name field and, should they still
+    // reach it, in the Value field do nothing. (After the first row's add there is no field left to repeat in.)
+    [Fact]
+    public async Task AttributeEnter_HeldInBoxValue_AddsOnce()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box: true);
+        await TypeAttribute(cut, "status", "v");
+        int focused = FocusCount();
+
+        await PressEnter(cut, BoxValue);
+        WaitForFocus(cut, "boxKeyField");
+        await PressHeldEnter(cut, BoxKey);
+        await PressHeldEnter(cut, BoxValue);
+
+        Assert.Single(js.AttributeEdits());
+        Assert.Equal(focused + 1, FocusCount());
+        Assert.Empty(cut.FindAll(".attribute-error"));
+    }
+
+    // 1174 AC-8: a second Enter while the first add still runs sends no second edit and shows no red line; once that add
+    // ended, a further name and Enter add again.
+    [Fact]
+    public async Task AttributeEnter_TwiceWhileAdding_AddsOnce()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box: true);
+        await TypeAttribute(cut, "status", "v");
+        EditorJs.HeldCall<bool> add = js.HoldSetAttributes();
+
+        // The first Enter's task ends only with the held add, so it is awaited after the answer; a
+        // second one that added too would wait as well, so it is bounded.
+        Task first = PressEnter(cut, BoxValue);
+        await add.Asked.WaitAsync(Wait);
+        await PressEnter(cut, BoxValue).WaitAsync(Wait);
+        add.SetResult(true);
+        await first.WaitAsync(Wait);
+
+        WaitForFocus(cut, "boxKeyField");
+        Assert.Single(js.AttributeEdits());
+        Assert.Empty(cut.FindAll(".attribute-error"));
+
+        await TypeAttribute(cut, "owner", "w");
+        await PressEnter(cut, BoxValue);
+
+        Assert.Equal(2, js.AttributeEdits().Count);
+    }
+
+    // 1174 AC-8: a second Enter after the add ended but before its focus move is done finds the cleared Value field; it
+    // shows no red line for the empty name and sends nothing.
+    [Fact]
+    public async Task AttributeEnter_AgainBeforeFocusMoved_DoesNothing()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box: true);
+        await TypeAttribute(cut, "status", "v");
+        EditorJs.HeldCall<IJSVoidResult> focus = js.HoldFocus();
+
+        await PressEnter(cut, BoxValue);
+        await focus.Asked.WaitAsync(Wait);
+        await PressEnter(cut, BoxValue);
+
+        Assert.Single(js.AttributeEdits());
+        Assert.Empty(cut.FindAll(".attribute-error"));
+        focus.SetResult(null!);
+    }
+
+    // 1174 AC-8: the same under the Add attribute button: two quick Enters send one edit.
+    [Fact]
+    public async Task AttributeEnter_TwiceWhileAddingFirst_AddsOnce()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box: false);
+        js.SetAttributeRows("[{\"key\":\"status\",\"value\":\"v\"}]");
+        await TypeAttribute(cut, "status", "v");
+        EditorJs.HeldCall<bool> add = js.HoldSetAttributes();
+
+        Task first = PressEnter(cut, FirstValue);
+        await add.Asked.WaitAsync(Wait);
+        await PressEnter(cut, FirstValue).WaitAsync(Wait);
+        add.SetResult(true);
+        await first.WaitAsync(Wait);
+
+        WaitForFocus(cut, "attributesSummary");
+        Assert.Single(js.AttributeEdits());
+        Assert.Empty(cut.FindAll(".attribute-error"));
+    }
+
+    // 1174 AC-8: an add the editor did not apply keeps the text and moves no focus; the next Enter tries again.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AttributeEnter_NotApplied_NextEnterTriesAgain(bool box)
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box);
+        await TypeAttribute(cut, "status", "v");
+        js.AnswerSetAttributes(false);
+        int focused = FocusCount();
+
+        await PressEnter(cut, box ? BoxValue : FirstValue);
+
+        Assert.Single(js.AttributeEdits());
+        Assert.Equal(focused, FocusCount());
+        AssertTyped(cut, "status", "v");
+
+        js.AnswerSetAttributes(true);
+        await PressEnter(cut, box ? BoxValue : FirstValue);
+
+        Assert.Equal(2, js.AttributeEdits().Count);
+    }
+
+    // 1174 AC-9: Enter with Ctrl, Cmd or Alt held does nothing in either field of either row.
+    [Theory]
+    [InlineData(BoxKey, "Ctrl")]
+    [InlineData(BoxKey, "Meta")]
+    [InlineData(BoxKey, "Alt")]
+    [InlineData(BoxValue, "Ctrl")]
+    [InlineData(BoxValue, "Meta")]
+    [InlineData(BoxValue, "Alt")]
+    [InlineData(FirstKey, "Ctrl")]
+    [InlineData(FirstKey, "Meta")]
+    [InlineData(FirstKey, "Alt")]
+    [InlineData(FirstValue, "Ctrl")]
+    [InlineData(FirstValue, "Meta")]
+    [InlineData(FirstValue, "Alt")]
+    public async Task AttributeEnter_WithModifier_DoesNothing(string field, string modifier)
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box: field is BoxKey or BoxValue);
+        await TypeAttribute(cut, "1x", "v");
+        int focused = FocusCount();
+
+        await PressEnter(
+            cut,
+            field,
+            new KeyboardEventArgs { Key = "Enter", CtrlKey = modifier == "Ctrl", MetaKey = modifier == "Meta", AltKey = modifier == "Alt" });
+
+        AssertNothingAdded(cut, js);
+        Assert.Equal(focused, FocusCount());
+        AssertTyped(cut, "1x", "v");
+    }
+
+    // 1174 AC-10: clicking Add in the box adds and leaves the focus alone.
+    [Fact]
+    public async Task Attributes_ClickAdd_MovesNoFocus()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderAddRow(js, box: true);
+        await TypeAttribute(cut, "status", "v");
+        int focused = FocusCount();
+
+        await StaleClick.ClickAsync(cut, "button.attribute-add-button");
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("span.dirty-dot")), Wait);
+        Assert.Single(js.AttributeEdits());
+        Assert.Equal(focused, FocusCount());
+    }
+
+    // The Plan note with its add row shown: in the box (two rows), or opened under the Add attribute button (no rows).
+    private async Task<IRenderedComponent<NoteEditor>> RenderAddRow(EditorJs js, bool box)
+    {
+        if (box)
+        {
+            data.WriteNote("Plan", "# Plan\n\naliases:: A, B\nRole::\n");
+            js.SetAttributeRows(PersonRows);
+            return await RenderAttributes("Plan");
+        }
+
+        IRenderedComponent<NoteEditor> cut = await RenderNoRows(js);
+        await StaleClick.ClickAsync(cut, "button.attribute-first-button");
+        WaitForFocus(cut, "firstKeyField");
+        return cut;
+    }
+
+    private static async Task TypeAttribute(IRenderedComponent<NoteEditor> cut, string name, string value)
+    {
+        await StaleClick.InputAsync(cut, "input.attribute-new-key", new ChangeEventArgs { Value = name });
+        await StaleClick.InputAsync(cut, "input.attribute-new-value", new ChangeEventArgs { Value = value });
+    }
+
+    // One Enter as the web view sends it: a key down, then a key press.
+    private static async Task PressEnter(IRenderedComponent<NoteEditor> cut, string field, KeyboardEventArgs? key = null)
+    {
+        KeyboardEventArgs enter = key ?? new KeyboardEventArgs { Key = "Enter" };
+        await StaleClick.KeyDownAsync(cut, field, enter);
+        await StaleClick.FireAsync(cut, field, e => e.KeyPressAsync(enter));
+    }
+
+    // Two repeats of a held Enter.
+    private static async Task PressHeldEnter(IRenderedComponent<NoteEditor> cut, string field)
+    {
+        await PressEnter(cut, field, new KeyboardEventArgs { Key = "Enter", Repeat = true });
+        await PressEnter(cut, field, new KeyboardEventArgs { Key = "Enter", Repeat = true });
+    }
+
+    // With the refused name "1x": a real Enter moves on from Name, and shows the red line from Value.
+    private async Task AssertRealEnterWorks(IRenderedComponent<NoteEditor> cut, EditorJs js, string field)
+    {
+        await PressEnter(cut, field);
+        if (field is BoxKey or FirstKey)
+        {
+            WaitForFocus(cut, field == BoxKey ? "boxValueField" : "firstValueField");
+            AssertNothingAdded(cut, js);
+            return;
+        }
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("p.attribute-error")), Wait);
+    }
+
+    private static void AssertNothingAdded(IRenderedComponent<NoteEditor> cut, EditorJs js)
+    {
+        Assert.Empty(js.AttributeEdits());
+        Assert.Empty(cut.FindAll(".attribute-error"));
+        Assert.Empty(cut.FindAll("span.dirty-dot"));
+    }
+
+    private static void AssertTyped(IRenderedComponent<NoteEditor> cut, string name, string value)
+    {
+        Assert.Equal(name, cut.Find("input.attribute-new-key").GetAttribute("value"));
+        Assert.Equal(value, cut.Find("input.attribute-new-value").GetAttribute("value"));
+    }
+
+    private void WaitForFocus(IRenderedComponent<NoteEditor> cut, string field) =>
+        cut.WaitForAssertion(() => Assert.Equal(ElementRefs.Id<NoteEditor, NoteEditor>(cut, field), LastFocusId()), Wait);
+
+    private int FocusCount() => data.JsCalls("Blazor._internal.domWrapper.focus").Count;
 
     // 697 AC-4: a daily note and a meeting note show their day as one grey subtitle right after the bar; the bar and
     // the title stay as they were.

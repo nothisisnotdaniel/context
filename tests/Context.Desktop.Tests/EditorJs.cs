@@ -1,6 +1,7 @@
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
+using Microsoft.JSInterop.Infrastructure;
 
 namespace Context.Tests;
 
@@ -235,26 +236,62 @@ internal sealed class EditorJs
         return (plan, plan.Asked);
     }
 
+    /// <summary>A held <c>ContextEditor.headings</c> plan.</summary>
+    internal sealed class HeldHeadings : HeldCall<string>
+    {
+        public HeldHeadings()
+            : base("ContextEditor.headings")
+        {
+        }
+    }
+
     /// <summary>
-    /// A <c>ContextEditor.headings</c> plan whose calls wait for <see cref="SetResult"/> however long that takes.
+    /// Job 1174: holds every later <c>ContextEditor.setAttributes</c> call until the returned plan's <c>SetResult</c>,
+    /// and answers the ones after it at once.
+    /// </summary>
+    public HeldCall<bool> HoldSetAttributes()
+    {
+        HeldCall<bool> plan = new HeldCall<bool>("ContextEditor.setAttributes");
+        js.AddInvocationHandler(plan);
+        return plan;
+    }
+
+    /// <summary>Job 1174: makes every later <c>ContextEditor.setAttributes</c> call answer false or true at once.</summary>
+    public void AnswerSetAttributes(bool applied) =>
+        js.Setup<bool>("ContextEditor.setAttributes", _ => true).SetResult(applied);
+
+    /// <summary>Job 1174: holds every later element focus (<c>ElementReference.FocusAsync</c>) until <c>SetResult</c>.</summary>
+    public HeldCall<IJSVoidResult> HoldFocus()
+    {
+        HeldCall<IJSVoidResult> plan = new HeldCall<IJSVoidResult>("Blazor._internal.domWrapper.focus");
+        js.AddInvocationHandler(plan);
+        return plan;
+    }
+
+    /// <summary>
+    /// A plan for one JS function whose calls wait for <see cref="SetResult"/> however long that takes.
     /// bunit's own plan without a result fails its calls with <see cref="JSRuntimeInvocationNotSetException"/> after
     /// <see cref="BunitContext.DefaultWaitTimeout"/> (1 s), which a loaded machine can reach before the test answers
     /// (job 537: <c>OutlinePanelTests.Main_StaleReportFromOldEditor_Ignored</c>).
     /// </summary>
-    internal sealed class HeldHeadings() : JSRuntimeInvocationHandlerBase<string>(
-        i => i.Identifier == "ContextEditor.headings", isCatchAllHandler: false)
+    internal class HeldCall<T> : JSRuntimeInvocationHandlerBase<T>
     {
         private readonly TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        private readonly TaskCompletionSource<string> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<T> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public HeldCall(string identifier)
+            : base(i => i.Identifier == identifier, isCatchAllHandler: false)
+        {
+        }
 
         /// <summary>Completes once a call came in.</summary>
         public Task Asked => asked.Task;
 
-        /// <summary>Answers every call this plan holds, and every later one, with <paramref name="json"/>.</summary>
-        public void SetResult(string json) => answer.TrySetResult(json);
+        /// <summary>Answers every call this plan holds, and every later one, with <paramref name="result"/>.</summary>
+        public void SetResult(T result) => answer.TrySetResult(result);
 
-        protected override Task<string> HandleAsync(JSRuntimeInvocation invocation)
+        protected override Task<T> HandleAsync(JSRuntimeInvocation invocation)
         {
             // The base records the call (for Calls); its own task fails after bunit's timeout, so it is only
             // observed here and the caller gets the held answer instead.
