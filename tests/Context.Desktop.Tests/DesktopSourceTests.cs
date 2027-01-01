@@ -3734,7 +3734,7 @@ public sealed class DesktopSourceTests
         Assert.True(check < span.IndexOf("item.Start", StringComparison.Ordinal));
         Assert.DoesNotMatch(@"\bitem\.", month + walk);
         Assert.DoesNotMatch(@"Subject|Body|Location|Attendees|Recipients|Organizer|\.Save|\.Delete|\.Send|\.Display", month + walk + span);
-        Assert.Matches(@"finally\s*\{\s*if \(Marshal\.IsComObject\(item\)\)\s*\{\s*Marshal\.ReleaseComObject\(item\);", walk);
+        Assert.Matches(@"finally\s*\{\s*if \(Marshal\.IsComObject\(item\)\)\s*\{\s*Marshal\.FinalReleaseComObject\(item\);", walk);
         Assert.Contains("Release(held);", month, StringComparison.Ordinal);
         Assert.Contains("items.Restrict(filter)", month, StringComparison.Ordinal);
     }

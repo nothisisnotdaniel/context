@@ -713,10 +713,10 @@ arrows stopping at the last row, ArrowUp from the first back to the input, Enter
 month`, disabled on January 1900/December 2100) around `.day-pick-month` (`MMMM yyyy`, invariant, also the
 `table[role=grid]`'s `aria-label`); columns an empty week header then `Mo`..`Su`; always 6 rows from the Monday on or
 before the 1st, each a `th.week[role=rowheader]` (`ISOWeek` of its Monday, `aria-label` `Week <n>`) and 7
-`td[role=gridcell]` > `button.day` (`aria-label` and `title` `dddd, d MMMM yyyy`, plus the markers in words, job 1171 below; `outside` for other months, still clickable;
-disabled outside 1900-01-01..2100-12-31); `TopBar` parameters `Today` (`today`, `aria-current="date"`) and
-`Selected` (`selected`, gridcell `aria-selected="true"`; `Main.SelectedDay`: the open note's day when its name is
-exactly `yyyy-MM-dd`, else null, job 216). Each opening
+`td[role=gridcell]` > `button.day` (`aria-label` and `title` `dddd, d MMMM yyyy`, plus the markers in words, job 1171
+below; `outside` for other months, still clickable; disabled outside 1900-01-01..2100-12-31); `TopBar` parameters
+`Today` (`today`, `aria-current="date"`) and `Selected` (`selected`, gridcell `aria-selected="true"`;
+`Main.SelectedDay`: the open note's day when its name is exactly `yyyy-MM-dd`, else null, job 216). Each opening
 starts on `Selected ?? Today` with that day as the one `tabindex="0"` day (roving tabindex) and focuses it; arrows
 move ±1/±7 days, PageUp/PageDown ±1 month (day clamped), never outside the range, the shown month follows; a click or
 Enter calls `OnPick` once and closes (a later event finds it closed). Job 948: on its first render `DayPicker`

@@ -118,7 +118,7 @@ internal sealed class OutlookComSource : IOutlookSource
             {
                 if (Marshal.IsComObject(item))
                 {
-                    Marshal.ReleaseComObject(item);
+                    Marshal.FinalReleaseComObject(item);
                 }
             }
         }

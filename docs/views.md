@@ -106,15 +106,15 @@ Read this before you change the review view, the done log, the current view, the
     (50,000) periods per event and `RecurrenceBudget.StepsPerParse` (1,000,000) steps per `Parse`, after which events
     show only DTSTART and `RDATE`s. `CalendarStoreTests.Day_HostileRules_FastAndReadable` bounds a hostile 5 MB file
     at 1,000,000 counted steps (`RecurrenceBudget.Used`), a number of its own and not `StepsPerParse`, and measures no
-    time (job 1167); only tests pass `Parse` a budget. **Month counts** (job 1171): `CalendarStore.Counts(first, days, cached)` gives the
-    number of appointments per day, for each day as many as `Day` lists from the files and the feed's cached text. It
-    parses each text once through `IcsParser.Range(text, zone, first, last)` (lazy; the day `Parse` is its one-day case),
-    with one budget and the 50,000 periods per event for the whole range, so after a used-up budget the later
-    occurrences are missing there too. A file over 5 MB or an unreadable text counts nothing. Not supported: `VTIMEZONE`, `EXRULE`,
-    `RANGE=THISANDFUTURE`, occurrences on person pages. The current view shows each appointment with its time
-    text (`CurrentView.TimeText`: `all day` or `HH:mm-HH:mm`, `…` for a side outside today, `[d 00:00, d+1 00:00)`,
-    so an end at the next midnight shows as `…` too, job 942), its one-line summary or `(no title)` and its
-    one-line location; with none, `No appointments today. Put .ics files in <root>/calendar …`; then
+    time (job 1167); only tests pass `Parse` a budget. **Month counts** (job 1171): `CalendarStore.Counts(first, days,
+    cached)` gives the number of appointments per day, for each day as many as `Day` lists from the files and the
+    feed's cached text. It parses each text once through `IcsParser.Range(text, zone, first, last)` (lazy; the day
+    `Parse` is its one-day case), with one budget and the 50,000 periods per event for the whole range, so after a
+    used-up budget the later occurrences are missing there too. A file over 5 MB or an unreadable text counts nothing.
+    Not supported: `VTIMEZONE`, `EXRULE`, `RANGE=THISANDFUTURE`, occurrences on person pages. The current view shows
+    each appointment with its time text (`CurrentView.TimeText`: `all day` or `HH:mm-HH:mm`, `…` for a side outside
+    today, `[d 00:00, d+1 00:00)`, so an end at the next midnight shows as `…` too, job 942), its one-line
+    summary or `(no title)` and its one-line location; with none, `No appointments today. Put .ics files in <root>/calendar …`; then
     `Can't read calendar/<file>` per unreadable file (`calendar/` alone if the folder can't be listed; on the command line these lines go to stderr).
   - **Exchange link:** the desktop's settings page (see Settings) saves a published Outlook/Exchange ICS link,
     shows it masked with the last download time and removes it together with the cache; the command line has no

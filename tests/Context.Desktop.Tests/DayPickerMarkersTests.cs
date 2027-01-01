@@ -74,6 +74,31 @@ public sealed class DayPickerMarkersTests : IDisposable
         await data.State.ReloadsSettled().WaitAsync(Wait);
     }
 
+    // Runs hook before every later parse of a calendar text, on the thread that parses it.
+    private void BeforeParse(Action hook)
+    {
+        object store = typeof(DesktopState).GetField("calendar", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(data.State)!;
+        typeof(CalendarStore).GetProperty(nameof(CalendarStore.BeforeParse), BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(store, hook);
+    }
+
+    // Holds the next parse until gate is set, and lets every later one through; the task ends when that parse waits.
+    private Task HoldNextParse(ManualResetEventSlim gate)
+    {
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int parses = 0;
+        BeforeParse(() =>
+        {
+            if (Interlocked.Increment(ref parses) == 1)
+            {
+                entered.SetResult();
+                Assert.True(gate.Wait(Wait));
+            }
+        });
+        return entered.Task;
+    }
+
+    private static Task Previous(IRenderedComponent<DayPicker> cut) => StaleClick.ClickAsync(cut, "button.day-pick-prev");
+
     private static Task Next(IRenderedComponent<DayPicker> cut) => StaleClick.ClickAsync(cut, "button.day-pick-next");
 
     // AC-1, AC-3, AC-10: daily, meeting, old meeting, locked and future notes mark their day at once; near misses don't.
@@ -150,8 +175,7 @@ public sealed class DayPickerMarkersTests : IDisposable
             Interlocked.Increment(ref parses);
             Assert.True(gate.Wait(Wait));
         };
-        object store = typeof(DesktopState).GetField("calendar", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(data.State)!;
-        typeof(CalendarStore).GetProperty(nameof(CalendarStore.BeforeParse), BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(store, hook);
+        BeforeParse(hook);
 
         IRenderedComponent<DayPicker> cut = data.Bunit.Render<DayPicker>(p => p.Add(c => c.Today, DesktopFixture.Today));
         try
@@ -194,7 +218,7 @@ public sealed class DayPickerMarkersTests : IDisposable
         await Next(cut);
         cut.WaitForAssertion(() => Assert.Equal([October, November], data.Outlook.MonthCalls), Wait);
         await Settle();
-        await StaleClick.ClickAsync(cut, "button.day-pick-prev");
+        await Previous(cut);
         WaitForDay(cut, "Wednesday, 14 October 2026", ", 3 appointments");
         await Settle();
         Assert.Equal([October, November], data.Outlook.MonthCalls);
@@ -291,6 +315,99 @@ public sealed class DayPickerMarkersTests : IDisposable
         Assert.Equal([October, new DateOnly(2026, 11, 30)], data.Outlook.MonthCalls);
     }
 
+    // AC-4: while November's Outlook read runs, October's Outlook counts mark nothing in November's grid; back in October,
+    // November's late answer takes none of October's markers away, not even for one render.
+    [Fact]
+    public async Task Outlook_OtherMonthsCounts_NeverInTheShownGrid()
+    {
+        const string Marked = "Friday, 2 October 2026, 4 appointments";
+        data.WriteCalendar("work.ics", DesktopFixture.Calendar(DesktopFixture.Event("Plan", "20261118T100000", "20261118T110000")));
+        OutlookOn();
+        OutlookHas(new DateOnly(2026, 10, 2), 4);
+        OutlookHas(new DateOnly(2026, 11, 3), 1);
+        IRenderedComponent<DayPicker> cut = await Open();
+        WaitForDay(cut, "Friday, 2 October 2026", ", 4 appointments");
+        await Settle();
+
+        data.Outlook.BlockMonths();
+        await Next(cut);
+        await data.Outlook.MonthEntered.Task.WaitAsync(Wait);
+
+        // The files' counts of November are in, so only Outlook's are missing; 30 October is where 2 October was.
+        WaitForDay(cut, "Wednesday, 18 November 2026", ", 1 appointment");
+        AssertDay(cut, "Friday, 30 October 2026", string.Empty);
+        Assert.Single(cut.FindAll(".appointment-mark"));
+
+        await Previous(cut);
+        WaitForDay(cut, "Friday, 2 October 2026", ", 4 appointments");
+        int lost = 0;
+        cut.OnMarkupUpdated += (_, _) =>
+        {
+            if (!cut.Markup.Contains(Marked, StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref lost);
+            }
+        };
+        data.Outlook.Release();
+        await Settle();
+
+        Assert.Equal(0, lost);
+        AssertDay(cut, "Friday, 2 October 2026", ", 4 appointments");
+        Assert.Equal([October, November], data.Outlook.MonthCalls);
+    }
+
+    // AC-4: the same for the files' counts: October's mark nothing in November's grid while November is parsed, and
+    // November's late counts don't replace October's.
+    [Fact]
+    public async Task Files_OtherMonthsCounts_NeverInTheShownGrid()
+    {
+        string first = DesktopFixture.Event("One", "20261014T100000", "20261014T110000");
+        data.WriteCalendar("work.ics", DesktopFixture.Calendar(first));
+        IRenderedComponent<DayPicker> cut = await Open();
+        WaitForDay(cut, "Wednesday, 14 October 2026", ", 1 appointment");
+        await Settle();
+        using ManualResetEventSlim gate = new(initialState: false);
+        Task held = HoldNextParse(gate);
+        try
+        {
+            await Next(cut);
+            await held.WaitAsync(Wait);
+            AssertDay(cut, "Wednesday, 11 November 2026", string.Empty);
+            Assert.Empty(cut.FindAll(".appointment-mark"));
+
+            // The second appointment shows that October was read again before November's answer comes.
+            data.WriteCalendar("work.ics", DesktopFixture.Calendar(first, DesktopFixture.Event("Two", "20261014T120000", "20261014T130000")));
+            await Previous(cut);
+            WaitForDay(cut, "Wednesday, 14 October 2026", ", 2 appointments");
+        }
+        finally
+        {
+            gate.Set();
+        }
+
+        await Settle();
+        AssertDay(cut, "Wednesday, 14 October 2026", ", 2 appointments");
+    }
+
+    // AC-11: October's Outlook line doesn't show under November while November is still being read.
+    [Fact]
+    public async Task Outlook_OtherMonthsLine_NotShown()
+    {
+        OutlookOn();
+        data.Outlook.MonthKind = OutlookReadKind.NotRunning;
+        IRenderedComponent<DayPicker> cut = await Open();
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".outlook-status")), Wait);
+        await Settle();
+
+        data.Outlook.BlockMonths();
+        await Next(cut);
+        await data.Outlook.MonthEntered.Task.WaitAsync(Wait);
+
+        Assert.Empty(cut.FindAll(".outlook-status"));
+        data.Outlook.Release();
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".outlook-status")), Wait);
+    }
+
     // AC-9: with Outlook off it is never asked and no line shows.
     [Fact]
     public async Task Outlook_Off_NeverAsked()
@@ -353,6 +470,34 @@ public sealed class DayPickerMarkersTests : IDisposable
             Assert.Equal("November 2026", cut.Find(".day-pick-month").TextContent);
             Assert.StartsWith("Sunday, 29 November 2026", cut.Find("button.day[tabindex='0']").GetAttribute("aria-label"), StringComparison.Ordinal);
         }
+    }
+
+    // AC-8: the old markers stay while the changed files are parsed, also when the calendar renders meanwhile.
+    [Fact]
+    public async Task Open_FilesChange_OldMarkersStayUntilTheNewAreRead()
+    {
+        string first = DesktopFixture.Event("One", "20261014T100000", "20261014T110000");
+        data.WriteCalendar("work.ics", DesktopFixture.Calendar(first));
+        IRenderedComponent<DayPicker> cut = await Open();
+        WaitForDay(cut, "Wednesday, 14 October 2026", ", 1 appointment");
+        await Settle();
+        data.WriteCalendar("work.ics", DesktopFixture.Calendar(first, DesktopFixture.Event("Two", "20261014T120000", "20261014T130000")));
+        using ManualResetEventSlim gate = new(initialState: false);
+        Task held = HoldNextParse(gate);
+        try
+        {
+            // Without a refresh, whose own parse of today would be the one held.
+            data.State!.RaiseChanged();
+            await held.WaitAsync(Wait);
+            cut.Render();
+            AssertDay(cut, "Wednesday, 14 October 2026", ", 1 appointment");
+        }
+        finally
+        {
+            gate.Set();
+        }
+
+        WaitForDay(cut, "Wednesday, 14 October 2026", ", 2 appointments");
     }
 
     // AC-10: the days outside 1900..2100 are disabled and stay without markers; the first and last day get theirs.

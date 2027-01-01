@@ -38,8 +38,11 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
         }
     }
 
-    /// <summary>Set when the first <see cref="Month"/> call has been recorded, before it waits on a gate.</summary>
-    public TaskCompletionSource MonthEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>
+    /// Set when the first <see cref="Month"/> call, or the first after the last <see cref="BlockMonths"/>, has been
+    /// recorded, before it waits on a gate.
+    /// </summary>
+    public TaskCompletionSource MonthEntered { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>The kind every <see cref="Month"/> call answers; Ok counts the items of <see cref="Days"/>.</summary>
     public OutlookReadKind MonthKind { get; set; } = OutlookReadKind.Ok;
@@ -193,8 +196,12 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
 
     public void BlockAppointments() => appointmentsOpen.Reset();
 
-    /// <summary>Makes every later <see cref="Month"/> read wait, and no other.</summary>
-    public void BlockMonths() => monthOpen.Reset();
+    /// <summary>Makes every later <see cref="Month"/> read wait, and no other; call it only while none runs.</summary>
+    public void BlockMonths()
+    {
+        MonthEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        monthOpen.Reset();
+    }
 
     /// <summary>Lets every waiting and later read through.</summary>
     public void Release()
